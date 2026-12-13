@@ -55,4 +55,4 @@ cargo run -- --open # lancer en local
 cargo build --release
 ```
 
-Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit les binaires Windows et macOS (universel) à chaque push sur `main`, et les publie dans une Release à chaque tag `v*`.
+Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit les binaires Windows et macOS (universel) à chaque push sur `main`, et les publie dans la Release « latest » (et dans une Release dédiée pour chaque tag `v*`).
