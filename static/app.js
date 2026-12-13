@@ -126,7 +126,7 @@ async function newPageDialog({ parent_id = null, kind = "", code = "", title = "
     m.close(); await loadTree(); location.hash = `#/page/${r.id}/edit`;
   };
   $("[data-ok]", m.el).onclick = ok;
-  $("[data-t]", m.el).onkeydown = (e) => e.key === "Enter" && ok();
+  $("[data-t]", m.el).onkeydown = (e) => { if (e.key === "Enter") ok(); };
 }
 
 // Clic sur une référence non documentée → proposer la création

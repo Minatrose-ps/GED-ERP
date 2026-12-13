@@ -52,16 +52,51 @@ fn arg(name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Dossier de données stable, indépendant du dossier où l'on décompresse le programme :
+/// une mise à jour (nouveau zip) retrouve donc toujours les mêmes données.
+fn data_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(d) = std::env::var_os("SILVERDOC_DATA") { return PathBuf::from(d); }
+    #[cfg(windows)]
+    if let Some(a) = std::env::var_os("APPDATA") { return PathBuf::from(a).join("SilverDoc"); }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(target_os = "macos")]
+    return home.join("Library/Application Support/SilverDoc");
+    #[allow(unreachable_code)]
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("silverdoc")
+}
+
+/// Chemin de la base par défaut. Si une ancienne base `silverdoc.db` existe à côté du
+/// programme (versions précédentes), elle est recopiée une fois dans le dossier de données.
+fn default_db_path() -> anyhow::Result<String> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join("silverdoc.db");
+    if !target.exists() {
+        let mut olds = vec![std::path::PathBuf::from("silverdoc.db")];
+        if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) { olds.push(exe_dir.join("silverdoc.db")); }
+        if let Some(old) = olds.into_iter().find(|o| o.exists()) {
+            let c = rusqlite::Connection::open(&old)?;
+            c.execute("VACUUM INTO ?1", [target.to_string_lossy().to_string()])?;
+            println!("Ancienne base {} recopiée dans {} (l'original n'est pas modifié).", old.display(), target.display());
+        }
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
-        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db silverdoc.db    fichier de base de données\n  --open               ouvre le navigateur au démarrage\n\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
+        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --open               ouvre le navigateur au démarrage\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8080);
     let host = arg("--host").unwrap_or_else(|| "127.0.0.1".into());
-    let path = arg("--db").unwrap_or_else(|| "silverdoc.db".into());
-    let db = db::open(&path)?;
+    let path = match arg("--db") { Some(p) => p, None => default_db_path()? };
+    let db = match db::open(&path) {
+        Ok(d) => d,
+        Err(e) => { eprintln!("ERREUR : {e}"); std::process::exit(1) }
+    };
     db::seed(&db.lock().unwrap())?;
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let url = format!("http://{}:{port}/", if host == "0.0.0.0" { "localhost" } else { &host });

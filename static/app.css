@@ -500,3 +500,9 @@ a.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg), var(--
   .doc, .wrap { border: 0; box-shadow: none; padding: 0; background: #fff; }
 }
 @media (max-width: 1150px) { .doc { padding: 24px 22px 40px; } }
+
+/* En-tête de carte : nom + libellé de la table */
+.tcard .th .tt { display: flex; flex-direction: column; align-items: center; line-height: 1.1; min-width: 0; max-width: 100%; }
+.tcard .th .tt b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tcard .th .tt.two b { font-size: 14px; }
+.tcard .th .tt small { font-size: 11px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

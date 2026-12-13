@@ -4,24 +4,81 @@ use std::sync::{Arc, Mutex};
 
 pub type Db = Arc<Mutex<Connection>>;
 
+/// Version du schéma de la base. À incrémenter à chaque ajout dans `MIGRATIONS`.
+pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
+/// Migrations successives : la n-ième fait passer la base de la version n-1 à n.
+/// Ne JAMAIS modifier une migration publiée : en ajouter une nouvelle à la fin.
+const MIGRATIONS: &[&str] = &[BASE_SCHEMA];
+
+/// Ouvre (ou crée) la base. Avant toute migration d'une base existante, une copie
+/// complète est faite dans `backups/` à côté du fichier.
 pub fn open(path: &str) -> anyhow::Result<Db> {
+    let existed = std::path::Path::new(path).exists();
     let conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-    migrate(&conn)?;
+    let mut v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // Bases créées avant le versionnage : elles ont déjà le schéma 1.
+    if v == 0 && existed && has_table(&conn, "pages")? {
+        conn.execute_batch("PRAGMA user_version=1")?;
+        v = 1;
+    }
+    if v > SCHEMA_VERSION {
+        anyhow::bail!(
+            "Cette base ({path}) a été créée par une version plus récente de SilverDoc (schéma v{v}, ce programme gère v{SCHEMA_VERSION}). Installez la dernière version ; la base n'a pas été modifiée."
+        );
+    }
+    if existed && has_table(&conn, "pages")? {
+        let reason = if v < SCHEMA_VERSION { format!("avant-migration-v{v}-vers-v{SCHEMA_VERSION}") } else { "demarrage".into() };
+        match backup(&conn, path, &reason) {
+            Ok(f) => println!("Sauvegarde : {f}"),
+            Err(e) if v < SCHEMA_VERSION => anyhow::bail!("Sauvegarde impossible avant migration, arrêt par sécurité : {e}"),
+            Err(e) => eprintln!("Attention, sauvegarde de démarrage impossible : {e}"),
+        }
+    }
+    migrate_from(&conn, v)?;
     Ok(Arc::new(Mutex::new(conn)))
+}
+
+fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get::<_, i64>(0))? > 0)
+}
+
+/// Copie cohérente de la base (VACUUM INTO) dans `backups/`, en gardant les 20 plus récentes.
+pub fn backup(conn: &Connection, db_path: &str, reason: &str) -> anyhow::Result<String> {
+    let p = std::path::Path::new(db_path);
+    let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).join("backups");
+    std::fs::create_dir_all(&dir)?;
+    let stamp: String = conn.query_row("SELECT strftime('%Y-%m-%d_%H-%M-%S','now','localtime')", [], |r| r.get(0))?;
+    let file = dir.join(format!("silverdoc_{stamp}_{reason}.db"));
+    conn.execute("VACUUM INTO ?1", [file.to_string_lossy().to_string()])?;
+    // Rotation : les sauvegardes « démarrage » au-delà de 20 sont supprimées (celles d'avant migration sont gardées).
+    let mut olds: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.path())
+        .filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_demarrage.db"))).collect();
+    olds.sort();
+    while olds.len() > 20 { let _ = std::fs::remove_file(olds.remove(0)); }
+    Ok(file.display().to_string())
+}
+
+fn migrate_from(conn: &Connection, from: i64) -> anyhow::Result<()> {
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(from as usize) {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute_batch(&format!("PRAGMA user_version={}", i + 1))?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]
 pub fn open_memory() -> anyhow::Result<Db> {
     let conn = Connection::open_in_memory()?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
-    migrate(&conn)?;
+    migrate_from(&conn, 0)?;
     Ok(Arc::new(Mutex::new(conn)))
 }
 
-fn migrate(conn: &Connection) -> anyhow::Result<()> {
-    conn.execute_batch(
-        r#"
+const BASE_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS spaces (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
@@ -116,10 +173,7 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-"#,
-    )?;
-    Ok(())
-}
+"#;
 
 /// Insère les templates et l'espace d'accueil si la base est vide.
 pub fn seed(conn: &Connection) -> anyhow::Result<()> {

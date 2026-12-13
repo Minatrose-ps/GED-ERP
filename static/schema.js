@@ -186,9 +186,13 @@ export async function renderSchema(main, dbId, params) {
   if (S.tables.some((t) => t.x == null)) autoLayout();
 
   // ---------- Dessin ----------
+  const headHtml = (t) => {
+    const main = showLabels && t.label ? t.label : t.name, sub = showLabels && t.label ? t.name : t.label;
+    return `<span class="tt ${sub ? "two" : ""}" title="${esc([t.name, t.label].filter(Boolean).join(" — "))}"><b class="${showLabels && t.label ? "" : "mono-n"}">${esc(main)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span>`;
+  };
   function cardHtml(t) {
     const cols = visibleCols(t), hidden = t.columns.length - cols.length;
-    return `<div class="th" data-drag><span title="${esc(t.label || t.name)}">${esc(t.name)}</span><span class="menu" title="Détails">⋮</span></div><div class="cols">${cols.map((c) => {
+    return `<div class="th" data-drag>${headHtml(t)}<span class="menu" title="Détails">⋮</span></div><div class="cols">${cols.map((c) => {
       const k = FK.get(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`);
       const icon = c.pk ? ICON.pk : k === "fk" ? ICON.fk : k === "ref" ? ICON.idx : "";
       const lbl = showLabels && c.label;
@@ -484,7 +488,7 @@ export async function renderSchema(main, dbId, params) {
     $$("[data-f]", side).forEach((inp) => (inp.onchange = async () => {
       t[inp.dataset.f] = inp.value;
       await api(`/api/tables/${t.id}`, { method: "PUT", json: { [inp.dataset.f]: inp.value } });
-      if (inp.dataset.f === "color" || inp.dataset.f === "module") { drawCards(); renderMods(); }
+      if (inp.dataset.f === "color" || inp.dataset.f === "module" || inp.dataset.f === "label") { drawCards(); renderMods(); applyHighlight(); }
       toast("Enregistré");
     }));
     $$("[data-cl]", side).forEach((inp) => (inp.onchange = async () => {

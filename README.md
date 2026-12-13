@@ -21,8 +21,26 @@ Puis ouvrir http://127.0.0.1:8080. Options :
 |---|---|---|
 | `--port 8080` | 8080 | Port HTTP |
 | `--host 127.0.0.1` | 127.0.0.1 | `0.0.0.0` pour donner l'accès aux collègues sur le réseau |
-| `--db silverdoc.db` | `silverdoc.db` | Fichier de données (pages, images, schémas). **C'est ce fichier qu'il faut sauvegarder.** |
+| `--db FICHIER` | dossier de données (voir ci-dessous) | Fichier de données (pages, images, schémas) |
 | `--open` | | Ouvre le navigateur au démarrage |
+
+### Où sont les données, et comment mettre à jour
+
+Les données ne sont **pas** à côté du programme, mais dans un dossier stable :
+
+- Mac : `~/Library/Application Support/SilverDoc/silverdoc.db`
+- Windows : `%APPDATA%\SilverDoc\silverdoc.db`
+- (ou le dossier donné par la variable `SILVERDOC_DATA`)
+
+Mettre à jour = fermer SilverDoc, remplacer le programme par la nouvelle version, relancer. Rien d'autre.
+
+Garde-fous :
+- **Sauvegarde à chaque démarrage** dans `backups/` (les 20 dernières sont gardées).
+- La base porte un **numéro de version de schéma**. Si une nouvelle version de SilverDoc doit la faire évoluer, une **copie complète est faite avant** (`backups/…_avant-migration-vX-vers-vY.db`), puis la migration s'applique dans une transaction. Si la sauvegarde échoue, SilverDoc s'arrête sans rien toucher.
+- Une version **plus ancienne** de SilverDoc refuse d'ouvrir une base créée par une version plus récente (pas de corruption possible en revenant en arrière par erreur).
+- Une ancienne base `silverdoc.db` posée à côté du programme (versions ≤ 0.1) est recopiée automatiquement au premier lancement.
+
+Pour les développeurs : toute évolution du schéma s'ajoute **à la fin** de `MIGRATIONS` dans `src/db.rs` ; on ne modifie jamais une migration déjà publiée.
 
 Variable d'environnement `SILVERDOC_BROWSER` : chemin d'Edge ou de Chrome pour l'export PDF (détecté automatiquement sinon).
 
