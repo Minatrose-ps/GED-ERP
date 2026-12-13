@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>SilverDoc</string>
+  <key>CFBundleDisplayName</key><string>SilverDoc</string>
+  <key>CFBundleIdentifier</key><string>fr.silverdoc.app</string>
+  <key>CFBundleExecutable</key><string>silverdoc</string>
+  <key>CFBundleIconFile</key><string>SilverDoc</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__BUILD__</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <!-- Pas d'icône dans le Dock : l'interface s'ouvre dans sa propre fenêtre Chrome/Edge. -->
+  <key>LSUIElement</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Documentation SilverCS</string>
+</dict>
+</plist>

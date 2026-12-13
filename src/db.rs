@@ -40,9 +40,9 @@ pub fn open(path: &str) -> anyhow::Result<Db> {
     if existed && has_table(&conn, "pages")? {
         let reason = if v < SCHEMA_VERSION { format!("avant-migration-v{v}-vers-v{SCHEMA_VERSION}") } else { "demarrage".into() };
         match backup(&conn, path, &reason) {
-            Ok(f) => println!("Sauvegarde : {f}"),
+            Ok(f) => crate::say!("Sauvegarde : {f}"),
             Err(e) if v < SCHEMA_VERSION => anyhow::bail!("Sauvegarde impossible avant migration, arrêt par sécurité : {e}"),
-            Err(e) => eprintln!("Attention, sauvegarde de démarrage impossible : {e}"),
+            Err(e) => crate::say!("Attention, sauvegarde de démarrage impossible : {e}"),
         }
     }
     migrate_from(&conn, v)?;

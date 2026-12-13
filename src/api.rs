@@ -18,6 +18,8 @@ use std::collections::HashMap;
 pub struct AppState {
     pub db: Db,
     pub port: u16,
+    /// Fenêtres ouvertes et leur dernier signe de vie, pour l'arrêt automatique.
+    pub ping: crate::update::Windows,
 }
 
 #[derive(Debug)]

@@ -21,6 +21,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/update/config", get(get_conf).put(put_conf))
         .route("/api/update/check", get(check))
         .route("/api/update/install", post(install))
+        .route("/api/ping", post(ping))
+        .route("/api/bye", post(bye))
+        .route("/api/quit", post(quit))
 }
 
 fn build_no() -> u64 { BUILD.parse().unwrap_or(0) }
@@ -158,6 +161,16 @@ async fn install(State(s): State<AppState>) -> R<Json<Value>> {
     if std::env::var("SILVERDOC_UPDATE_DRYRUN").is_ok() {
         return Ok(Json(json!({"ok": true, "dry_run": true, "bytes": exe.len(), "backup": backup, "latest": latest})));
     }
+    // Mac : l'application installée est un paquet SilverDoc.app, remplacé en entier.
+    let exe_path = crate::EXE.get().cloned().unwrap_or_default();
+    if let Some(app) = exe_path.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")) {
+        if zip_has_app(&zip) {
+            replace_bundle(&zip, app).map_err(|e| bad(format!("Remplacement de l'application impossible : {e}")))?;
+            crate::say!("Mise à jour installée (compilation {}). Redémarrage…", latest["build"]);
+            tokio::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(600)).await; restart(); });
+            return Ok(Json(json!({"ok": true, "backup": backup, "latest": latest})));
+        }
+    }
     let tmp = std::env::temp_dir().join(format!("silverdoc-maj-{}", std::process::id()));
     std::fs::write(&tmp, &exe)?;
     #[cfg(unix)]
@@ -167,12 +180,55 @@ async fn install(State(s): State<AppState>) -> R<Json<Value>> {
     }
     self_replace::self_replace(&tmp).map_err(|e| bad(format!("Remplacement du programme impossible : {e}")))?;
     let _ = std::fs::remove_file(&tmp);
-    println!("Mise à jour installée (compilation {}). Redémarrage…", latest["build"]);
+    crate::say!("Mise à jour installée (compilation {}). Redémarrage…", latest["build"]);
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
         restart();
     });
     Ok(Json(json!({"ok": true, "backup": backup, "latest": latest})))
+}
+
+fn zip_has_app(zip: &[u8]) -> bool {
+    zip::ZipArchive::new(std::io::Cursor::new(zip)).is_ok_and(|z| z.file_names().any(|n| n.is_ok_and(|n| n.split('/').next().is_some_and(|f| f.ends_with(".app")))))
+}
+
+/// Décompresse le SilverDoc.app du zip à côté de l'application en place, puis échange les deux dossiers.
+fn replace_bundle(zip: &[u8], app: &std::path::Path) -> anyhow::Result<()> {
+    let parent = app.parent().ok_or_else(|| anyhow::anyhow!("dossier parent introuvable"))?;
+    let pid = std::process::id();
+    let tmp = parent.join(format!(".SilverDoc-maj-{pid}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip))?;
+    let mut new_app = None;
+    for i in 0..z.len() {
+        let mut f = z.by_index(i)?;
+        let Some(rel) = f.enclosed_name() else { continue };
+        let Some(first) = rel.components().next() else { continue };
+        if !first.as_os_str().to_string_lossy().ends_with(".app") { continue; }
+        new_app.get_or_insert_with(|| tmp.join(first.as_os_str()));
+        let out = tmp.join(&rel);
+        if f.is_dir() { std::fs::create_dir_all(&out)?; continue; }
+        if let Some(d) = out.parent() { std::fs::create_dir_all(d)?; }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)?;
+        std::fs::write(&out, &buf)?;
+        #[cfg(unix)]
+        if let Some(mode) = f.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode & 0o7777))?;
+        }
+    }
+    let new_app = new_app.ok_or_else(|| anyhow::anyhow!("pas de .app dans le zip"))?;
+    let old = parent.join(format!(".SilverDoc-ancienne-{pid}.app"));
+    std::fs::rename(app, &old)?;
+    if let Err(e) = std::fs::rename(&new_app, app) {
+        let _ = std::fs::rename(&old, app);
+        return Err(e.into());
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(())
 }
 
 /// Relance le programme (nouvelle version) avec les mêmes arguments.
@@ -186,14 +242,14 @@ fn restart() {
         // Même processus (la fenêtre Terminal reste attachée) ; le port est libéré par exec.
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
-        eprintln!("Redémarrage impossible : {e}. Relancez SilverDoc.");
+        crate::say!("Redémarrage impossible : {e}. Relancez SilverDoc.");
         std::process::exit(1);
     }
     #[cfg(not(unix))]
     {
         match cmd.spawn() {
             Ok(_) => std::process::exit(0),
-            Err(e) => { eprintln!("Redémarrage impossible : {e}. Relancez SilverDoc."); std::process::exit(1) }
+            Err(e) => { crate::say!("Redémarrage impossible : {e}. Relancez SilverDoc."); std::process::exit(1) }
         }
     }
 }
@@ -213,5 +269,96 @@ mod tests {
             w.finish().unwrap();
         }
         assert_eq!(extract_exe(&buf.into_inner()).unwrap(), b"BINARY");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn swaps_app_bundle() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let x: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            w.add_directory("SilverDoc.app/", x).unwrap();
+            w.start_file("SilverDoc.app/Contents/MacOS/silverdoc", x).unwrap(); w.write_all(b"NEW").unwrap();
+            w.start_file("SilverDoc.app/Contents/Info.plist", zip::write::SimpleFileOptions::default()).unwrap(); w.write_all(b"plist").unwrap();
+            w.finish().unwrap();
+        }
+        let zip = buf.into_inner();
+        assert!(zip_has_app(&zip));
+        let dir = std::env::temp_dir().join(format!("sd-bundle-{}", std::process::id()));
+        let app = dir.join("SilverDoc.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/silverdoc"), b"OLD").unwrap();
+        std::fs::write(app.join("Contents/vieux.txt"), b"x").unwrap();
+        replace_bundle(&zip, &app).unwrap();
+        let exe = app.join("Contents/MacOS/silverdoc");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"NEW");
+        assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(!app.join("Contents/vieux.txt").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "dossiers temporaires nettoyés");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+/// Fenêtres ouvertes (identifiant → dernier signe de vie) et heure du dernier « au revoir ».
+#[derive(Clone, Default)]
+pub struct Windows(std::sync::Arc<std::sync::Mutex<(std::collections::HashMap<String, u64>, u64)>>);
+
+#[derive(serde::Deserialize, Default)]
+struct WinId { #[serde(default)] id: String }
+
+async fn ping(State(s): State<AppState>, body: Option<Json<WinId>>) -> Json<Value> {
+    let id = body.map(|b| b.0.id).unwrap_or_default();
+    s.ping.0.lock().unwrap().0.insert(id, now());
+    Json(json!({"ok": true}))
+}
+
+/// Envoyé par une fenêtre qui se ferme (ou se recharge : elle renverra un signe de vie aussitôt).
+async fn bye(State(s): State<AppState>, body: String) -> Json<Value> {
+    let id = serde_json::from_str::<WinId>(&body).map(|w| w.id).unwrap_or_default();
+    let mut g = s.ping.0.lock().unwrap();
+    g.0.remove(&id);
+    g.1 = now();
+    Json(json!({"ok": true}))
+}
+
+fn shutdown(db: &crate::db::Db) -> ! {
+    if let Ok(c) = db.lock() { let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"); }
+    crate::say!("SilverDoc arrêté.");
+    std::process::exit(0)
+}
+
+async fn quit(State(s): State<AppState>) -> Json<Value> {
+    let db = s.db.clone();
+    tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(400)).await; shutdown(&db) });
+    Json(json!({"ok": true}))
+}
+
+/// Les fenêtres ouvertes envoient un signe de vie toutes les 20 s et un « au revoir » en se fermant.
+/// SilverDoc s'arrête quelques secondes après la fermeture de la dernière fenêtre, ou après 4 min
+/// sans nouvelles (fenêtre plantée). Une mise en veille de l'ordinateur ne compte pas.
+pub async fn idle_watchdog(win: Windows, db: crate::db::Db) {
+    const STALE: u64 = 240;
+    const AFTER_BYE: u64 = 8;
+    let mut last_tick = now();
+    let mut seen = false;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        let t = now();
+        let mut g = win.0.lock().unwrap();
+        if t.saturating_sub(last_tick) > 60 { for v in g.0.values_mut() { *v = t; } } // retour de veille
+        last_tick = t;
+        g.0.retain(|_, p| t.saturating_sub(*p) <= STALE);
+        if !g.0.is_empty() { seen = true; continue; }
+        let bye = g.1;
+        drop(g);
+        if seen && (bye == 0 || t.saturating_sub(bye) >= AFTER_BYE) {
+            crate::say!("Plus aucune fenêtre ouverte : arrêt de SilverDoc.");
+            shutdown(&db);
+        }
     }
 }

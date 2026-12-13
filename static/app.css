@@ -703,3 +703,12 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .ok-pill, .warn-pill { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 8px; margin-left: 6px; }
 .ok-pill { background: rgba(52, 199, 89, .16); color: #1d6b34; }
 .warn-pill { background: rgba(255, 149, 0, .18); color: #8a4b00; }
+
+/* Quitter / application fermée */
+.quit-btn { padding: 7px 11px; }
+.quit-btn:hover { background: rgba(255, 59, 48, .14); color: #c5221f; }
+.app-closed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(245, 246, 250, .86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); text-align: center; }
+.app-closed > div { background: #fff; border-radius: 22px; padding: 34px 44px; box-shadow: 0 20px 60px rgba(0, 0, 0, .15); max-width: 440px; }
+.app-closed .ac-ico { font-size: 44px; }
+.app-closed h2 { margin: 8px 0; }
+.app-closed .muted { color: var(--muted); font-size: 14px; }

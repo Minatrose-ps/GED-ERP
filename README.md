@@ -4,10 +4,15 @@ Outil de documentation exhaustive de l'ERP **SilverCS**, écrit en **Rust**. Un 
 
 ## Démarrer
 
-Téléchargez la dernière version dans l'onglet **Releases** du dépôt :
+Téléchargez la dernière version dans l'onglet **Releases** du dépôt (Release « latest ») :
 
-- **Windows** : `SilverDoc-windows.zip`, dézippez, puis double-clic sur `silverdoc.exe` (la première fois, Windows SmartScreen peut demander « Informations complémentaires › Exécuter quand même »).
-- **macOS** (Apple Silicon et Intel) : `SilverDoc-macos.zip`, dézippez, puis **clic droit > Ouvrir** sur `SilverDoc.command` la première fois (voir `LISEZMOI.txt`).
+- **Mac** (Apple Silicon et Intel) : `SilverDoc-macos.dmg`. Ouvrez-le et glissez **SilverDoc** dans **Applications**. SilverDoc se lance ensuite depuis le Launchpad, Spotlight ou le dossier Applications.
+  Premier lancement : l'application n'étant pas signée par Apple, macOS la bloque une fois. Faites **clic droit › Ouvrir** sur SilverDoc dans Applications, ou **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
+- **Windows** : `SilverDoc-setup.exe`. L'installeur ne demande pas de droits administrateur, ajoute SilverDoc au menu Démarrer (et au bureau si vous le souhaitez) et se désinstalle depuis *Paramètres › Applications*. Premier lancement : SmartScreen peut afficher « Informations complémentaires › Exécuter quand même ».
+
+SilverDoc s'ouvre dans **sa propre fenêtre**, sans console. Il s'arrête tout seul quelques secondes après la fermeture de sa dernière fenêtre (ou avec le bouton **⏻** de la barre du haut). Le journal est dans `silverdoc.log`, dans le dossier de données.
+
+Les fichiers `SilverDoc-macos.zip` et `SilverDoc-windows.zip` servent à la mise à jour intégrée.
 
 En ligne de commande :
 
@@ -25,7 +30,7 @@ Puis ouvrir http://127.0.0.1:8080. Options :
 | `--onglet` | | Ouvre SilverDoc dans un onglet du navigateur plutôt que dans sa propre fenêtre |
 | `--sans-fenetre` | | N'ouvre rien (serveur seul, par exemple sur un poste partagé) |
 
-Au lancement, SilverDoc s'ouvre dans **sa propre fenêtre** (mode application d'Edge ou de Chrome, sans onglets ni barre d'adresse), sinon dans le navigateur par défaut. Une petite fenêtre (console Windows ou Terminal Mac) reste ouverte : la fermer arrête SilverDoc. Relancer SilverDoc alors qu'il tourne déjà rouvre simplement la fenêtre.
+Au lancement, SilverDoc s'ouvre dans **sa propre fenêtre** (mode application d'Edge ou de Chrome, sans onglets ni barre d'adresse), sinon dans le navigateur par défaut. Relancer SilverDoc alors qu'il tourne déjà rouvre simplement la fenêtre.
 
 ### Où sont les données, et comment mettre à jour
 

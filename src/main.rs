@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! SilverDoc — documentation de l'ERP SilverCS.
 //! Un seul exécutable : serveur web + base SQLite + interface embarquée.
 mod annotate;
@@ -11,6 +12,31 @@ mod refs;
 mod schema;
 mod templates;
 mod update;
+
+/// Message affiché dans la console (s'il y en a une) et ajouté au journal `silverdoc.log`
+/// du dossier de données (l'application installée n'a pas de console).
+#[macro_export]
+macro_rules! say { ($($t:tt)*) => { $crate::log_line(&format!($($t)*)) }; }
+
+pub fn log_line(msg: &str) {
+    use std::io::Write;
+    println!("{msg}");
+    let _ = std::fs::create_dir_all(data_dir());
+    let f = data_dir().join("silverdoc.log");
+    if std::fs::metadata(&f).map(|m| m.len() > 1_000_000).unwrap_or(false) { let _ = std::fs::rename(&f, data_dir().join("silverdoc.log.1")); }
+    if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(o, "[{t}] {msg}");
+    }
+}
+
+/// Erreur bloquante au démarrage : journalisée, puis le journal est ouvert pour que l'utilisateur la voie.
+fn fatal(msg: &str) -> ! {
+    say!("ERREUR : {msg}");
+    use std::io::IsTerminal;
+    if !std::io::stdout().is_terminal() { open_path(&data_dir().join("silverdoc.log").to_string_lossy()); }
+    std::process::exit(1)
+}
 
 /// Chemin du programme au démarrage (sert à le relancer après une mise à jour).
 pub static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -86,7 +112,7 @@ fn default_db_path() -> anyhow::Result<String> {
         if let Some(old) = olds.into_iter().find(|o| o.exists()) {
             let c = rusqlite::Connection::open(&old)?;
             c.execute("VACUUM INTO ?1", [target.to_string_lossy().to_string()])?;
-            println!("Ancienne base {} recopiée dans {} (l'original n'est pas modifié).", old.display(), target.display());
+            say!("Ancienne base {} recopiée dans {} (l'original n'est pas modifié).", old.display(), target.display());
         }
     }
     Ok(target.to_string_lossy().into_owned())
@@ -113,26 +139,32 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let Some(listener) = listener else {
+        if restarted { fatal(&format!("le port {port} est resté occupé après la mise à jour. Relancez SilverDoc.")); }
         // Déjà lancé (ou port occupé) : on ouvre simplement la fenêtre sur l'instance existante.
-        println!("SilverDoc est déjà lancé sur {url} : ouverture de la fenêtre.");
+        say!("SilverDoc est déjà lancé sur {url} : ouverture de la fenêtre.");
         if show { open_window(&url); }
         std::thread::sleep(std::time::Duration::from_secs(2));
         return Ok(());
     };
-    let path = match arg("--db") { Some(p) => p, None => default_db_path()? };
+    let path = match arg("--db") { Some(p) => p, None => default_db_path().unwrap_or_else(|e| fatal(&e.to_string())) };
     let db = match db::open(&path) {
         Ok(d) => d,
-        Err(e) => { eprintln!("ERREUR : {e}"); std::process::exit(1) }
+        Err(e) => fatal(&e.to_string()),
     };
     db::seed(&db.lock().unwrap())?;
-    println!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
+    say!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
     match export::find_browser() {
-        Some(b) => println!("Export PDF via : {}", b.display()),
-        None => println!("Aucun Edge/Chrome détecté : l'export PDF passera par l'impression du navigateur."),
+        Some(b) => say!("Export PDF via : {}", b.display()),
+        None => say!("Aucun Edge/Chrome détecté : l'export PDF passera par l'impression du navigateur."),
     }
-    println!("Laissez cette fenêtre ouverte pendant l'utilisation ; la fermer arrête SilverDoc.");
     if show { open_window(&url); }
-    axum::serve(listener, app(api::AppState { db, port })).await?;
+    let ping = update::Windows::default();
+    // Arrêt automatique quand plus aucune fenêtre n'est ouverte (comme une application normale).
+    let local = host == "127.0.0.1" || host == "localhost";
+    if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {
+        tokio::spawn(update::idle_watchdog(ping.clone(), db.clone()));
+    }
+    axum::serve(listener, app(api::AppState { db, port, ping })).await?;
     Ok(())
 }
 
@@ -145,10 +177,18 @@ fn open_window(url: &str) {
             if std::process::Command::new(b).arg(format!("--app={url}")).arg("--window-size=1440,920").spawn().is_ok() { return; }
         }
     }
+    open_path(url);
+}
+
+/// Ouvre une adresse ou un fichier avec l'application par défaut du système.
+fn open_path(target: &str) {
     #[cfg(windows)]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd").args(["/C", "start", "", target]).creation_flags(0x0800_0000).spawn();
+    }
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    let _ = std::process::Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let _ = std::process::Command::new("xdg-open").arg(target).spawn();
 }
