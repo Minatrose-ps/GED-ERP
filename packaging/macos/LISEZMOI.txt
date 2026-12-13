@@ -1,0 +1,23 @@
+SilverDoc pour macOS (Apple Silicon et Intel)
+=============================================
+
+1. Dézippez SilverDoc-macos.zip et placez le dossier SilverDoc où vous voulez
+   (par exemple dans Documents). Vos données seront dans SilverDoc/silverdoc.db.
+
+2. Premier lancement : faites un clic droit (ou Ctrl+clic) sur SilverDoc.command,
+   choisissez « Ouvrir », puis confirmez « Ouvrir » dans la fenêtre d'avertissement.
+   L'application n'est pas signée par un développeur Apple : macOS demande cette
+   confirmation une seule fois.
+
+   Si macOS refuse quand même (« endommagé » ou « ne peut pas être ouvert ») :
+   ouvrez le Terminal et tapez :
+       xattr -dr com.apple.quarantine ~/Documents/SilverDoc
+   (adaptez le chemin), puis double-cliquez à nouveau sur SilverDoc.command.
+   Autre possibilité : Réglages Système > Confidentialité et sécurité >
+   « Ouvrir quand même ».
+
+3. Le navigateur s'ouvre sur http://127.0.0.1:8080. Laissez la fenêtre du
+   Terminal ouverte tant que vous utilisez SilverDoc ; fermez-la pour l'arrêter.
+
+Export PDF : utilise Google Chrome ou Microsoft Edge s'ils sont installés,
+sinon la fenêtre d'impression du navigateur (« Enregistrer au format PDF »).

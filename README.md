@@ -4,8 +4,15 @@ Outil de documentation exhaustive de l'ERP **SilverCS**, écrit en **Rust**. Un 
 
 ## Démarrer
 
+Téléchargez la dernière version dans l'onglet **Releases** du dépôt :
+
+- **Windows** : `SilverDoc-windows.zip`, puis lancez `silverdoc.exe --open` (ou double-clic).
+- **macOS** (Apple Silicon et Intel) : `SilverDoc-macos.zip`, dézippez, puis **clic droit > Ouvrir** sur `SilverDoc.command` la première fois (voir `LISEZMOI.txt`).
+
+En ligne de commande :
+
 ```
-silverdoc.exe --open
+silverdoc --open
 ```
 
 Puis ouvrir http://127.0.0.1:8080. Options :
@@ -48,4 +55,4 @@ cargo run -- --open # lancer en local
 cargo build --release
 ```
 
-Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit `silverdoc.exe` à chaque push sur `main`.
+Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit les binaires Windows et macOS (universel) à chaque push sur `main`, et les publie dans une Release à chaque tag `v*`.
