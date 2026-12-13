@@ -27,7 +27,8 @@ jobs:
       - run: Compress-Archive -Path target/release/silverdoc.exe -DestinationPath SilverDoc-windows.zip
       - name: Numéro de version publié (lu par la mise à jour intégrée)
         shell: bash
-        run: echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\", \"date\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > SilverDoc-windows.json
+        run: |
+          echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\", \"date\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > SilverDoc-windows.json
       - uses: actions/upload-artifact@v4
         with:
           name: SilverDoc-windows
