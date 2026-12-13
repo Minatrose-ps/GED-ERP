@@ -6,6 +6,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.22"
 axum = "0.8"
 docx-rs = "0.4.22"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

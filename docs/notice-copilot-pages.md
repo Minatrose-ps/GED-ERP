@@ -57,6 +57,9 @@
 | `fields[].mandatory` | non | `true` si la saisie est obligatoire. |
 | `fields[].default` | non | Valeur par défaut, `""` sinon. |
 | `fields[].description` | oui | Rôle, règles de saisie, contrôles, valeurs possibles. Markdown léger autorisé. |
+| `fields[].zone` | non | Position du champ sur la capture, en fractions de l'image : `{ "x": 0.19, "y": 0.18, "w": 0.16, "h": 0.07 }` (0 = bord gauche/haut, 1 = bord droit/bas). Utilisé seulement avec `screenshot`. |
+| `pages[].screenshot` | non | Capture d'écran intégrée : `"data:image/png;base64,…"` (PNG ou JPEG). **Copilot ne sait pas produire d'image : laisse ce champ de côté**, il sert aux scripts. Une capture déjà posée dans SilverDoc n'est jamais remplacée. |
+| `pages[].screen_caption` | non | Légende de la capture. |
 | `uses.ve` | non | Variables d'environnement lues : chaînes `"CODE"` ou objets `{ "code", "note" }`. |
 | `uses.param` | non | Tables de paramétrage utilisées (même forme). |
 | `uses.menus`, `uses.programs`, `uses.screens`, `uses.procedures` | non | Autres éléments SilverCS liés (même forme). |

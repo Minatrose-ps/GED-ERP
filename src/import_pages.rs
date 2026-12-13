@@ -40,24 +40,41 @@ fn normalize_kind(k: &str) -> Option<&'static str> {
 
 /// Construit le contenu d'une page à partir de la description Copilot,
 /// en conservant les captures et zones déjà dessinées si la page existe.
-fn build_content(p: &Value, idx: usize, old: Option<&Value>) -> Value {
+fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i64>) -> Value {
     let mut ids = IdGen(0, format!("i{idx}_"));
     let mut blocks = to_blocks(st(p, "markdown"), &mut ids);
     let fields = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
     let old_blocks = old.and_then(|o| o["blocks"].as_array()).cloned().unwrap_or_default();
-    let old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot").cloned().collect();
+    let mut old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot").cloned().collect();
+    // Une capture fournie dans le fichier ne remplace qu'une capture vide (jamais une capture déjà posée).
+    let has_old_image = old_shots.iter().any(|s| s["image_id"].is_i64());
+    if new_image.is_some() && !has_old_image { old_shots.clear(); }
     let old_field = |name: &str| old_blocks.iter().find(|b| b["type"] == "field" && b["name"].as_str().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false)).cloned();
     if !fields.is_empty() || !old_shots.is_empty() {
         let shot_id = old_shots.first().and_then(|s| s["id"].as_str()).map(String::from).unwrap_or_else(|| ids.next());
         blocks.push(json!({"id": ids.next(), "type": "heading", "level": 2, "text": "Écran et champs"}));
+        let mut zones = vec![];
+        let use_new = old_shots.is_empty() && new_image.is_some();
+        let mut field_zone: Vec<Option<String>> = vec![];
+        for f in &fields {
+            let z = f.get("zone").filter(|_| use_new).and_then(|z| {
+                let g = |k: &str| z.get(k).and_then(Value::as_f64).map(|v| v.clamp(0.0, 1.0));
+                Some((g("x")?, g("y")?, g("w")?, g("h")?))
+            });
+            field_zone.push(z.map(|(x, y, w, h)| {
+                let id = format!("z{}", zones.len() + 1);
+                zones.push(json!({"id": id, "n": zones.len() + 1, "x": x, "y": y, "w": w, "h": h}));
+                id
+            }));
+        }
         if old_shots.is_empty() {
-            blocks.push(json!({"id": shot_id, "type": "screenshot", "image_id": null, "caption": st(p, "screen_caption"), "zones": []}));
+            blocks.push(json!({"id": shot_id, "type": "screenshot", "image_id": new_image, "caption": st(p, "screen_caption"), "zones": zones}));
         } else {
             blocks.extend(old_shots.iter().cloned());
         }
-        for f in &fields {
+        for (fi, f) in fields.iter().enumerate() {
             let name = st(f, "name");
-            let prev = old_field(name);
+            let prev = old_field(name).or_else(|| field_zone[fi].as_ref().map(|z| json!({"shot": shot_id, "zone": z})));
             blocks.push(json!({
                 "id": ids.next(), "type": "field", "name": name,
                 "shot": prev.as_ref().map(|b| b["shot"].clone()).unwrap_or(json!(shot_id)),
@@ -91,6 +108,18 @@ fn build_content(p: &Value, idx: usize, old: Option<&Value>) -> Value {
         }
     }
     json!({"blocks": blocks, "meta": {"deps": deps, "tables": tables}})
+}
+
+/// Décode une capture fournie en `data:image/png;base64,...` (ou base64 brut).
+fn decode_image(src: &str) -> Result<(String, Vec<u8>, u32, u32), String> {
+    use base64::Engine;
+    let b64 = src.split_once("base64,").map(|(_, b)| b).unwrap_or(src);
+    let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let data = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| format!("base64 invalide : {e}"))?;
+    let fmt = image::guess_format(&data).map_err(|e| format!("format inconnu : {e}"))?;
+    let img = image::load_from_memory(&data).map_err(|e| format!("image illisible : {e}"))?;
+    let mime = match fmt { image::ImageFormat::Jpeg => "image/jpeg", image::ImageFormat::Png => "image/png", _ => return Err("seuls PNG et JPEG sont acceptés".into()) };
+    Ok((mime.into(), data, img.width(), img.height()))
 }
 
 fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str) -> rusqlite::Result<Option<i64>> {
@@ -142,7 +171,19 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 Some(id) => page_row(c, id)?.map(|v| v["content"].clone()),
                 None => None,
             };
-            let content = build_content(p, i, old_content.as_ref());
+            let has_image = old_content.as_ref().and_then(|o| o["blocks"].as_array()).is_some_and(|b| b.iter().any(|x| x["type"] == "screenshot" && x["image_id"].is_i64()));
+            let new_image = match st(p, "screenshot") {
+                "" => None,
+                _ if has_image => { warnings.push(format!("« {title} » : capture déjà présente, celle du fichier est ignorée")); None }
+                src => match decode_image(src) {
+                    Ok((mime, data, w, h)) => {
+                        c.execute("INSERT INTO images(mime, data, width, height) VALUES (?1, ?2, ?3, ?4)", params![mime, data, w, h])?;
+                        Some(c.last_insert_rowid())
+                    }
+                    Err(e) => { warnings.push(format!("« {title} » : capture ignorée ({e})")); None }
+                },
+            };
+            let content = build_content(p, i, old_content.as_ref(), new_image);
             let input = PageIn {
                 title: title.into(),
                 space_id: Some(space),
@@ -231,5 +272,32 @@ mod tests {
         assert!(blocks.iter().any(|b| b["name"] == "Code client" && b["zone"] == "z1"));
         let parent: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get(0)).unwrap();
         assert!(parent.is_some());
+    }
+
+    #[test]
+    fn import_screenshot_with_zones() {
+        use base64::Engine;
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()));
+        let data = json!({"format": "silverdoc-pages/1", "pages": [{"title": "Écran test", "type": "menu", "code": "T01", "markdown": "x", "screenshot": url,
+            "fields": [{"name": "A", "description": "a", "zone": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}}, {"name": "B", "description": "b"}]}]});
+        run_import(&c, &data, false, None).unwrap();
+        let id: i64 = c.query_row("SELECT id FROM pages WHERE code='T01'", [], |r| r.get(0)).unwrap();
+        let content = page_row(&c, id).unwrap().unwrap()["content"].clone();
+        let blocks = content["blocks"].as_array().unwrap();
+        let shot = blocks.iter().find(|b| b["type"] == "screenshot").unwrap();
+        assert!(shot["image_id"].is_i64());
+        assert_eq!(shot["zones"].as_array().unwrap().len(), 1);
+        let fa = blocks.iter().find(|b| b["type"] == "field" && b["name"] == "A").unwrap();
+        assert_eq!(fa["zone"], shot["zones"][0]["id"]);
+        // Ré-import : la capture existante est gardée, pas de doublon d'image
+        let r = run_import(&c, &data, false, None).unwrap();
+        assert_eq!(r["warnings"].as_array().unwrap().len(), 1);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
     }
 }

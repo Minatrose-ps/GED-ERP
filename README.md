@@ -63,6 +63,8 @@ Variable d'environnement `SILVERDOC_BROWSER` : chemin d'Edge ou de Chrome pour l
 - [docs/notice-copilot-pages.md](docs/notice-copilot-pages.md) : générer des pages de documentation.
 - Exemples : [docs/exemple-schema.json](docs/exemple-schema.json), [docs/exemple-pages.json](docs/exemple-pages.json).
 
+Jeu de démonstration complet : `docs/exemple-erp-33-tables.json` (schéma, menu Bases de données) puis `docs/exemple-doc-complete.json` (48 pages avec captures et zones, menu Import Copilot). Il est généré par `tools/gen_exemple_doc.py`.
+
 Elles sont aussi téléchargeables depuis l'application (menus « Bases de données » et « Import Copilot »).
 
 ## Développement
