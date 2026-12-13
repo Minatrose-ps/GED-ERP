@@ -230,13 +230,13 @@ async function settingsDialog() {
   const cell = (k, i, label) => `<div><small>${label}</small><textarea class="input" rows="2" data-c="${k}" data-i="${i}">${esc(conf[k][i])}</textarea></div>`;
   let logoId = conf.logo_id || null;
   const m = modal({
-    title: "Cartouche des exports Word et PDF", wide: true,
+    title: "Réglages : logo et cartouche des exports", wide: true,
     body: `<p style="margin-top:0">Le cartouche est imprimé en <b>en-tête</b> et en <b>pied</b> de chaque page exportée.</p>
       <div class="row"><label style="font-size:14px"><input type="checkbox" data-en ${conf.enabled ? "checked" : ""}> Ajouter le cartouche aux exports</label></div>
       <div class="set-grid">
         <div><label class="lbl">Thème</label><div class="theme-pick">${THEMES.map(([k, l, d]) => `<label class="theme-opt ${conf.theme === k ? "on" : ""}"><input type="radio" name="theme" value="${k}" ${conf.theme === k ? "checked" : ""}><span class="theme-mini tm-${k}"><i></i><b></b><em></em></span><b>${l}</b><small>${d}</small></label>`).join("")}</div></div>
-        <div><label class="lbl">Logo de la société</label><div class="logo-box" data-logo></div>
-          <div class="row" style="margin-top:6px"><label class="btn sm">📁 Choisir une image<input type="file" accept="image/png,image/jpeg" data-lf hidden></label><button class="btn sm ghost" data-lrm>Retirer</button></div>
+        <div><label class="lbl">Logo de la société</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
+          <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div>
           <div class="row" style="margin-top:12px"><div class="grow"><label class="lbl">Société</label><input class="input" data-soc value="${esc(conf.societe || "")}" placeholder="Nom affiché par {societe}"></div>
           <div><label class="lbl">Couleur</label><input type="color" data-acc value="${esc(conf.accent || "#2563eb")}" style="width:52px;height:38px;border:0;background:none"></div></div></div>
       </div>
@@ -253,7 +253,8 @@ async function settingsDialog() {
   const theme = () => $("input[name=theme]:checked", m.el)?.value || "moderne";
   const collect = () => ({ enabled: $("[data-en]", m.el).checked, theme: theme(), accent: $("[data-acc]", m.el).value, logo_id: logoId, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
   const sample = { titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Module Ventes", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: new Date().toLocaleDateString("fr-FR"), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
-  const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt="">` : `<span class="empty-hint">Aucun logo</span>`; };
+  const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
+  $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
   const preview = () => {
     const c = collect(); sample.societe = c.societe || "";
     $$(".theme-opt", m.el).forEach((o) => o.classList.toggle("on", $("input", o).checked));
@@ -280,6 +281,9 @@ async function settingsDialog() {
   renderLogo(); preview();
 }
 $("#settings").onclick = settingsDialog;
+// Clic droit (ou Alt+clic) sur le logo de la barre : ouvre directement les réglages
+$("#topbar .logo").addEventListener("contextmenu", (e) => { e.preventDefault(); settingsDialog(); });
+$("#topbar .logo").addEventListener("click", (e) => { if (e.altKey) { e.preventDefault(); settingsDialog(); } });
 
 async function viewHome() {
   setNav("doc"); showSidebar(true); setLabel("Accueil");
