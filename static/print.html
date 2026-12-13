@@ -39,17 +39,53 @@ function cssStr(t) {
 async function cartouche(q) {
   const c = await api(`/api/cartouche?${q}`).catch(() => null);
   if (!c || !c.enabled) return;
-  const box = (pos, txt, extra = "") => `@${pos} { content: ${cssStr(txt)}; white-space: pre-wrap; font: 8.5pt -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #334155; border: .6pt solid #94a3b8; padding: 1.5mm 2.5mm; vertical-align: middle; ${extra} }`;
+  if (c.logo_id) {
+    // Largeur réelle du logo à la hauteur imprimée, pour placer le texte juste à côté
+    const img = new Image(); img.src = `/api/images/${c.logo_id}`;
+    await new Promise((r) => { img.onload = img.onerror = r; });
+    c.logoRatio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 2;
+  }
+  document.head.appendChild(Object.assign(document.createElement("style"), { textContent: cartoucheCss(c) }));
+}
+/** Feuille @page du cartouche selon le thème (moderne, bandeau, classique). */
+function cartoucheCss(c) {
+  const A = c.accent || "#2563eb";
+  const font = `-apple-system, "Segoe UI", Helvetica, Arial, sans-serif`;
+  const logo = c.logo_id ? `url(/api/images/${c.logo_id})` : "";
   const [h1, h2, h3] = c.header, [f1, f2, f3] = c.footer;
-  const st = document.createElement("style");
-  st.textContent = `@page { margin: 30mm 14mm 24mm;
-    ${box("top-left", h1, "text-align: left; width: 30%; margin: 8mm 0 3mm;")}
-    ${box("top-center", h2, "text-align: center; width: 40%; font-weight: 700; font-size: 10pt; background: #f1f5f9; margin: 8mm 0 3mm;")}
-    ${box("top-right", h3, "text-align: right; width: 30%; margin: 8mm 0 3mm;")}
-    ${box("bottom-left", f1, "text-align: left; width: 30%; margin: 3mm 0 7mm;")}
-    ${box("bottom-center", f2, "text-align: center; width: 40%; margin: 3mm 0 7mm;")}
-    ${box("bottom-right", f3, "text-align: right; width: 30%; margin: 3mm 0 7mm;")} }`;
-  document.head.appendChild(st);
+  const T = {
+    moderne: {
+      head: `vertical-align: bottom; padding: 0 0 2.2mm; border-bottom: 1.4pt solid ${A}; margin: 9mm 0 4mm; color: #64748b; font: 8.5pt ${font};`,
+      title: `color: #0f172a; font: 700 11.5pt ${font};`, right: `color: ${A}; font: 600 9pt ${font};`,
+      foot: `vertical-align: top; padding: 2mm 0 0; border-top: .6pt solid #cbd5e1; margin: 4mm 0 8mm; color: #64748b; font: 8pt ${font};`,
+      pageNo: `color: ${A}; font: 700 8.5pt ${font};`,
+    },
+    bandeau: {
+      head: `vertical-align: middle; padding: 2.5mm 4mm; background-color: ${A}; color: #fff; margin: 7mm 0 4mm; font: 8.5pt ${font};`,
+      title: `font: 700 11.5pt ${font}; color: #fff;`, right: `font: 600 9pt ${font}; color: #fff;`,
+      foot: `vertical-align: middle; padding: 2mm 4mm; background-color: #f1f5f9; color: #475569; margin: 4mm 0 7mm; font: 8pt ${font};`,
+      pageNo: `font: 700 8.5pt ${font}; color: #0f172a;`,
+    },
+    classique: {
+      head: `vertical-align: middle; padding: 1.5mm 2.5mm; border: .6pt solid #94a3b8; margin: 8mm 0 3mm; color: #334155; font: 8.5pt ${font};`,
+      title: `font: 700 10pt ${font}; background-color: #f1f5f9;`, right: ``,
+      foot: `vertical-align: middle; padding: 1.5mm 2.5mm; border: .6pt solid #94a3b8; margin: 3mm 0 7mm; color: #334155; font: 8.5pt ${font};`,
+      pageNo: ``,
+    },
+  }[c.theme] || null;
+  const t = T || { head: "", title: "", right: "", foot: "", pageNo: "" };
+  const box = (pos, txt, css) => `@${pos} { content: ${cssStr(txt)}; white-space: pre-wrap; box-sizing: border-box; ${css} }`;
+  const lh = c.theme === "bandeau" ? 8 : 10, lx = c.theme === "moderne" ? 0 : c.theme === "bandeau" ? 4 : 2.5;
+  const lw = Math.min(lh * (c.logoRatio || 2), 45);
+  const logoCss = logo ? `background-image: ${logo}; background-repeat: no-repeat; background-position: ${lx}mm center; background-size: ${lw}mm ${lh}mm; padding-left: ${h1 ? lx + lw + 3 : lx + lw}mm; min-height: ${lh + 2}mm;` : "";
+  const leftHead = `${t.head} ${logoCss}`;
+  return `@page { margin: 32mm 14mm 24mm;
+    ${box("top-left", h1, `${leftHead} text-align: left; width: 30%;`)}
+    ${box("top-center", h2, `${t.head} ${t.title} text-align: center; width: 40%;`)}
+    ${box("top-right", h3, `${t.head} ${t.right} text-align: right; width: 30%;`)}
+    ${box("bottom-left", f1, `${t.foot} text-align: left; width: 30%;`)}
+    ${box("bottom-center", f2, `${t.foot} text-align: center; width: 40%;`)}
+    ${box("bottom-right", f3, `${t.foot} ${t.pageNo} text-align: right; width: 30%;`)} }`;
 }
 async function run() {
   await cartouche(scope === "page" ? `page=${id}` : `space=${id}`);

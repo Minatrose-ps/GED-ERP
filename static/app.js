@@ -1,5 +1,5 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
@@ -213,39 +213,71 @@ async function askUser(force = false) {
 function renderUser() { $("#user-chip").innerHTML = `<span class="avatar">${esc((currentUser() || "?").slice(0, 1).toUpperCase())}</span>${esc(currentUser() || "Anonyme")}`; }
 $("#user-chip").onclick = () => askUser(true);
 
+/** Logo de la société dans la barre du haut (réglage du cartouche). */
+async function renderBrand(conf) {
+  conf = conf || (await api("/api/settings/cartouche").catch(() => null))?.conf;
+  const logo = $("#topbar .logo");
+  logo.innerHTML = conf?.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><span>SilverDoc</span>` : `📘 <span>SilverDoc</span>`;
+}
+
+const THEMES = [
+  ["moderne", "Moderne", "Épuré : logo, titre en gras, filet de couleur"],
+  ["bandeau", "Bandeau couleur", "En-tête plein dans la couleur d'accent"],
+  ["classique", "Classique encadré", "Cases encadrées, façon cartouche technique"],
+];
 async function settingsDialog() {
   const { conf, variables } = await api("/api/settings/cartouche");
   const cell = (k, i, label) => `<div><small>${label}</small><textarea class="input" rows="2" data-c="${k}" data-i="${i}">${esc(conf[k][i])}</textarea></div>`;
+  let logoId = conf.logo_id || null;
   const m = modal({
     title: "Cartouche des exports Word et PDF", wide: true,
-    body: `<p style="margin-top:0">Le cartouche est imprimé en <b>en-tête</b> et en <b>pied</b> de chaque page exportée. Chaque case accepte du texte et des variables, une par ligne si besoin.</p>
-      <div class="row"><label style="font-size:14px"><input type="checkbox" data-en ${conf.enabled ? "checked" : ""}> Ajouter le cartouche aux exports</label><span class="grow"></span><label class="lbl" style="margin:0">Société</label><input class="input" style="width:260px" data-soc value="${esc(conf.societe || "")}" placeholder="Nom affiché par {societe}"></div>
-      <div class="cart-grid"><h4>En-tête</h4>${cell("header", 0, "Gauche")}${cell("header", 1, "Centre")}${cell("header", 2, "Droite")}
+    body: `<p style="margin-top:0">Le cartouche est imprimé en <b>en-tête</b> et en <b>pied</b> de chaque page exportée.</p>
+      <div class="row"><label style="font-size:14px"><input type="checkbox" data-en ${conf.enabled ? "checked" : ""}> Ajouter le cartouche aux exports</label></div>
+      <div class="set-grid">
+        <div><label class="lbl">Thème</label><div class="theme-pick">${THEMES.map(([k, l, d]) => `<label class="theme-opt ${conf.theme === k ? "on" : ""}"><input type="radio" name="theme" value="${k}" ${conf.theme === k ? "checked" : ""}><span class="theme-mini tm-${k}"><i></i><b></b><em></em></span><b>${l}</b><small>${d}</small></label>`).join("")}</div></div>
+        <div><label class="lbl">Logo de la société</label><div class="logo-box" data-logo></div>
+          <div class="row" style="margin-top:6px"><label class="btn sm">📁 Choisir une image<input type="file" accept="image/png,image/jpeg" data-lf hidden></label><button class="btn sm ghost" data-lrm>Retirer</button></div>
+          <div class="row" style="margin-top:12px"><div class="grow"><label class="lbl">Société</label><input class="input" data-soc value="${esc(conf.societe || "")}" placeholder="Nom affiché par {societe}"></div>
+          <div><label class="lbl">Couleur</label><input type="color" data-acc value="${esc(conf.accent || "#2563eb")}" style="width:52px;height:38px;border:0;background:none"></div></div></div>
+      </div>
+      <label class="lbl">Aperçu (avec des valeurs d'exemple)</label><div class="cart-preview" data-prev></div>
+      <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Contenu des cases (texte et variables)</summary>
+      <div class="cart-grid"><h4>En-tête</h4>${cell("header", 0, "Gauche (à côté du logo)")}${cell("header", 1, "Centre")}${cell("header", 2, "Droite")}
         <h4>Pied de page</h4>${cell("footer", 0, "Gauche")}${cell("footer", 1, "Centre")}${cell("footer", 2, "Droite")}</div>
       <label class="lbl">Variables (cliquez pour l'insérer dans la case active)</label>
-      <div class="chips">${variables.map((v) => `<button class="btn sm" data-v="${v.key}" title="${esc(v.label)}"><code>{${v.key}}</code> ${esc(v.label)}</button>`).join("")}</div>
-      <label class="lbl">Aperçu (avec des valeurs d’exemple)</label><div class="cart-preview" data-prev></div>`,
-    footer: `<button class="btn ghost" data-reset>Valeurs par défaut</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+      <div class="chips">${variables.map((v) => `<button class="btn sm" data-v="${v.key}" title="${esc(v.label)}"><code>{${v.key}}</code> ${esc(v.label)}</button>`).join("")}</div></details>`,
+    footer: `<button class="btn ghost" data-reset>Textes par défaut</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
   let active = $("[data-c]", m.el);
   $$("[data-c]", m.el).forEach((t) => (t.onfocus = () => (active = t)));
-  const collect = () => ({ enabled: $("[data-en]", m.el).checked, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
-  const sample = { titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Module Ventes", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: frDate(new Date().toISOString().slice(0, 19).replace("T", " "), false), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
+  const theme = () => $("input[name=theme]:checked", m.el)?.value || "moderne";
+  const collect = () => ({ enabled: $("[data-en]", m.el).checked, theme: theme(), accent: $("[data-acc]", m.el).value, logo_id: logoId, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
+  const sample = { titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Module Ventes", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: new Date().toLocaleDateString("fr-FR"), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
+  const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt="">` : `<span class="empty-hint">Aucun logo</span>`; };
   const preview = () => {
-    const c = collect(); sample.societe = c.societe || "—";
-    const fill = (t) => esc(t.replace(/\{(\w+)\}/g, (x, k) => sample[k] ?? x)).replace(/\n/g, "<br>");
-    const row = (cells, head) => `<div class="cart-row ${head ? "head" : ""}">${cells.map((t) => `<div>${fill(t)}</div>`).join("")}</div>`;
-    $("[data-prev]", m.el).innerHTML = c.enabled ? `${row(c.header, true)}<div class="cart-body">… contenu de la page …</div>${row(c.footer)}` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
+    const c = collect(); sample.societe = c.societe || "";
+    $$(".theme-opt", m.el).forEach((o) => o.classList.toggle("on", $("input", o).checked));
+    const fill = (t) => esc(t.split("\n").map((l) => l.replace(/\{(\w+)\}/g, (x, k) => sample[k] ?? x)).filter((l) => l.trim()).join("\n")).replace(/\n/g, "<br>");
+    const head = `<div class="cp-row cp-head"><div class="cp-l">${c.logo_id ? `<img src="/api/images/${c.logo_id}" alt="">` : ""}<span>${fill(c.header[0])}</span></div><div class="cp-c">${fill(c.header[1])}</div><div class="cp-r">${fill(c.header[2])}</div></div>`;
+    const foot = `<div class="cp-row cp-foot"><div class="cp-l">${fill(c.footer[0])}</div><div class="cp-c">${fill(c.footer[1])}</div><div class="cp-r">${fill(c.footer[2])}</div></div>`;
+    const prev = $("[data-prev]", m.el);
+    prev.className = `cart-preview cp-${c.theme}`; prev.style.setProperty("--acc", c.accent);
+    prev.innerHTML = c.enabled ? `<div class="cp-sheet">${head}<div class="cp-body"><b>Saisie des commandes</b><span></span><span></span><span style="width:70%"></span></div>${foot}</div>` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
   };
   $$("textarea, input", m.el).forEach((x) => x.addEventListener("input", preview));
-  $("[data-en]", m.el).onchange = preview;
+  $$("input[type=radio], [data-en]", m.el).forEach((x) => (x.onchange = preview));
   $$("[data-v]", m.el).forEach((b) => (b.onclick = () => {
     const t = active, tok = `{${b.dataset.v}}`, a = t.selectionStart ?? t.value.length;
     t.value = t.value.slice(0, a) + tok + t.value.slice(t.selectionEnd ?? a); t.focus(); t.selectionStart = t.selectionEnd = a + tok.length; preview();
   }));
+  $("[data-lf]", m.el).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { logoId = (await uploadImage(f)).id; renderLogo(); preview(); } catch (err) { toast(err.message, true); }
+  };
+  $("[data-lrm]", m.el).onclick = () => { logoId = null; renderLogo(); preview(); };
   $("[data-reset]", m.el).onclick = async () => { const d = (await api("/api/settings/cartouche")).default; $$("[data-c]", m.el).forEach((t) => (t.value = d[t.dataset.c][+t.dataset.i])); preview(); };
-  $("[data-ok]", m.el).onclick = async () => { await api("/api/settings/cartouche", { method: "PUT", json: collect() }); m.close(); toast("Cartouche enregistré"); };
-  preview();
+  $("[data-ok]", m.el).onclick = async () => { const c = collect(); await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Cartouche enregistré"); };
+  renderLogo(); preview();
 }
 $("#settings").onclick = settingsDialog;
 
@@ -420,5 +452,5 @@ async function route() {
 window.addEventListener("hashchange", route);
 window.addEventListener("beforeunload", (e) => { if (state.editor?.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
-(async () => { renderUser(); await loadSpaces(); await loadTree(); await route(); askUser(); })();
+(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await route(); askUser(); })();
 void download;

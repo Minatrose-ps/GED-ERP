@@ -31,6 +31,9 @@ pub fn routes() -> Router<AppState> {
 pub fn default_conf() -> Value {
     json!({
         "enabled": true,
+        "theme": "moderne",
+        "accent": "#2563eb",
+        "logo_id": null,
         "societe": "",
         "header": ["{societe}", "{titre}\n{type} {code}", "Module : {module}"],
         "footer": ["Créé le {cree_le} par {auteur}", "Modifié le {modifie_le} par {modifie_par}", "Page {page} / {pages}"],
@@ -117,12 +120,37 @@ pub fn fill(tpl: &str, vals: &[(String, String)]) -> String {
     }).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
-/// En-tête et pied résolus : (activé, [3 cases d'en-tête], [3 cases de pied]).
-pub fn resolve(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<(bool, Vec<String>, Vec<String>)> {
+/// Cartouche prêt à imprimer.
+pub struct Cart {
+    pub enabled: bool,
+    /// « moderne », « bandeau » ou « classique »
+    pub theme: String,
+    /// Couleur d'accent, sans « # » (ex. 2563EB)
+    pub accent: String,
+    pub logo: Option<i64>,
+    pub header: Vec<String>,
+    pub footer: Vec<String>,
+}
+
+impl Cart {
+    #[allow(dead_code)]
+    pub fn off() -> Cart { Cart { enabled: false, theme: "moderne".into(), accent: "2563EB".into(), logo: None, header: vec![], footer: vec![] } }
+}
+
+pub fn resolve(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Cart> {
     let conf = load_conf(c);
     let vals = values(c, page, space)?;
     let cells = |k: &str| conf[k].as_array().map(|a| a.iter().map(|x| fill(x.as_str().unwrap_or(""), &vals)).collect()).unwrap_or_else(|| vec![String::new(); 3]);
-    Ok((conf["enabled"].as_bool().unwrap_or(true), cells("header"), cells("footer")))
+    let accent: String = conf["accent"].as_str().unwrap_or("#2563eb").trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
+    let theme = match conf["theme"].as_str().unwrap_or("moderne") { t @ ("moderne" | "bandeau" | "classique") => t.to_string(), _ => "moderne".into() };
+    Ok(Cart {
+        enabled: conf["enabled"].as_bool().unwrap_or(true),
+        theme,
+        accent: if accent.len() == 6 { accent.to_uppercase() } else { "2563EB".into() },
+        logo: conf["logo_id"].as_i64(),
+        header: cells("header"),
+        footer: cells("footer"),
+    })
 }
 
 #[derive(Deserialize)]
@@ -133,8 +161,8 @@ struct Q {
 
 async fn resolved(State(s): State<AppState>, Query(q): Query<Q>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    let (enabled, header, footer) = resolve(&c, q.page, q.space)?;
-    Ok(Json(json!({"enabled": enabled, "header": header, "footer": footer})))
+    let k = resolve(&c, q.page, q.space)?;
+    Ok(Json(json!({"enabled": k.enabled, "theme": k.theme, "accent": format!("#{}", k.accent), "logo_id": k.logo, "header": k.header, "footer": k.footer})))
 }
 
 #[cfg(test)]

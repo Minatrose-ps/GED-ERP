@@ -429,9 +429,9 @@ fn footer(label: &str) -> Footer {
 }
 
 /// Une ligne de cartouche : texte avec les champs Word PAGE / NUMPAGES à la place de {page} / {pages}.
-fn cart_para(line: &str, align: AlignmentType, size: usize, bold: bool) -> Paragraph {
+fn cart_para(line: &str, align: AlignmentType, size: usize, bold: bool, color: &str) -> Paragraph {
     let mut p = Paragraph::new().align(align);
-    let txt = |t: &str| { let r = Run::new().add_text(t).size(size).color("334155"); if bold { r.bold() } else { r } };
+    let txt = |t: &str| { let r = Run::new().add_text(t).size(size).color(color); if bold { r.bold() } else { r } };
     let mut rest = line;
     while !rest.is_empty() {
         let (pos, field) = match (rest.find("{page}"), rest.find("{pages}")) {
@@ -443,43 +443,77 @@ fn cart_para(line: &str, align: AlignmentType, size: usize, bold: bool) -> Parag
         if pos > 0 { p = p.add_run(txt(&rest[..pos])); }
         let Some(total) = field else { break };
         let instr = if total { InstrText::NUMPAGES(InstrNUMPAGES::new()) } else { InstrText::PAGE(InstrPAGE::new()) };
-        p = p.add_run(Run::new().add_field_char(FieldCharType::Begin, false))
-            .add_run(Run::new().add_instr_text(instr))
-            .add_run(Run::new().add_field_char(FieldCharType::Separate, false))
+        let fr = |r: Run| { let r = r.size(size).color(color); if bold { r.bold() } else { r } };
+        p = p.add_run(fr(Run::new().add_field_char(FieldCharType::Begin, false)))
+            .add_run(fr(Run::new().add_instr_text(instr)))
+            .add_run(fr(Run::new().add_field_char(FieldCharType::Separate, false)))
             .add_run(txt("1"))
-            .add_run(Run::new().add_field_char(FieldCharType::End, false));
+            .add_run(fr(Run::new().add_field_char(FieldCharType::End, false)));
         rest = &rest[pos + if total { 7 } else { 6 }..];
     }
     p
 }
 
-/// Cartouche à 3 cases (gauche, centre, droite) encadrées.
-fn cart_table(cells: &[String], header: bool) -> Table {
+/// Cartouche à 3 cases (gauche, centre, droite) selon le thème choisi.
+fn cart_table(cells: &[String], header: bool, k: &crate::cartouche::Cart, logo: Option<&(Vec<u8>, u32, u32)>) -> Table {
     let widths = [2900, 3800, 2900];
     let aligns = [AlignmentType::Left, AlignmentType::Center, AlignmentType::Right];
+    let (theme, accent) = (k.theme.as_str(), k.accent.as_str());
     let row: Vec<TableCell> = (0..3).map(|i| {
         let text = cells.get(i).map(String::as_str).unwrap_or("");
         let mut cell = TableCell::new().width(widths[i], WidthType::Dxa).vertical_align(VAlignType::Center);
-        if header && i == 1 { cell = cell.shading(Shading::new().fill("F1F5F9")); }
+        let none = |pos| TableCellBorder::new(pos).border_type(BorderType::None).size(0);
+        let line = |pos, color: &str, size| TableCellBorder::new(pos).color(color).size(size);
+        use TableCellBorderPosition as P;
+        cell = match (theme, header) {
+            ("classique", _) => {
+                if header && i == 1 { cell = cell.shading(Shading::new().fill("F1F5F9")); }
+                cell.set_border(line(P::Left, "94A3B8", 6)).set_border(line(P::Top, "94A3B8", 6)).set_border(line(P::Bottom, "94A3B8", 6)).set_border(line(P::Right, "94A3B8", 6))
+            }
+            ("bandeau", true) => cell.shading(Shading::new().fill(accent)).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
+            ("bandeau", false) => cell.shading(Shading::new().fill("F1F5F9")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
+            (_, true) => cell.set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Right)).set_border(line(P::Bottom, accent, 18)),
+            (_, false) => cell.set_border(none(P::Left)).set_border(none(P::Bottom)).set_border(none(P::Right)).set_border(line(P::Top, "CBD5E1", 6)),
+        };
+        // Couleurs du texte
+        let (main_c, sub_c) = match (theme, header) {
+            ("bandeau", true) => ("FFFFFF", "FFFFFF"),
+            ("classique", _) => ("334155", "334155"),
+            (_, true) => ("0F172A", "64748B"),
+            _ => ("64748B", "64748B"),
+        };
+        if header && i == 0 {
+            if let Some((png, w, h)) = logo {
+                let hh = (1.1 * 360000.0) as u32;
+                let ww = ((*w as f64 / (*h).max(1) as f64) * hh as f64).min(4.5 * 360000.0) as u32;
+                let hh = ((*h as f64 / (*w).max(1) as f64) * ww as f64) as u32;
+                // Logo et première ligne (société) sur la même ligne
+                let mut p = Paragraph::new().add_run(Run::new().add_image(Pic::new(png).size(ww, hh)));
+                let mut ls = text.lines();
+                if let Some(first) = ls.next() { p = p.add_run(Run::new().add_text(format!("  {first}")).size(16).color(sub_c)); }
+                cell = cell.add_paragraph(p);
+                for l in ls { cell = cell.add_paragraph(cart_para(l, aligns[i], 16, false, sub_c)); }
+                return cell;
+            }
+        }
         let lines: Vec<&str> = if text.is_empty() { vec![""] } else { text.lines().collect() };
         for (j, l) in lines.iter().enumerate() {
-            cell = cell.add_paragraph(cart_para(l, aligns[i], if header && i == 1 && j == 0 { 20 } else { 16 }, header && i == 1 && j == 0));
+            let title = header && i == 1 && j == 0;
+            let color = if !header && i == 2 && theme != "classique" && theme != "bandeau" { accent } else if title || (header && i == 2 && j == 0 && theme == "moderne") { if theme == "moderne" && i == 2 { accent } else { main_c } } else { sub_c };
+            let size = if title { if theme == "classique" { 20 } else { 24 } } else { 16 };
+            cell = cell.add_paragraph(cart_para(l, aligns[i], size, title || (!header && i == 2 && theme != "classique"), color));
         }
-        let b = |pos| TableCellBorder::new(pos).color("94A3B8").size(6);
-        cell.set_border(b(TableCellBorderPosition::Left)).set_border(b(TableCellBorderPosition::Top))
-            .set_border(b(TableCellBorderPosition::Bottom)).set_border(b(TableCellBorderPosition::Right))
+        cell
     }).collect();
     Table::new(vec![TableRow::new(row)]).width(9600, WidthType::Dxa).set_grid(widths.to_vec())
 }
 
-/// Cartouche (en-tête, pied) pour une page ou un espace.
-pub type Cartouche = (bool, Vec<String>, Vec<String>);
-
-fn build_docx(c: &Connection, pages: &[ExportPage], label: &str, cart: &Cartouche) -> R<Vec<u8>> {
+fn build_docx(c: &Connection, pages: &[ExportPage], label: &str, cart: &crate::cartouche::Cart) -> R<Vec<u8>> {
     let mut doc = docx_styles(Docx::new()).page_margin(PageMargin::new().top(1134).bottom(1134).left(1134).right(1134).header(500).footer(400));
-    doc = if cart.0 {
-        doc.header(Header::new().add_table(cart_table(&cart.1, true)).add_paragraph(Paragraph::new()))
-            .footer(Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.2, false)))
+    let logo = cart.logo.and_then(|id| image_png(c, id));
+    doc = if cart.enabled {
+        doc.header(Header::new().add_table(cart_table(&cart.header, true, cart, logo.as_ref())).add_paragraph(Paragraph::new()))
+            .footer(Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.footer, false, cart, None)))
     } else {
         doc.footer(footer(label))
     };
@@ -848,7 +882,7 @@ mod tests {
         let space: i64 = c.query_row("SELECT id FROM spaces WHERE name='SilverCS'", [], |r| r.get(0)).unwrap();
         let all = space_pages(&c, space).unwrap();
         assert!(all.len() >= 3);
-        assert!(build_docx(&c, &all, "SilverCS", &(false, vec![], vec![])).unwrap().starts_with(b"PK"));
+        assert!(build_docx(&c, &all, "SilverCS", &crate::cartouche::Cart::off()).unwrap().starts_with(b"PK"));
         let dbid: i64 = c.query_row("SELECT id FROM dbs", [], |r| r.get(0)).unwrap();
         assert!(build_db_xlsx(&c, dbid).unwrap().starts_with(b"PK"));
         std::fs::write(std::env::temp_dir().join("silverdoc-test.docx"), d).unwrap();
