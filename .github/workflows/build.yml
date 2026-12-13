@@ -25,6 +25,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
       - run: Compress-Archive -Path target/release/silverdoc.exe -DestinationPath SilverDoc-windows.zip
+      - name: Numéro de version publié (lu par la mise à jour intégrée)
+        shell: bash
+        run: echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\", \"date\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > SilverDoc-windows.json
       - uses: actions/upload-artifact@v4
         with:
           name: SilverDoc-windows
@@ -35,7 +38,9 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Dernière version (main)' }}
           make_latest: true
-          files: SilverDoc-windows.zip
+          files: |
+            SilverDoc-windows.zip
+            SilverDoc-windows.json
 
   macos:
     needs: test
@@ -58,6 +63,7 @@ jobs:
           cp packaging/macos/SilverDoc.command packaging/macos/LISEZMOI.txt SilverDoc/
           chmod +x SilverDoc/silverdoc SilverDoc/SilverDoc.command
           ditto -c -k --keepParent SilverDoc SilverDoc-macos.zip
+          echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\", \"date\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > SilverDoc-macos.json
       - uses: actions/upload-artifact@v4
         with:
           name: SilverDoc-macos
@@ -68,4 +74,6 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Dernière version (main)' }}
           make_latest: true
-          files: SilverDoc-macos.zip
+          files: |
+            SilverDoc-macos.zip
+            SilverDoc-macos.json

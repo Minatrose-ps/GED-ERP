@@ -10,6 +10,10 @@ mod md;
 mod refs;
 mod schema;
 mod templates;
+mod update;
+
+/// Chemin du programme au démarrage (sert à le relancer après une mise à jour).
+pub static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 use axum::{
     Router,
@@ -45,6 +49,7 @@ pub fn app(state: api::AppState) -> Router {
         .merge(import_pages::routes())
         .merge(export::routes())
         .merge(cartouche::routes())
+        .merge(update::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
@@ -90,32 +95,60 @@ fn default_db_path() -> anyhow::Result<String> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
-        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --open               ouvre le navigateur au démarrage\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
+        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --onglet             ouvre SilverDoc dans un onglet du navigateur (et non dans sa propre fenêtre)\n  --sans-fenetre       n'ouvre rien au démarrage (serveur seul)\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let _ = EXE.set(std::env::current_exe().unwrap_or_default());
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8080);
     let host = arg("--host").unwrap_or_else(|| "127.0.0.1".into());
+    let url = format!("http://{}:{port}/", if host == "0.0.0.0" { "localhost" } else { &host });
+    let restarted = std::env::var_os("SILVERDOC_RESTARTED").is_some();
+    let show = !restarted && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser");
+    // Après une mise à jour, l'ancienne version libère le port : on attend un peu.
+    let mut listener = None;
+    for _ in 0..if restarted { 40 } else { 1 } {
+        match tokio::net::TcpListener::bind((host.as_str(), port)).await {
+            Ok(l) => { listener = Some(l); break; }
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+        }
+    }
+    let Some(listener) = listener else {
+        // Déjà lancé (ou port occupé) : on ouvre simplement la fenêtre sur l'instance existante.
+        println!("SilverDoc est déjà lancé sur {url} : ouverture de la fenêtre.");
+        if show { open_window(&url); }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        return Ok(());
+    };
     let path = match arg("--db") { Some(p) => p, None => default_db_path()? };
     let db = match db::open(&path) {
         Ok(d) => d,
         Err(e) => { eprintln!("ERREUR : {e}"); std::process::exit(1) }
     };
     db::seed(&db.lock().unwrap())?;
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    let url = format!("http://{}:{port}/", if host == "0.0.0.0" { "localhost" } else { &host });
-    println!("SilverDoc démarré : {url}  (base : {path})");
+    println!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
     match export::find_browser() {
         Some(b) => println!("Export PDF via : {}", b.display()),
         None => println!("Aucun Edge/Chrome détecté : l'export PDF passera par l'impression du navigateur."),
     }
-    if std::env::args().any(|a| a == "--open") {
-        #[cfg(windows)]
-        let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(&url).spawn();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
-    }
+    println!("Laissez cette fenêtre ouverte pendant l'utilisation ; la fermer arrête SilverDoc.");
+    if show { open_window(&url); }
     axum::serve(listener, app(api::AppState { db, port })).await?;
     Ok(())
+}
+
+/// Ouvre l'interface : dans sa propre fenêtre (mode application d'Edge ou de Chrome, sans
+/// onglets ni barre d'adresse) si possible, sinon dans le navigateur par défaut.
+fn open_window(url: &str) {
+    let tab = std::env::args().any(|a| a == "--onglet");
+    if !tab {
+        if let Some(b) = export::find_browser() {
+            if std::process::Command::new(b).arg(format!("--app={url}")).arg("--window-size=1440,920").spawn().is_ok() { return; }
+        }
+    }
+    #[cfg(windows)]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }

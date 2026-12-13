@@ -6,7 +6,7 @@ Outil de documentation exhaustive de l'ERP **SilverCS**, écrit en **Rust**. Un 
 
 Téléchargez la dernière version dans l'onglet **Releases** du dépôt :
 
-- **Windows** : `SilverDoc-windows.zip`, puis lancez `silverdoc.exe --open` (ou double-clic).
+- **Windows** : `SilverDoc-windows.zip`, dézippez, puis double-clic sur `silverdoc.exe` (la première fois, Windows SmartScreen peut demander « Informations complémentaires › Exécuter quand même »).
 - **macOS** (Apple Silicon et Intel) : `SilverDoc-macos.zip`, dézippez, puis **clic droit > Ouvrir** sur `SilverDoc.command` la première fois (voir `LISEZMOI.txt`).
 
 En ligne de commande :
@@ -22,7 +22,10 @@ Puis ouvrir http://127.0.0.1:8080. Options :
 | `--port 8080` | 8080 | Port HTTP |
 | `--host 127.0.0.1` | 127.0.0.1 | `0.0.0.0` pour donner l'accès aux collègues sur le réseau |
 | `--db FICHIER` | dossier de données (voir ci-dessous) | Fichier de données (pages, images, schémas) |
-| `--open` | | Ouvre le navigateur au démarrage |
+| `--onglet` | | Ouvre SilverDoc dans un onglet du navigateur plutôt que dans sa propre fenêtre |
+| `--sans-fenetre` | | N'ouvre rien (serveur seul, par exemple sur un poste partagé) |
+
+Au lancement, SilverDoc s'ouvre dans **sa propre fenêtre** (mode application d'Edge ou de Chrome, sans onglets ni barre d'adresse), sinon dans le navigateur par défaut. Une petite fenêtre (console Windows ou Terminal Mac) reste ouverte : la fermer arrête SilverDoc. Relancer SilverDoc alors qu'il tourne déjà rouvre simplement la fenêtre.
 
 ### Où sont les données, et comment mettre à jour
 
@@ -32,7 +35,9 @@ Les données ne sont **pas** à côté du programme, mais dans un dossier stable
 - Windows : `%APPDATA%\SilverDoc\silverdoc.db`
 - (ou le dossier donné par la variable `SILVERDOC_DATA`)
 
-Mettre à jour = fermer SilverDoc, remplacer le programme par la nouvelle version, relancer. Rien d'autre.
+Mettre à jour : **⚙ Réglages › 🔄 Mises à jour › Installer et redémarrer**. SilverDoc télécharge la dernière version de la Release « latest », sauvegarde la base (`backups/…_avant-mise-a-jour.db`), remplace le programme et redémarre. Le dépôt étant privé, il faut une fois coller un jeton GitHub *fine-grained* limité au dépôt avec la seule permission **Contents : Read-only**. Un point rouge sur ⚙ signale une nouvelle version (vérification au plus toutes les 6 h).
+
+À la main, c'est toujours possible : fermer SilverDoc, remplacer le programme par la nouvelle version, relancer.
 
 Garde-fous :
 - **Sauvegarde à chaque démarrage** dans `backups/` (les 20 dernières sont gardées).

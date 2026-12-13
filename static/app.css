@@ -667,3 +667,39 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .seg button.on { background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
 .dg-inline { position: fixed; z-index: 410; text-align: center; border: 2px solid #007aff; border-radius: 6px; background: rgba(255, 255, 255, .96); font-family: var(--font); resize: none; padding: 6px; outline: none; }
 @media print { .dg-fig svg { border: 0; max-width: 100% !important; } }
+
+/* Barre du haut : jamais de retour à la ligne, la recherche rétrécit en premier */
+#topbar { min-width: 0; }
+#topbar > * { flex-shrink: 0; }
+#topbar nav a { white-space: nowrap; }
+#topbar .logo span, .user-chip, .settings-btn { white-space: nowrap; }
+#search-wrap { flex: 0 1 380px; width: auto; min-width: 150px; }
+#topbar .back { flex-shrink: 1; min-width: 0; }
+@media (max-width: 1350px) {
+  #topbar { gap: 10px; }
+  #topbar nav a { padding: 6px 10px; }
+  .settings-btn .lbl, .user-chip .name { display: none; }
+  .user-chip { padding: 4px; }
+  #topbar .back { max-width: 160px; }
+}
+@media (max-width: 1050px) {
+  #topbar .logo span { display: none; }
+  #topbar nav a { padding: 6px 8px; font-size: 13px; }
+}
+
+/* Mises à jour */
+.settings-btn.has-update { position: relative; }
+.settings-btn.has-update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 0 2px #fff; }
+.upd-cur { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.upd-cur small { display: block; color: var(--muted); font-size: 12px; }
+.upd-st { flex: 1; min-width: 220px; padding: 10px 12px; border-radius: 12px; background: rgba(118, 118, 128, .1); font-size: 14px; }
+.upd-st:empty { display: none; }
+.upd-st.ok { background: rgba(52, 199, 89, .14); color: #1d6b34; }
+.upd-st.new { background: rgba(0, 122, 255, .12); color: #0b4fa8; }
+.upd-st.warn { background: rgba(255, 149, 0, .15); color: #8a4b00; }
+.upd-conf { margin-top: 10px; border: 1px solid var(--line-2, #e5e7eb); border-radius: 12px; padding: 8px 12px; }
+.upd-conf summary { cursor: pointer; font-weight: 600; }
+.upd-conf .hint { color: var(--muted); font-size: 12.5px; }
+.ok-pill, .warn-pill { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 8px; margin-left: 6px; }
+.ok-pill { background: rgba(52, 199, 89, .16); color: #1d6b34; }
+.warn-pill { background: rgba(255, 149, 0, .18); color: #8a4b00; }
