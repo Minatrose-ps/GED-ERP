@@ -178,7 +178,7 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
             c.execute(
                 "INSERT INTO db_tables(db_id, name, schema_name, label, description, module, color) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(db_id, name) DO UPDATE SET schema_name=excluded.schema_name,
-                   label=CASE WHEN excluded.label<>'' THEN excluded.label ELSE label END,
+                   label=CASE WHEN label='' THEN excluded.label ELSE label END,
                    description=CASE WHEN description='' THEN excluded.description ELSE description END,
                    module=CASE WHEN excluded.module<>'' THEN excluded.module ELSE module END,
                    color=CASE WHEN color='' THEN excluded.color ELSE color END",
@@ -197,7 +197,7 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                 c.execute(
                     "INSERT INTO db_columns(table_id, name, data_type, nullable, pk, label, description, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(table_id, name) DO UPDATE SET data_type=excluded.data_type, nullable=excluded.nullable, pk=excluded.pk, position=excluded.position,
-                       label=CASE WHEN excluded.label<>'' THEN excluded.label ELSE label END,
+                       label=CASE WHEN label='' THEN excluded.label ELSE label END,
                        description=CASE WHEN description='' THEN excluded.description ELSE description END",
                     params![tid, cname, s(col, &["type", "data_type"]), b(col, &["nullable", "is_nullable"], true) as i64, pk as i64, s(col, &["label"]), s(col, &["description"]), pos as i64],
                 )?;

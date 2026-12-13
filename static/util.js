@@ -227,3 +227,24 @@ export async function uploadImage(file) {
   if (!r.ok) throw new Error(d.error || "Envoi impossible");
   return d;
 }
+
+/** Zone d'import de fichier bien visible : glisser-déposer ou clic. `onFile(texte, nom)` reçoit le contenu. */
+export function fileDrop(accept, label, onFile) {
+  const el = h(`<div class="file-drop" tabindex="0"><div class="fd-icon">📂</div><div class="fd-main"><b>${esc(label)}</b><span>Glissez le fichier ici ou <u>cliquez pour le choisir</u></span></div><div class="fd-file hidden"></div><input type="file" accept="${esc(accept)}" hidden></div>`);
+  const input = $("input", el), info = $(".fd-file", el);
+  const take = async (f) => {
+    if (!f) return;
+    const text = await f.text();
+    el.classList.add("has-file");
+    info.classList.remove("hidden");
+    info.innerHTML = `✅ <b>${esc(f.name)}</b> <small>${(f.size / 1024).toFixed(1)} Ko</small>`;
+    onFile(text, f.name);
+  };
+  el.onclick = () => input.click();
+  el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } };
+  input.onchange = () => take(input.files[0]);
+  el.ondragover = (e) => { e.preventDefault(); el.classList.add("over"); };
+  el.ondragleave = () => el.classList.remove("over");
+  el.ondrop = (e) => { e.preventDefault(); el.classList.remove("over"); take(e.dataTransfer.files[0]); };
+  return el;
+}

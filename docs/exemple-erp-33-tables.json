@@ -60,7 +60,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -86,7 +86,7 @@
      "type": "char(3)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code devise",
      "description": ""
     },
     {
@@ -94,7 +94,7 @@
      "type": "varchar(40)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -120,7 +120,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     },
     {
@@ -128,7 +128,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -136,7 +136,7 @@
      "type": "decimal(5,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Taux",
      "description": ""
     },
     {
@@ -162,7 +162,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Mode de règlement",
      "description": ""
     },
     {
@@ -170,7 +170,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -178,7 +178,7 @@
      "type": "int",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Nombre de jours",
      "description": ""
     },
     {
@@ -186,7 +186,7 @@
      "type": "bit",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Fin de mois",
      "description": ""
     }
    ],
@@ -204,7 +204,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code unité",
      "description": ""
     },
     {
@@ -212,7 +212,7 @@
      "type": "varchar(40)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -220,7 +220,7 @@
      "type": "tinyint",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Nombre de décimales",
      "description": ""
     }
    ],
@@ -238,7 +238,7 @@
      "type": "varchar(10)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code représentant",
      "description": ""
     },
     {
@@ -246,7 +246,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Nom",
      "description": ""
     },
     {
@@ -254,7 +254,7 @@
      "type": "varchar(120)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "E-mail",
      "description": ""
     },
     {
@@ -262,7 +262,7 @@
      "type": "decimal(5,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Taux de commission",
      "description": ""
     }
    ],
@@ -288,7 +288,7 @@
      "type": "varchar(80)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Raison sociale",
      "description": ""
     },
     {
@@ -296,7 +296,7 @@
      "type": "varchar(14)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° SIRET",
      "description": ""
     },
     {
@@ -304,7 +304,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code pays",
      "description": ""
     },
     {
@@ -312,7 +312,7 @@
      "type": "char(3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code devise",
      "description": ""
     },
     {
@@ -320,7 +320,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     },
     {
@@ -328,7 +328,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Mode de règlement",
      "description": ""
     },
     {
@@ -336,7 +336,7 @@
      "type": "varchar(10)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Code représentant",
      "description": ""
     },
     {
@@ -344,7 +344,7 @@
      "type": "decimal(14,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Encours maximum autorisé",
      "description": ""
     },
     {
@@ -352,7 +352,7 @@
      "type": "bit",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Client bloqué",
      "description": ""
     },
     {
@@ -360,7 +360,7 @@
      "type": "datetime",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de création",
      "description": ""
     }
    ],
@@ -427,7 +427,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° contact",
      "description": ""
     },
     {
@@ -435,7 +435,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -443,7 +443,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Nom",
      "description": ""
     },
     {
@@ -451,7 +451,7 @@
      "type": "varchar(60)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Fonction",
      "description": ""
     },
     {
@@ -459,7 +459,7 @@
      "type": "varchar(20)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Téléphone",
      "description": ""
     },
     {
@@ -467,7 +467,7 @@
      "type": "varchar(120)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "E-mail",
      "description": ""
     }
    ],
@@ -498,7 +498,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -506,7 +506,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° d'adresse",
      "description": ""
     },
     {
@@ -514,7 +514,7 @@
      "type": "varchar(200)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Adresse",
      "description": ""
     },
     {
@@ -522,7 +522,7 @@
      "type": "varchar(10)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code postal",
      "description": ""
     },
     {
@@ -530,7 +530,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Ville",
      "description": ""
     },
     {
@@ -538,7 +538,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code pays",
      "description": ""
     }
    ],
@@ -581,7 +581,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code fournisseur",
      "description": ""
     },
     {
@@ -589,7 +589,7 @@
      "type": "varchar(80)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Raison sociale",
      "description": ""
     },
     {
@@ -597,7 +597,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code pays",
      "description": ""
     },
     {
@@ -605,7 +605,7 @@
      "type": "char(3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code devise",
      "description": ""
     },
     {
@@ -613,7 +613,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Mode de règlement",
      "description": ""
     },
     {
@@ -621,7 +621,7 @@
      "type": "int",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Délai de livraison (jours)",
      "description": ""
     }
    ],
@@ -676,7 +676,7 @@
      "type": "varchar(10)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code famille",
      "description": ""
     },
     {
@@ -684,7 +684,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -692,7 +692,7 @@
      "type": "varchar(12)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Compte de vente",
      "description": ""
     },
     {
@@ -700,7 +700,7 @@
      "type": "varchar(12)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Compte d'achat",
      "description": ""
     }
    ],
@@ -718,7 +718,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -726,7 +726,7 @@
      "type": "varchar(120)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Désignation",
      "description": ""
     },
     {
@@ -734,7 +734,7 @@
      "type": "varchar(10)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code famille",
      "description": ""
     },
     {
@@ -742,7 +742,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code unité",
      "description": ""
     },
     {
@@ -750,7 +750,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     },
     {
@@ -766,15 +766,15 @@
      "type": "char(1)",
      "nullable": false,
      "pk": false,
-     "label": "A=acheté, F=fabriqué",
-     "description": ""
+     "label": "Type d'article",
+     "description": "A = acheté, F = fabriqué"
     },
     {
      "name": "PRIX_REVIENT",
      "type": "decimal(14,4)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Prix de revient",
      "description": ""
     },
     {
@@ -782,7 +782,7 @@
      "type": "bit",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Géré par lot",
      "description": ""
     },
     {
@@ -790,7 +790,7 @@
      "type": "bit",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Actif",
      "description": ""
     }
    ],
@@ -857,7 +857,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -865,7 +865,7 @@
      "type": "varchar(10)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code tarif",
      "description": ""
     },
     {
@@ -873,7 +873,7 @@
      "type": "date",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Date de début",
      "description": ""
     },
     {
@@ -881,7 +881,7 @@
      "type": "decimal(14,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Prix",
      "description": ""
     },
     {
@@ -889,7 +889,7 @@
      "type": "decimal(5,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Remise (%)",
      "description": ""
     }
    ],
@@ -920,7 +920,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Article composé",
      "description": ""
     },
     {
@@ -928,7 +928,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Composant",
      "description": ""
     },
     {
@@ -936,7 +936,7 @@
      "type": "decimal(12,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     }
    ],
@@ -979,7 +979,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de devis",
      "description": ""
     },
     {
@@ -987,7 +987,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -995,7 +995,7 @@
      "type": "smallint",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° d'adresse",
      "description": ""
     },
     {
@@ -1003,7 +1003,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de la pièce",
      "description": ""
     },
     {
@@ -1011,7 +1011,7 @@
      "type": "varchar(10)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Code représentant",
      "description": ""
     },
     {
@@ -1019,7 +1019,7 @@
      "type": "char(3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code devise",
      "description": ""
     },
     {
@@ -1027,15 +1027,15 @@
      "type": "char(1)",
      "nullable": false,
      "pk": false,
-     "label": "",
-     "description": ""
+     "label": "Statut",
+     "description": "A = en attente, V = validé, S = soldé"
     },
     {
      "name": "TOTAL_HT",
      "type": "decimal(14,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Total HT",
      "description": ""
     },
     {
@@ -1043,7 +1043,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de validité",
      "description": ""
     }
    ],
@@ -1112,7 +1112,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de devis",
      "description": ""
     },
     {
@@ -1120,7 +1120,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -1128,7 +1128,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -1136,7 +1136,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -1144,7 +1144,7 @@
      "type": "decimal(14,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Prix unitaire",
      "description": ""
     },
     {
@@ -1152,7 +1152,7 @@
      "type": "decimal(5,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Remise (%)",
      "description": ""
     },
     {
@@ -1160,7 +1160,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     }
    ],
@@ -1215,7 +1215,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de commande",
      "description": ""
     },
     {
@@ -1223,7 +1223,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -1231,7 +1231,7 @@
      "type": "smallint",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° d'adresse",
      "description": ""
     },
     {
@@ -1239,7 +1239,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de la pièce",
      "description": ""
     },
     {
@@ -1247,7 +1247,7 @@
      "type": "varchar(10)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Code représentant",
      "description": ""
     },
     {
@@ -1255,7 +1255,7 @@
      "type": "char(3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code devise",
      "description": ""
     },
     {
@@ -1263,15 +1263,15 @@
      "type": "char(1)",
      "nullable": false,
      "pk": false,
-     "label": "",
-     "description": ""
+     "label": "Statut",
+     "description": "A = en attente, V = validé, S = soldé"
     },
     {
      "name": "TOTAL_HT",
      "type": "decimal(14,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Total HT",
      "description": ""
     },
     {
@@ -1279,7 +1279,7 @@
      "type": "int",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de devis",
      "description": ""
     },
     {
@@ -1287,7 +1287,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de livraison prévue",
      "description": ""
     }
    ],
@@ -1356,7 +1356,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de commande",
      "description": ""
     },
     {
@@ -1364,7 +1364,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -1372,7 +1372,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -1380,7 +1380,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -1388,7 +1388,7 @@
      "type": "decimal(14,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Prix unitaire",
      "description": ""
     },
     {
@@ -1396,7 +1396,7 @@
      "type": "decimal(5,2)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Remise (%)",
      "description": ""
     },
     {
@@ -1404,7 +1404,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     }
    ],
@@ -1459,7 +1459,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de bon de livraison",
      "description": ""
     },
     {
@@ -1467,7 +1467,7 @@
      "type": "int",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de commande",
      "description": ""
     },
     {
@@ -1475,7 +1475,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -1483,7 +1483,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de livraison",
      "description": ""
     },
     {
@@ -1491,7 +1491,7 @@
      "type": "varchar(40)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Transporteur",
      "description": ""
     }
    ],
@@ -1534,7 +1534,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de bon de livraison",
      "description": ""
     },
     {
@@ -1542,7 +1542,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -1550,7 +1550,7 @@
      "type": "int",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de commande",
      "description": ""
     },
     {
@@ -1558,7 +1558,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de ligne de commande",
      "description": ""
     },
     {
@@ -1566,7 +1566,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité livrée",
      "description": ""
     },
     {
@@ -1574,7 +1574,7 @@
      "type": "varchar(30)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de lot",
      "description": ""
     }
    ],
@@ -1619,7 +1619,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de facture",
      "description": ""
     },
     {
@@ -1627,7 +1627,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -1635,7 +1635,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de facture",
      "description": ""
     },
     {
@@ -1643,7 +1643,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date d'échéance",
      "description": ""
     },
     {
@@ -1651,7 +1651,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Mode de règlement",
      "description": ""
     },
     {
@@ -1659,7 +1659,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Total HT",
      "description": ""
     },
     {
@@ -1667,7 +1667,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Total TVA",
      "description": ""
     },
     {
@@ -1675,7 +1675,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Total TTC",
      "description": ""
     },
     {
@@ -1683,7 +1683,7 @@
      "type": "bit",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Est un avoir",
      "description": ""
     }
    ],
@@ -1726,7 +1726,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de facture",
      "description": ""
     },
     {
@@ -1734,7 +1734,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -1742,7 +1742,7 @@
      "type": "int",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de bon de livraison",
      "description": ""
     },
     {
@@ -1750,7 +1750,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -1758,7 +1758,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -1766,7 +1766,7 @@
      "type": "decimal(14,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Prix unitaire",
      "description": ""
     },
     {
@@ -1774,7 +1774,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code TVA",
      "description": ""
     }
    ],
@@ -1829,7 +1829,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de commande fournisseur",
      "description": ""
     },
     {
@@ -1837,7 +1837,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code fournisseur",
      "description": ""
     },
     {
@@ -1845,7 +1845,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de commande",
      "description": ""
     },
     {
@@ -1853,7 +1853,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -1861,8 +1861,8 @@
      "type": "char(1)",
      "nullable": false,
      "pk": false,
-     "label": "",
-     "description": ""
+     "label": "Statut",
+     "description": "A = en attente, V = validé, S = soldé"
     }
    ],
    "foreign_keys": [
@@ -1904,7 +1904,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de commande fournisseur",
      "description": ""
     },
     {
@@ -1912,7 +1912,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -1920,7 +1920,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -1928,7 +1928,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -1936,7 +1936,7 @@
      "type": "decimal(14,4)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Prix d'achat",
      "description": ""
     },
     {
@@ -1944,7 +1944,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date prévue",
      "description": ""
     }
    ],
@@ -1987,7 +1987,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de réception",
      "description": ""
     },
     {
@@ -1995,7 +1995,7 @@
      "type": "int",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de commande fournisseur",
      "description": ""
     },
     {
@@ -2003,7 +2003,7 @@
      "type": "smallint",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de ligne",
      "description": ""
     },
     {
@@ -2011,7 +2011,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de réception",
      "description": ""
     },
     {
@@ -2019,7 +2019,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité reçue",
      "description": ""
     },
     {
@@ -2027,7 +2027,7 @@
      "type": "varchar(30)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de lot",
      "description": ""
     }
    ],
@@ -2060,7 +2060,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -2068,7 +2068,7 @@
      "type": "varchar(60)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -2076,7 +2076,7 @@
      "type": "char(2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code pays",
      "description": ""
     }
    ],
@@ -2107,7 +2107,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -2115,7 +2115,7 @@
      "type": "varchar(15)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code emplacement",
      "description": ""
     },
     {
@@ -2123,7 +2123,7 @@
      "type": "varchar(5)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Allée",
      "description": ""
     },
     {
@@ -2131,7 +2131,7 @@
      "type": "tinyint",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Niveau",
      "description": ""
     }
    ],
@@ -2162,7 +2162,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de lot",
      "description": ""
     },
     {
@@ -2170,7 +2170,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -2178,7 +2178,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de fabrication",
      "description": ""
     },
     {
@@ -2186,7 +2186,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de péremption",
      "description": ""
     }
    ],
@@ -2217,7 +2217,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -2225,7 +2225,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -2233,7 +2233,7 @@
      "type": "varchar(15)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "Code emplacement",
      "description": ""
     },
     {
@@ -2241,7 +2241,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de lot",
      "description": ""
     },
     {
@@ -2249,7 +2249,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -2257,7 +2257,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité réservée",
      "description": ""
     }
    ],
@@ -2302,7 +2302,7 @@
      "type": "bigint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de mouvement",
      "description": ""
     },
     {
@@ -2310,7 +2310,7 @@
      "type": "datetime",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date du mouvement",
      "description": ""
     },
     {
@@ -2318,15 +2318,15 @@
      "type": "varchar(3)",
      "nullable": false,
      "pk": false,
-     "label": "ENT, SOR, TRF, INV",
-     "description": ""
+     "label": "Code mouvement",
+     "description": "ENT = entrée, SOR = sortie, TRF = transfert, INV = inventaire"
     },
     {
      "name": "CODE_ART",
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -2334,7 +2334,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -2342,7 +2342,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité",
      "description": ""
     },
     {
@@ -2350,7 +2350,7 @@
      "type": "varchar(30)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de lot",
      "description": ""
     },
     {
@@ -2358,15 +2358,15 @@
      "type": "varchar(10)",
      "nullable": true,
      "pk": false,
-     "label": "BL, RECEP, OF…",
-     "description": ""
+     "label": "Origine du mouvement",
+     "description": "Type de pièce d'origine : BL, RECEP, OF…"
     },
     {
      "name": "NUM_ORIGINE",
      "type": "int",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de la pièce d'origine",
      "description": ""
     }
    ],
@@ -2409,7 +2409,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° d'ordre de fabrication",
      "description": ""
     },
     {
@@ -2417,7 +2417,7 @@
      "type": "varchar(30)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code article",
      "description": ""
     },
     {
@@ -2425,7 +2425,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité à fabriquer",
      "description": ""
     },
     {
@@ -2433,7 +2433,7 @@
      "type": "decimal(12,3)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Quantité fabriquée",
      "description": ""
     },
     {
@@ -2441,7 +2441,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de début",
      "description": ""
     },
     {
@@ -2449,7 +2449,7 @@
      "type": "date",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Date de fin",
      "description": ""
     },
     {
@@ -2457,7 +2457,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code dépôt",
      "description": ""
     },
     {
@@ -2473,8 +2473,8 @@
      "type": "char(1)",
      "nullable": false,
      "pk": false,
-     "label": "",
-     "description": ""
+     "label": "Statut",
+     "description": "A = en attente, V = validé, S = soldé"
     }
    ],
    "foreign_keys": [
@@ -2516,7 +2516,7 @@
      "type": "bigint",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° d'écriture",
      "description": ""
     },
     {
@@ -2524,7 +2524,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code journal",
      "description": ""
     },
     {
@@ -2532,7 +2532,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date d'écriture",
      "description": ""
     },
     {
@@ -2540,7 +2540,7 @@
      "type": "varchar(12)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de compte",
      "description": ""
     },
     {
@@ -2548,7 +2548,7 @@
      "type": "varchar(20)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Code tiers",
      "description": ""
     },
     {
@@ -2556,7 +2556,7 @@
      "type": "varchar(80)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Libellé",
      "description": ""
     },
     {
@@ -2564,7 +2564,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Débit",
      "description": ""
     },
     {
@@ -2572,7 +2572,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Crédit",
      "description": ""
     },
     {
@@ -2580,7 +2580,7 @@
      "type": "int",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "N° de facture",
      "description": ""
     },
     {
@@ -2588,7 +2588,7 @@
      "type": "varchar(5)",
      "nullable": true,
      "pk": false,
-     "label": "",
+     "label": "Code de lettrage",
      "description": ""
     }
    ],
@@ -2619,7 +2619,7 @@
      "type": "int",
      "nullable": false,
      "pk": true,
-     "label": "",
+     "label": "N° de règlement",
      "description": ""
     },
     {
@@ -2627,7 +2627,7 @@
      "type": "varchar(20)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Code client",
      "description": ""
     },
     {
@@ -2635,7 +2635,7 @@
      "type": "int",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "N° de facture",
      "description": ""
     },
     {
@@ -2643,7 +2643,7 @@
      "type": "date",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Date de règlement",
      "description": ""
     },
     {
@@ -2651,7 +2651,7 @@
      "type": "decimal(14,2)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Montant",
      "description": ""
     },
     {
@@ -2659,7 +2659,7 @@
      "type": "varchar(5)",
      "nullable": false,
      "pk": false,
-     "label": "",
+     "label": "Mode de règlement",
      "description": ""
     }
    ],

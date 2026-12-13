@@ -1,5 +1,5 @@
 // Bases de données : import, schéma visuel (cartes colorées, liens courbes), chemin de jointure.
-import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS } from "./util.js";
+import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS, fileDrop } from "./util.js";
 
 const CARD_W = 230, HEAD = 41, ROW = 21.6, MAX_ROWS = 18;
 const ICON = {
@@ -17,17 +17,25 @@ export async function renderDbList(main) {
     <div class="ed-section" style="margin-top:24px"><h4>Importer ou mettre à jour un schéma</h4>
       <p style="margin-top:0">Faites générer le fichier par Copilot avec la notice ci-dessous (elle contient la requête SQL à lui faire écrire). Un ré-import <b>conserve</b> vos descriptions, couleurs et positions.</p>
       <div class="page-actions" style="margin:0 0 10px"><a class="btn" href="/docs/notice-copilot-schema.md" download>📄 Télécharger la notice Copilot (schéma)</a><a class="btn ghost" href="/docs/exemple-schema.json" download>Exemple de fichier</a></div>
-      <div class="row"><input type="file" accept=".json" data-file><span class="grow"></span><label style="font-size:14px"><input type="radio" name="mode" value="merge" checked> Fusionner</label><label style="font-size:14px"><input type="radio" name="mode" value="replace"> Remplacer entièrement</label></div>
-      <textarea class="input mono" rows="8" data-json placeholder='{"format": "silverdoc-schema/1", "database": {...}, "tables": [...]}' style="margin-top:8px"></textarea>
-      <div class="row" style="margin-top:10px"><button class="btn primary" data-run>Importer</button></div><div data-report class="report"></div></div></div>`;
+      <div class="step"><i>1</i>Choisissez le fichier JSON</div><div data-drop></div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">…ou coller le contenu JSON à la main</summary><textarea class="input mono" rows="8" data-json placeholder='{"format": "silverdoc-schema/1", "database": {...}, "tables": [...]}' style="margin-top:6px"></textarea></details>
+      <div class="step"><i>2</i>Mode d'import</div>
+      <div class="row"><label style="font-size:14px"><input type="radio" name="mode" value="merge" checked> <b>Fusionner</b> (garde vos descriptions, libellés et positions)</label><label style="font-size:14px"><input type="radio" name="mode" value="replace"> Remplacer entièrement</label></div>
+      <div class="step"><i>3</i>Lancer</div>
+      <div class="row"><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer le schéma</button></div><div data-report class="report"></div></div></div>`;
   $$("[data-x]", main).forEach((b) => (b.onclick = () => download(`/api/export/db/${b.dataset.x}/xlsx`)));
   $$("[data-del]", main).forEach((b) => (b.onclick = async () => {
     if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ?`, "Supprimer"))) return;
     await api(`/api/dbs/${b.dataset.del}`, { method: "DELETE" }); renderDbList(main);
   }));
   const ta = $("[data-json]", main);
-  $("[data-file]", main).onchange = async (e) => { const f = e.target.files[0]; if (f) ta.value = await f.text(); };
+  $("[data-drop]", main).appendChild(fileDrop(".json,application/json", "Fichier de schéma (.json)", (text) => {
+    ta.value = text;
+    try { const d = JSON.parse(text); $("[data-report]", main).innerHTML = `<p>Fichier lu : base <b>${esc(d.database?.name || "?")}</b>, ${(d.tables || []).length} tables. Cliquez sur « Importer le schéma ».</p>`; }
+    catch (e) { $("[data-report]", main).innerHTML = `<p style="color:#b91c1c">❌ Ce fichier n'est pas un JSON valide : ${esc(e.message)}</p>`; }
+  }));
   $("[data-run]", main).onclick = async () => {
+    if (!ta.value.trim()) return toast("Choisissez d'abord un fichier", true);
     const mode = $("input[name=mode]:checked", main).value;
     try {
       const r = await api(`/api/dbs/import?mode=${mode}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
@@ -94,6 +102,7 @@ export async function renderSchema(main, dbId, params) {
   let T = byName();
   const view = JSON.parse(localStorage.getItem(`view-${dbId}`) || "null") || { tx: 40, ty: 40, k: 0.9 };
   const hiddenMods = new Set(JSON.parse(localStorage.getItem(`mods-${dbId}`) || "[]"));
+  let showLabels = localStorage.getItem("showLabels") === "1";
   let sel = null, pathMode = false, pathStart = null, paths = [], pathIdx = 0, hlCol = null;
   const expanded = new Set();
 
@@ -110,6 +119,7 @@ export async function renderSchema(main, dbId, params) {
     <div class="canvas" data-canvas><div class="world" data-world><svg class="links" data-svg width="1" height="1"></svg></div>
       <div class="zoombar">
         <div class="grp"><button data-fit title="Tout afficher">⛶</button><button data-layout title="Réorganiser automatiquement (par module)">✣</button></div>
+        <div class="grp"><button data-labels title="Afficher les libellés des champs à la place des noms techniques">Aa Libellés</button></div>
         <div class="grp"><button data-path title="Mode chemin : cliquez 2 tables pour voir comment les joindre">🔀 Chemin</button></div>
         <div class="grp"><button data-zo title="Dézoomer">−</button><span data-zl></span><button data-zi title="Zoomer">+</button></div>
       </div>
@@ -181,7 +191,8 @@ export async function renderSchema(main, dbId, params) {
     return `<div class="th" data-drag><span title="${esc(t.label || t.name)}">${esc(t.name)}</span><span class="menu" title="Détails">⋮</span></div><div class="cols">${cols.map((c) => {
       const k = FK.get(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`);
       const icon = c.pk ? ICON.pk : k === "fk" ? ICON.fk : k === "ref" ? ICON.idx : "";
-      return `<div class="c ${c.pk ? "pk" : ""}" data-col="${esc(c.name.toUpperCase())}" title="${esc([c.label, c.description].filter(Boolean).join(" — "))}"><span class="ic">${icon}</span><span class="n">${esc(c.name)}</span><span class="ty ${k === "fk" ? "fk" : ""}">${esc(c.type)}${c.nullable ? "?" : ""}</span></div>`;
+      const lbl = showLabels && c.label;
+      return `<div class="c ${c.pk ? "pk" : ""}" data-col="${esc(c.name.toUpperCase())}" title="${esc([lbl ? c.name : c.label, c.description].filter(Boolean).join(" — ") || "Cliquez pour la fiche du champ")}"><span class="ic">${icon}</span><span class="n ${lbl ? "lbl" : ""}">${esc(lbl ? c.label : c.name)}</span><span class="ty ${k === "fk" ? "fk" : ""}">${esc(c.type)}${c.nullable ? "?" : ""}</span></div>`;
     }).join("")}${hidden > 0 ? `<div class="more" data-more>+ ${hidden} colonne(s)…</div>` : ""}</div>`;
   }
   const cards = new Map();
@@ -272,7 +283,12 @@ export async function renderSchema(main, dbId, params) {
       document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
     });
     el.addEventListener("mousedown", (e) => e.stopPropagation());
-    el.addEventListener("click", (e) => { if (!e.target.closest("[data-drag]")) clickTable(name, e); });
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-drag], [data-more]")) return;
+      const row = e.target.closest(".c");
+      if (row && !pathMode && !e.shiftKey && !e.ctrlKey && !e.metaKey) { openColumn(t, row.dataset.col, row); return; }
+      clickTable(name, e);
+    });
     $(".menu", el).onclick = (e) => { e.stopPropagation(); selectTable(name); };
     const more = $("[data-more]", el);
     if (more) more.onclick = (e) => { e.stopPropagation(); expanded.add(t.id); el.innerHTML = cardHtml(t); bindCard(el, t); drawLinks(); applyHighlight(); };
@@ -290,20 +306,22 @@ export async function renderSchema(main, dbId, params) {
   function hint(msg) { const el = $("[data-hint]", main); el.textContent = msg || ""; el.classList.toggle("hidden", !msg); }
 
   canvas.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.target.closest(".zoombar, .pathbox")) return;
+    if (e.button !== 0 || e.target.closest(".zoombar, .pathbox, .colpop")) return;
     const sx = e.clientX, sy = e.clientY, ox = view.tx, oy = view.ty;
     let moved = false;
     canvas.classList.add("panning");
     const move = (ev) => { view.tx = ox + ev.clientX - sx; view.ty = oy + ev.clientY - sy; if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 3) moved = true; applyView(); };
     const up = () => {
       document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); canvas.classList.remove("panning");
+      if (!moved) closeColumn();
       if (!moved && !pathMode) { sel = null; paths = []; hlCol = null; closePathBox(); applyHighlight(); renderSide(); }
     };
     document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
   });
   canvas.addEventListener("wheel", (e) => {
-    if (e.target.closest(".pathbox")) return;
+    if (e.target.closest(".pathbox, .colpop")) return;
     e.preventDefault();
+    closeColumn();
     const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
     const k = Math.min(2.5, Math.max(0.1, view.k * Math.exp(-e.deltaY * 0.0015)));
     view.tx = mx - ((mx - view.tx) * k) / view.k; view.ty = my - ((my - view.ty) * k) / view.k; view.k = k;
@@ -336,6 +354,49 @@ export async function renderSchema(main, dbId, params) {
     pathMode = !pathMode; e.currentTarget.classList.toggle("on", pathMode); pathStart = null;
     hint(pathMode ? "Mode chemin : cliquez sur la table de départ (Maj+clic fonctionne aussi hors de ce mode)." : "");
     if (!pathMode) { paths = []; closePathBox(); applyHighlight(); }
+  };
+
+  // ---------- Fiche d'un champ (clic sur une colonne) ----------
+  function closeColumn() { $(".colpop", canvas)?.remove(); $$(".c.picked", world).forEach((r) => r.classList.remove("picked")); }
+  function openColumn(t, colUpper, rowEl) {
+    closeColumn();
+    const c = t.columns.find((x) => x.name.toUpperCase() === colUpper);
+    if (!c) return;
+    rowEl.classList.add("picked");
+    const tn = t.name.toUpperCase();
+    const rels = S.relations.filter((r) =>
+      (r.from_table.toUpperCase() === tn && r.from_columns.some((x) => x.toUpperCase() === colUpper)) ||
+      (r.to_table.toUpperCase() === tn && r.to_columns.some((x) => x.toUpperCase() === colUpper)));
+    const pop = h(`<div class="colpop"><header><div class="lb" data-lbshow>${esc(c.label || "Libellé non renseigné")}</div><button class="btn sm ghost" data-x>✕</button></header>
+      <div class="tech">${esc(t.name)}.${esc(c.name)}</div>
+      <div class="tags"><span class="tag">${esc(c.type)}</span>${c.pk ? `<span class="tag" style="background:#fef3c7;color:#92400e">🔑 Clé primaire</span>` : ""}${rels.length ? `<span class="tag" style="background:#fdf2f8;color:#be185d">🔗 ${rels.length} relation(s)</span>` : ""}<span class="tag">${c.nullable ? "Facultatif (NULL)" : "Obligatoire (NOT NULL)"}</span></div>
+      <div class="cpb">
+        ${rels.map((r) => { const out = r.from_table.toUpperCase() === tn; const other = out ? r.to_table : r.from_table; const oc = out ? r.to_columns.join(", ") : r.from_columns.join(", ");
+          return `<div class="rel">${out ? "→" : "←"} <a data-go="${esc(other.toUpperCase())}">${esc(other)}.${esc(oc)}</a>${r.kind === "logique" ? " <small>(logique)</small>" : ""}</div>`; }).join("")}
+        <label class="lbl">Libellé</label><input class="input" data-k="label" placeholder="ex. Code mouvement" value="${esc(c.label)}">
+        <label class="lbl">Description</label><textarea class="input" rows="3" data-k="description" placeholder="Signification, valeurs possibles…">${esc(c.description)}</textarea>
+      </div></div>`);
+    canvas.appendChild(pop);
+    const cr = canvas.getBoundingClientRect(), rr = rowEl.getBoundingClientRect();
+    let x = rr.right - cr.left + 10, y = rr.top - cr.top - 12;
+    if (x + 350 > cr.width) x = Math.max(8, rr.left - cr.left - 350);
+    pop.style.left = x + "px"; pop.style.top = Math.max(8, Math.min(y, cr.height - pop.offsetHeight - 8)) + "px";
+    pop.addEventListener("mousedown", (e) => e.stopPropagation());
+    pop.addEventListener("wheel", (e) => e.stopPropagation());
+    $("[data-x]", pop).onclick = closeColumn;
+    $$("[data-go]", pop).forEach((a) => (a.onclick = () => { closeColumn(); selectTable(a.dataset.go); center(a.dataset.go); }));
+    $$("[data-k]", pop).forEach((inp) => (inp.onchange = async () => {
+      c[inp.dataset.k] = inp.value.trim();
+      await api(`/api/columns/${c.id}`, { method: "PUT", json: { [inp.dataset.k]: c[inp.dataset.k] } });
+      if (inp.dataset.k === "label") { $("[data-lbshow]", pop).textContent = c.label || "Libellé non renseigné"; if (showLabels) { const card = cards.get(tn); card.innerHTML = cardHtml(t); bindCard(card, t); applyHighlight(); } }
+      if (sel === tn) renderSide();
+      toast("Enregistré");
+    }));
+  }
+  $("[data-labels]", main).classList.toggle("on", showLabels);
+  $("[data-labels]", main).onclick = (e) => {
+    showLabels = !showLabels; localStorage.setItem("showLabels", showLabels ? "1" : "0");
+    e.currentTarget.classList.toggle("on", showLabels); closeColumn(); drawCards();
   };
 
   // ---------- Chemins ----------

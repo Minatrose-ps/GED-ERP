@@ -62,7 +62,8 @@
 | `columns[].type` | oui | Type SQL avec sa taille : `varchar(20)`, `decimal(12,3)`, `int`, `datetime`… |
 | `columns[].nullable` | oui | `true` si la colonne accepte NULL, sinon `false`. |
 | `columns[].pk` | oui | `true` si la colonne fait partie de la clé primaire (clé composée : `true` sur chaque colonne). |
-| `columns[].label`, `description` | non | Libellé et description en français, `""` sinon. |
+| `columns[].label` | **fortement recommandé** | Libellé lisible en français, celui qu'un utilisateur comprend (ex. `TYPE_MVT` → « Code mouvement », `QTE_RESERVEE` → « Quantité réservée »). Il s'affiche quand on clique sur un champ du schéma, et à la place du nom technique avec le bouton « Libellés ». `""` uniquement si le sens est vraiment inconnu. |
+| `columns[].description` | non | Signification détaillée, valeurs possibles (ex. « ENT = entrée, SOR = sortie »). `""` sinon. |
 | `foreign_keys` | non | **Uniquement** les clés étrangères réellement déclarées en base. `columns` et `references.columns` ont le même nombre d'éléments, dans le même ordre. |
 | `relations` | non | Relations **logiques** utilisées en pratique mais non déclarées en base (cas fréquent dans un ERP). Voir § 3. |
 | `cardinality` | non | `"n-1"` (défaut : plusieurs lignes source pour une ligne cible) ou `"1-1"`. |
@@ -153,7 +154,7 @@ Donne à Copilot le fichier brut (ou une partie) avec cette consigne :
 
 > Voici un fichier `silverdoc-schema/1`. Sans supprimer ni renommer aucune table ni colonne :
 > 1. Renseigne `module` pour chaque table (regroupement fonctionnel, d'après le préfixe ou le nom) et ajoute la liste `modules` avec une couleur distincte par module.
-> 2. Renseigne `label` (libellé français court) pour les tables et les colonnes dont le sens est **évident** d'après le nom ; laisse `""` sinon.
+> 2. Renseigne `label` (libellé français court et lisible, 2 à 5 mots) pour **chaque table et chaque colonne** : décode les abréviations (`QTE` → Quantité, `NUM` → N°, `CPT` → Compte, `REGL` → Règlement, `MVT` → Mouvement…). Si le sens d'une colonne reste vraiment incertain, laisse `""` plutôt que d'inventer. Quand des codes ont des valeurs connues, mets-les dans `description`.
 > 3. Ajoute dans `relations` les relations logiques **non déclarées** quand une colonne porte le même nom et le même type que **la clé primaire complète** d'une autre table (ex. `COMMANDE.CODE_CLI` → `CLIENT.CODE_CLI`). Mets dans `description` : « déduite du nom de colonne ». N'en ajoute pas si la clé cible est composée et que toutes ses colonnes ne sont pas présentes.
 > 4. Ne crée pas de relation déjà présente dans `foreign_keys`.
 > 5. Rends le fichier JSON complet, strictement valide, sans commentaire.

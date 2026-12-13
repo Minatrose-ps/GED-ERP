@@ -303,3 +303,29 @@ a.ref.missing::after { content: "?"; font-size: .8em; }
   body { background: #fff; }
   #topbar, #sidebar, .page-actions, .shot-panel, .no-print { display: none !important; }
 }
+
+/* ---------- Zone d'import ---------- */
+.file-drop { display: flex; align-items: center; gap: 16px; border: 2px dashed #93c5fd; background: #eff6ff; border-radius: 12px; padding: 22px 24px; cursor: pointer; transition: background .15s, border-color .15s; }
+.file-drop:hover, .file-drop:focus, .file-drop.over { background: #dbeafe; border-color: var(--accent); outline: none; }
+.file-drop .fd-icon { font-size: 34px; }
+.file-drop .fd-main { display: flex; flex-direction: column; flex: 1; }
+.file-drop .fd-main b { font-size: 17px; color: #1e3a8a; }
+.file-drop .fd-main span { color: var(--ink-2); }
+.file-drop .fd-main u { color: var(--accent); }
+.file-drop.has-file { border-style: solid; border-color: #16a34a; background: #f0fdf4; }
+.file-drop .fd-file { font-size: 14px; color: #166534; }
+.step { display: flex; gap: 10px; align-items: center; font-weight: 700; color: var(--ink-2); margin: 16px 0 8px; }
+.step i { font-style: normal; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 13px; }
+/* ---------- Fiche colonne (schéma) ---------- */
+.colpop { position: absolute; z-index: 40; width: 340px; background: #fff; border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 12px 32px rgba(15,23,42,.22); font-size: 13.5px; cursor: default; }
+.colpop header { padding: 10px 12px 6px; display: flex; gap: 8px; align-items: flex-start; }
+.colpop header .lb { font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.3; flex: 1; }
+.colpop .tech { font-family: var(--mono); font-size: 12.5px; color: var(--k-table); padding: 0 12px; }
+.colpop .tags { display: flex; gap: 5px; flex-wrap: wrap; padding: 6px 12px; }
+.colpop .cpb { padding: 4px 12px 12px; }
+.colpop .cpb .rel { font-family: var(--mono); font-size: 12px; padding: 2px 0; }
+.colpop .cpb .rel a { cursor: pointer; }
+.tcard .c { cursor: pointer; }
+.tcard .c:hover { background: #f1f5f9; }
+.tcard .c.picked { background: #dbeafe; }
+.tcard .c .n.lbl { font-family: var(--font); }

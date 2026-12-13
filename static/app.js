@@ -1,5 +1,5 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList } from "./schema.js";
@@ -278,14 +278,18 @@ async function viewImport() {
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>🤖 Import de documentation générée par Copilot</h1>
     <p style="color:var(--muted)">1. Donnez la notice à Copilot avec vos sources (code, écrans, explications). 2. Il produit un fichier JSON. 3. Déposez-le ici : les pages sont créées ou mises à jour automatiquement. Une page déjà existante (même type + code) est mise à jour <b>sans perdre</b> ses captures ni les zones déjà dessinées.</p></div>
     <div class="page-actions"><a class="btn" href="/docs/notice-copilot-pages.md" download>📄 Télécharger la notice Copilot (pages)</a><a class="btn ghost" href="/docs/exemple-pages.json" download>Exemple de fichier</a></div>
-    <div class="ed-section"><h4>Fichier à importer</h4>
-      <div class="row"><input type="file" accept=".json,application/json" data-file><span class="grow"></span><label style="font-size:14px">Espace cible : <select class="input" style="width:auto;display:inline-block" data-space><option value="">celui indiqué dans le fichier</option>${state.spaces.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></label></div>
-      <label class="lbl">…ou collez le JSON</label><textarea class="input mono" rows="10" data-json placeholder='{"format": "silverdoc-pages/1", "pages": [...]}'></textarea>
-      <div class="row" style="margin-top:10px"><button class="btn" data-preview>Prévisualiser</button><button class="btn primary" data-run>Importer</button></div>
+    <div class="ed-section">
+      <div class="step"><i>1</i>Choisissez le fichier JSON produit par Copilot</div><div data-drop></div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">…ou coller le contenu JSON à la main</summary><textarea class="input mono" rows="10" data-json placeholder='{"format": "silverdoc-pages/1", "pages": [...]}' style="margin-top:6px"></textarea></details>
+      <div class="step"><i>2</i>Espace de destination</div>
+      <select class="input" style="width:auto" data-space><option value="">Celui indiqué dans le fichier</option>${state.spaces.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+      <div class="step"><i>3</i>Vérifier puis importer</div>
+      <div class="row"><button class="btn" data-preview style="font-size:15px;padding:8px 16px">👁 Prévisualiser</button><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer les pages</button></div>
       <div data-report class="report" style="margin-top:12px"></div></div></div>`;
   const ta = $("[data-json]", main);
-  $("[data-file]", main).onchange = async (e) => { const f = e.target.files[0]; if (f) ta.value = await f.text(); };
+  $("[data-drop]", main).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; run(true); }));
   const run = async (dry) => {
+    if (!ta.value.trim()) return toast("Choisissez d'abord un fichier", true);
     const sp = $("[data-space]", main).value;
     try {
       const r = await api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
