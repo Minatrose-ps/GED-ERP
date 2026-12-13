@@ -1,0 +1,229 @@
+// Utilitaires partagés : appels API, rendu du markdown léger, références, dialogues.
+
+export const KINDS = {
+  libre: "Page", menu: "Menu", prog: "Programme", ve: "Variable d'environnement",
+  param: "Table de paramétrage", ecran: "Écran", procedure: "Procédure",
+};
+export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table" };
+export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d" };
+export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table"];
+
+export async function api(path, opts = {}) {
+  const o = { ...opts, headers: { ...(opts.headers || {}) } };
+  if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
+  const r = await fetch(path, o);
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || `Erreur ${r.status}`);
+  return data;
+}
+
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+export function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+
+export function toast(msg, err = false) {
+  const t = h(`<div class="toast ${err ? "err" : ""}">${esc(msg)}</div>`);
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), err ? 6000 : 2600);
+}
+
+// ---------- Références ----------
+export function refKey(kind, target) { return `${kind}:${String(target).toUpperCase()}`; }
+
+/** HTML d'une puce de référence cliquable. `resolved` = map renvoyée par l'API pour la page. */
+export function refHtml(kind, target, label, resolved = {}) {
+  const r = resolved[refKey(kind, target)];
+  let href = "#", missing = !r, title = "";
+  if (r && r.type === "page") { href = `#/page/${r.id}`; title = r.title; }
+  if (r && r.type === "table") {
+    const col = target.includes(".") ? target.split(".").slice(1).join(".") : "";
+    href = `#/db/${r.info.db_id}?table=${encodeURIComponent(r.info.table)}${col ? "&col=" + encodeURIComponent(col) : ""}`;
+    title = r.info.column ? `${r.info.column.type}${r.info.column.description ? " — " + r.info.column.description : ""}` : r.info.label || r.info.description;
+    if (r.info.column_missing) missing = true;
+  }
+  if (missing) title = kind === "table" ? "Absente du schéma importé" : "Page pas encore documentée : cliquer pour la créer";
+  const rk = kind === "table" ? "" : `<span class="rk">${esc(SHORT[kind] || kind)}</span>`;
+  return `<a class="ref r-${esc(kind)} ${missing ? "missing" : ""}" href="${href}" data-kind="${esc(kind)}" data-target="${esc(target)}" title="${esc(title)}">${rk}${esc(label || target)}</a>`;
+}
+
+// ---------- Markdown léger ----------
+/** Rendu inline : **gras**, *italique*, `code`, [[type:cible|libellé]], [texte](url). */
+export function inline(src, resolved = {}) {
+  let out = "", i = 0, bold = false, ital = false;
+  const s = String(src ?? "");
+  while (i < s.length) {
+    if (s.startsWith("[[", i)) {
+      const end = s.indexOf("]]", i + 2);
+      const inner = end > 0 ? s.slice(i + 2, end) : "";
+      const colon = inner.indexOf(":");
+      if (end > 0 && colon > 0) {
+        const kind = inner.slice(0, colon).trim().toLowerCase();
+        let [target, label] = inner.slice(colon + 1).split("|");
+        target = (target || "").trim();
+        if (REF_KINDS.includes(kind) && target) {
+          out += refHtml(kind, target, (label || target).trim(), resolved);
+          i = end + 2; continue;
+        }
+      }
+    }
+    const c = s[i];
+    if (c === "[") {
+      const mid = s.indexOf("](", i + 1), end = mid > 0 ? s.indexOf(")", mid + 2) : -1;
+      if (mid > 0 && end > 0 && !s.slice(i + 1, mid).includes("[")) {
+        const url = s.slice(mid + 2, end);
+        const safe = /^(https?:|mailto:|#|\/)/i.test(url) ? url : "#";
+        out += `<a href="${esc(safe)}" ${safe.startsWith("http") ? 'target="_blank" rel="noopener"' : ""}>${esc(s.slice(i + 1, mid))}</a>`;
+        i = end + 1; continue;
+      }
+    }
+    if (c === "`") {
+      const end = s.indexOf("`", i + 1);
+      if (end > 0) { out += `<code>${esc(s.slice(i + 1, end))}</code>`; i = end + 1; continue; }
+    }
+    if (c === "*" && s[i + 1] === "*") { out += bold ? "</strong>" : "<strong>"; bold = !bold; i += 2; continue; }
+    if (c === "*") { out += ital ? "</em>" : "<em>"; ital = !ital; i++; continue; }
+    out += esc(c); i++;
+  }
+  if (ital) out += "</em>";
+  if (bold) out += "</strong>";
+  return out;
+}
+
+/** Rendu d'un texte multi-lignes : paragraphes, listes à puces et numérotées. */
+export function mdText(src, resolved = {}) {
+  const lines = String(src ?? "").split("\n");
+  let out = "", list = null, para = [];
+  const flushP = () => { if (para.length) { out += `<p>${para.map((l) => inline(l, resolved)).join("<br>")}</p>`; para = []; } };
+  const closeL = () => { if (list) { out += `</${list}>`; list = null; } };
+  for (const line of lines) {
+    const b = line.match(/^\s*-\s+(.*)$/), n = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (b || n) {
+      flushP();
+      const want = b ? "ul" : "ol";
+      if (list !== want) { closeL(); out += `<${want}>`; list = want; }
+      out += `<li>${inline((b || n)[1], resolved)}</li>`;
+    } else if (!line.trim()) { flushP(); closeL(); }
+    else { closeL(); para.push(line); }
+  }
+  flushP(); closeL();
+  return out;
+}
+
+export function plain(src) { return String(src ?? "").replace(/\[\[[a-z]+:([^\]|]+)(\|([^\]]+))?\]\]/gi, (_, t, __, l) => l || t).replace(/[*`]/g, ""); }
+
+// ---------- Dialogues ----------
+export function modal({ title, body, footer = "", wide = false, onClose }) {
+  const bg = h(`<div class="modal-bg"><div class="modal ${wide ? "wide" : ""}"><header>${esc(title)}<button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
+  const mb = $(".mbody", bg);
+  if (typeof body === "string") mb.innerHTML = body; else if (body) mb.appendChild(body);
+  const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); onClose && onClose(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  $("[data-x]", bg).onclick = close;
+  document.body.appendChild(bg);
+  return { el: bg, body: mb, close };
+}
+
+export function confirmBox(msg, okLabel = "Confirmer") {
+  return new Promise((res) => {
+    const m = modal({ title: "Confirmation", body: `<p>${esc(msg)}</p>`, footer: `<button class="btn" data-c>Annuler</button><button class="btn primary" data-ok>${esc(okLabel)}</button>`, onClose: () => res(false) });
+    $("[data-c]", m.el).onclick = () => m.close();
+    $("[data-ok]", m.el).onclick = () => { res(true); m.el.remove(); };
+  });
+}
+
+// ---------- Autocomplétion (pages typées, tables, colonnes) ----------
+/** Branche une liste de suggestions sur un champ texte. `fetcher(q)` → [{label, value, kind}] */
+export function autocomplete(input, fetcher, onPick) {
+  let list = null, items = [], sel = 0, timer = null;
+  const close = () => { list && list.remove(); list = null; };
+  const render = () => {
+    close();
+    if (!items.length) return;
+    const r = input.getBoundingClientRect();
+    list = h(`<div class="ac-list"></div>`);
+    list.style.left = `${r.left + scrollX}px`; list.style.top = `${r.bottom + scrollY + 2}px`; list.style.width = `${Math.max(r.width, 320)}px`;
+    items.forEach((it, i) => {
+      const d = h(`<div class="${i === sel ? "sel" : ""}"><span class="kind k-${esc(it.kind || "page")}">${esc(SHORT[it.kind] || it.kind || "")}</span><span>${esc(it.label)}</span></div>`);
+      d.onmousedown = (e) => { e.preventDefault(); pick(i); };
+      list.appendChild(d);
+    });
+    document.body.appendChild(list);
+  };
+  const pick = (i) => { const it = items[i]; close(); if (it) onPick(it); };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => { items = await fetcher(input.value).catch(() => []); sel = 0; render(); }, 150);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (!list) return;
+    if (e.key === "ArrowDown") { sel = Math.min(sel + 1, items.length - 1); render(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); render(); e.preventDefault(); }
+    else if (e.key === "Enter") { pick(sel); e.preventDefault(); }
+    else if (e.key === "Escape") close();
+  });
+  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("focus", () => input.dispatchEvent(new Event("input")));
+}
+
+export async function lookup(q, kind) {
+  const rows = await api(`/api/lookup?q=${encodeURIComponent(q)}${kind ? "&kind=" + kind : ""}`);
+  return rows.map((r) => ({ ...r, kind: r.ref_kind === "page" ? (r.kind || "page") : r.ref_kind, value: r.target }));
+}
+
+/** Sélecteur de référence : renvoie la syntaxe [[type:cible]] choisie. */
+export function pickRef() {
+  return new Promise((res) => {
+    const m = modal({
+      title: "Insérer une référence",
+      body: `<p style="margin-top:0;color:var(--muted)">Cherchez une page (menu, programme, VE, table de paramétrage…), une table ou une colonne (<code>TABLE.COLONNE</code>).</p>
+        <div class="row"><select class="input" style="width:200px" data-k>
+          <option value="">Tout</option><option value="ve">Variable d'environnement</option><option value="param">Table de paramétrage</option>
+          <option value="menu">Menu</option><option value="prog">Programme</option><option value="ecran">Écran</option><option value="procedure">Procédure</option>
+          <option value="table">Table / colonne BDD</option></select>
+        <input class="input grow" data-q placeholder="Rechercher…" autofocus></div>
+        <label class="lbl">Ou saisir directement un code non encore documenté</label>
+        <div class="row"><input class="input grow" data-code placeholder="ex. VTE_CTRL_ENCOURS"><button class="btn" data-free>Insérer</button></div>`,
+      onClose: () => res(null),
+    });
+    const q = $("[data-q]", m.el), k = $("[data-k]", m.el);
+    autocomplete(q, (v) => lookup(v, k.value), (it) => { res(`[[${it.ref_kind}:${it.target}]]`); m.el.remove(); });
+    $("[data-free]", m.el).onclick = () => {
+      const code = $("[data-code]", m.el).value.trim();
+      if (!code) return;
+      res(`[[${k.value || "ve"}:${code}]]`); m.el.remove();
+    };
+    setTimeout(() => q.focus(), 50);
+  });
+}
+
+export function download(url) {
+  const a = document.createElement("a"); a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+}
+
+/** Export : Word/Excel téléchargés ; PDF via le serveur (Edge/Chrome), sinon impression du navigateur. */
+export async function exportDoc(scope, id, fmt) {
+  if (fmt !== "pdf") return download(`/api/export/${scope}/${id}/${fmt}`);
+  toast("Génération du PDF…");
+  const r = await fetch(`/api/export/${scope}/${id}/pdf`);
+  if (r.status === 501) {
+    toast("Pas d'Edge/Chrome côté serveur : utilisez « Enregistrer au format PDF » dans la fenêtre d'impression.");
+    window.open(`/print.html?print=1#/${scope}/${id}`, "_blank");
+    return;
+  }
+  if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Erreur PDF", true);
+  const blob = await r.blob();
+  const name = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "export.pdf";
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export async function uploadImage(file) {
+  const r = await fetch("/api/images", { method: "POST", body: file, headers: { "Content-Type": file.type || "image/png" } });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || "Envoi impossible");
+  return d;
+}

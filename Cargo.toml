@@ -1,0 +1,22 @@
+[package]
+name = "silverdoc"
+description = "Documentation de l'ERP SilverCS"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8"
+docx-rs = "0.4.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rust_xlsxwriter = "0.105.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["full"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

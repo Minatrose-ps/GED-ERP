@@ -1,0 +1,31 @@
+{
+  "format": "silverdoc-pages/1",
+  "space": "SilverCS",
+  "pages": [
+    {
+      "title": "Module Ventes",
+      "type": "libre",
+      "code": "",
+      "summary": "Vue d'ensemble du module Ventes",
+      "markdown": "## Rôle du module\nLe module Ventes couvre la saisie des commandes clients jusqu'à la facturation."
+    },
+    {
+      "title": "Saisie des commandes",
+      "type": "menu",
+      "code": "VTE010",
+      "parent": "Module Ventes",
+      "summary": "Création et modification des commandes clients",
+      "markdown": "## Accès\nVentes > Commandes > Saisie des commandes\n\n## Rôle\nPermet de saisir une commande client. Le régime de TVA vient de [[param:PARAM_TVA]].\n\n> [!WARNING] Une commande validée ne peut plus être supprimée.\n\n## Boutons\n| Bouton | Action |\n|---|---|\n| F2 | Rechercher un client |\n| F10 | Valider la commande |",
+      "fields": [
+        { "name": "Code client", "column": "CLIENT.CODE_CLI", "mandatory": true, "default": "", "description": "Client commandeur. F2 pour rechercher." },
+        { "name": "Date de commande", "column": "COMMANDE.DATE_CDE", "mandatory": true, "default": "Date du jour", "description": "Date de prise de commande." }
+      ],
+      "uses": {
+        "ve": [ { "code": "VTE_CTRL_ENCOURS", "note": "Contrôle de l'encours client" } ],
+        "param": [ "PARAM_TVA" ],
+        "programs": [ "VTEP010" ],
+        "tables": [ { "table": "COMMANDE", "usage": "écriture" }, { "table": "LIGNE_CDE", "usage": "écriture" }, { "table": "CLIENT", "usage": "lecture" } ]
+      }
+    }
+  ]
+}

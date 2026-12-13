@@ -1,0 +1,99 @@
+{
+  "format": "silverdoc-schema/1",
+  "database": { "name": "EXEMPLE", "engine": "SQL Server", "description": "Petite base d'exemple pour tester l'import (données fictives)" },
+  "modules": [
+    { "name": "Ventes", "color": "#e5487f" },
+    { "name": "Articles", "color": "#f07c22" },
+    { "name": "Achats", "color": "#9b51e0" },
+    { "name": "Stock", "color": "#2f9ce0" },
+    { "name": "Paramétrage", "color": "#7cc43a" }
+  ],
+  "tables": [
+    { "name": "CLIENT", "schema": "dbo", "module": "Ventes", "label": "Clients", "description": "Fiche client",
+      "columns": [
+        { "name": "CODE_CLI", "type": "varchar(20)", "nullable": false, "pk": true, "label": "Code client" },
+        { "name": "RAISON_SOC", "type": "varchar(80)", "nullable": false, "label": "Raison sociale" },
+        { "name": "CODE_REP", "type": "varchar(10)", "nullable": true, "label": "Représentant" },
+        { "name": "CODE_TVA", "type": "char(2)", "nullable": true, "label": "Régime de TVA" },
+        { "name": "DATE_CREA", "type": "datetime", "nullable": false }
+      ],
+      "foreign_keys": [ { "name": "FK_CLIENT_REP", "columns": ["CODE_REP"], "references": { "table": "REPRESENTANT", "columns": ["CODE_REP"] } } ] },
+    { "name": "REPRESENTANT", "schema": "dbo", "module": "Ventes", "label": "Représentants",
+      "columns": [
+        { "name": "CODE_REP", "type": "varchar(10)", "nullable": false, "pk": true },
+        { "name": "NOM", "type": "varchar(60)", "nullable": false },
+        { "name": "TAUX_COM", "type": "decimal(5,2)", "nullable": true, "label": "Taux de commission" }
+      ] },
+    { "name": "COMMANDE", "schema": "dbo", "module": "Ventes", "label": "En-têtes de commande",
+      "columns": [
+        { "name": "NUM_CDE", "type": "int", "nullable": false, "pk": true },
+        { "name": "CODE_CLI", "type": "varchar(20)", "nullable": false },
+        { "name": "DATE_CDE", "type": "datetime", "nullable": false },
+        { "name": "CODE_DEPOT", "type": "varchar(5)", "nullable": false },
+        { "name": "STATUT", "type": "char(1)", "nullable": false, "description": "A = attente, V = validée, S = soldée" }
+      ],
+      "foreign_keys": [
+        { "name": "FK_CDE_CLIENT", "columns": ["CODE_CLI"], "references": { "table": "CLIENT", "columns": ["CODE_CLI"] } },
+        { "name": "FK_CDE_DEPOT", "columns": ["CODE_DEPOT"], "references": { "table": "DEPOT", "columns": ["CODE_DEPOT"] } }
+      ] },
+    { "name": "LIGNE_CDE", "schema": "dbo", "module": "Ventes", "label": "Lignes de commande",
+      "columns": [
+        { "name": "NUM_CDE", "type": "int", "nullable": false, "pk": true },
+        { "name": "NUM_LIGNE", "type": "int", "nullable": false, "pk": true },
+        { "name": "CODE_ART", "type": "varchar(30)", "nullable": false },
+        { "name": "QTE", "type": "decimal(12,3)", "nullable": false },
+        { "name": "PRIX_UNIT", "type": "decimal(12,4)", "nullable": false }
+      ],
+      "foreign_keys": [
+        { "name": "FK_LIG_CDE", "columns": ["NUM_CDE"], "references": { "table": "COMMANDE", "columns": ["NUM_CDE"] } },
+        { "name": "FK_LIG_ART", "columns": ["CODE_ART"], "references": { "table": "ARTICLE", "columns": ["CODE_ART"] } }
+      ] },
+    { "name": "ARTICLE", "schema": "dbo", "module": "Articles", "label": "Articles",
+      "columns": [
+        { "name": "CODE_ART", "type": "varchar(30)", "nullable": false, "pk": true },
+        { "name": "DESIGNATION", "type": "varchar(120)", "nullable": false },
+        { "name": "CODE_FAM", "type": "varchar(10)", "nullable": true },
+        { "name": "CODE_FOU", "type": "varchar(20)", "nullable": true, "label": "Fournisseur principal" },
+        { "name": "PRIX_VENTE", "type": "decimal(12,4)", "nullable": true }
+      ],
+      "foreign_keys": [
+        { "name": "FK_ART_FAM", "columns": ["CODE_FAM"], "references": { "table": "FAMILLE_ART", "columns": ["CODE_FAM"] } },
+        { "name": "FK_ART_FOU", "columns": ["CODE_FOU"], "references": { "table": "FOURNISSEUR", "columns": ["CODE_FOU"] } }
+      ] },
+    { "name": "FAMILLE_ART", "schema": "dbo", "module": "Articles", "label": "Familles d'articles",
+      "columns": [
+        { "name": "CODE_FAM", "type": "varchar(10)", "nullable": false, "pk": true },
+        { "name": "LIBELLE", "type": "varchar(60)", "nullable": false }
+      ] },
+    { "name": "FOURNISSEUR", "schema": "dbo", "module": "Achats", "label": "Fournisseurs",
+      "columns": [
+        { "name": "CODE_FOU", "type": "varchar(20)", "nullable": false, "pk": true },
+        { "name": "RAISON_SOC", "type": "varchar(80)", "nullable": false }
+      ] },
+    { "name": "DEPOT", "schema": "dbo", "module": "Stock", "label": "Dépôts",
+      "columns": [
+        { "name": "CODE_DEPOT", "type": "varchar(5)", "nullable": false, "pk": true },
+        { "name": "LIBELLE", "type": "varchar(60)", "nullable": false }
+      ] },
+    { "name": "STOCK", "schema": "dbo", "module": "Stock", "label": "Stock par dépôt",
+      "columns": [
+        { "name": "CODE_ART", "type": "varchar(30)", "nullable": false, "pk": true },
+        { "name": "CODE_DEPOT", "type": "varchar(5)", "nullable": false, "pk": true },
+        { "name": "QTE_STOCK", "type": "decimal(12,3)", "nullable": false }
+      ],
+      "foreign_keys": [
+        { "name": "FK_STK_ART", "columns": ["CODE_ART"], "references": { "table": "ARTICLE", "columns": ["CODE_ART"] } },
+        { "name": "FK_STK_DEPOT", "columns": ["CODE_DEPOT"], "references": { "table": "DEPOT", "columns": ["CODE_DEPOT"] } }
+      ] },
+    { "name": "PARAM_TVA", "schema": "dbo", "module": "Paramétrage", "label": "Table de paramétrage des régimes de TVA",
+      "columns": [
+        { "name": "CODE_TVA", "type": "char(2)", "nullable": false, "pk": true },
+        { "name": "TAUX", "type": "decimal(5,2)", "nullable": false },
+        { "name": "LIBELLE", "type": "varchar(60)", "nullable": false }
+      ] }
+  ],
+  "relations": [
+    { "from_table": "CLIENT", "from_columns": ["CODE_TVA"], "to_table": "PARAM_TVA", "to_columns": ["CODE_TVA"], "cardinality": "n-1",
+      "description": "Relation non déclarée en base : le régime de TVA du client" }
+  ]
+}

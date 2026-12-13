@@ -1,0 +1,235 @@
+//! Import automatique de pages générées par Copilot (format `silverdoc-pages/1`).
+use crate::api::{AppState, PageIn, R, bad, insert_page, page_row, write_page};
+use crate::md::{IdGen, to_blocks};
+use axum::{Json, Router, extract::{Query, State}, routing::post};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const KINDS: &[&str] = &["libre", "menu", "prog", "ve", "param", "ecran", "procedure"];
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/api/import/pages", post(import))
+}
+
+#[derive(Deserialize)]
+struct Q {
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    space_id: Option<i64>,
+}
+
+fn st<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("").trim()
+}
+
+fn normalize_kind(k: &str) -> Option<&'static str> {
+    let k = k.trim().to_lowercase();
+    let k = match k.as_str() {
+        "" | "page" => "libre",
+        "programme" | "program" | "programmes" => "prog",
+        "variable" | "variable_environnement" | "env" => "ve",
+        "parametrage" | "paramétrage" | "table_parametrage" => "param",
+        "screen" => "ecran",
+        "procédure" | "mode_operatoire" => "procedure",
+        other => other,
+    };
+    KINDS.iter().find(|x| **x == k).copied()
+}
+
+/// Construit le contenu d'une page à partir de la description Copilot,
+/// en conservant les captures et zones déjà dessinées si la page existe.
+fn build_content(p: &Value, idx: usize, old: Option<&Value>) -> Value {
+    let mut ids = IdGen(0, format!("i{idx}_"));
+    let mut blocks = to_blocks(st(p, "markdown"), &mut ids);
+    let fields = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
+    let old_blocks = old.and_then(|o| o["blocks"].as_array()).cloned().unwrap_or_default();
+    let old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot").cloned().collect();
+    let old_field = |name: &str| old_blocks.iter().find(|b| b["type"] == "field" && b["name"].as_str().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false)).cloned();
+    if !fields.is_empty() || !old_shots.is_empty() {
+        let shot_id = old_shots.first().and_then(|s| s["id"].as_str()).map(String::from).unwrap_or_else(|| ids.next());
+        blocks.push(json!({"id": ids.next(), "type": "heading", "level": 2, "text": "Écran et champs"}));
+        if old_shots.is_empty() {
+            blocks.push(json!({"id": shot_id, "type": "screenshot", "image_id": null, "caption": st(p, "screen_caption"), "zones": []}));
+        } else {
+            blocks.extend(old_shots.iter().cloned());
+        }
+        for f in &fields {
+            let name = st(f, "name");
+            let prev = old_field(name);
+            blocks.push(json!({
+                "id": ids.next(), "type": "field", "name": name,
+                "shot": prev.as_ref().map(|b| b["shot"].clone()).unwrap_or(json!(shot_id)),
+                "zone": prev.as_ref().map(|b| b["zone"].clone()).unwrap_or(json!(null)),
+                "column": st(f, "column"), "mandatory": f.get("mandatory").and_then(Value::as_bool).unwrap_or(false),
+                "default": st(f, "default"), "text": st(f, "description"),
+            }));
+        }
+    }
+    let mut deps = vec![];
+    let uses = p.get("uses").cloned().unwrap_or(json!({}));
+    for (key, kind) in [("ve", "ve"), ("param", "param"), ("menus", "menu"), ("programs", "prog"), ("screens", "ecran"), ("procedures", "procedure")] {
+        for item in uses.get(key).and_then(Value::as_array).into_iter().flatten() {
+            let (code, note) = match item {
+                Value::String(s) => (s.trim().to_string(), String::new()),
+                o => (st(o, "code").to_string(), st(o, "note").to_string()),
+            };
+            if !code.is_empty() {
+                deps.push(json!({"kind": kind, "code": code, "note": note}));
+            }
+        }
+    }
+    let mut tables = vec![];
+    for t in uses.get("tables").and_then(Value::as_array).into_iter().flatten() {
+        let (table, usage, note) = match t {
+            Value::String(s) => (s.trim().to_string(), String::new(), String::new()),
+            o => (st(o, "table").to_string(), st(o, "usage").to_string(), st(o, "note").to_string()),
+        };
+        if !table.is_empty() {
+            tables.push(json!({"table": table, "usage": usage, "note": note}));
+        }
+    }
+    json!({"blocks": blocks, "meta": {"deps": deps, "tables": tables}})
+}
+
+fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str) -> rusqlite::Result<Option<i64>> {
+    if !code.is_empty() {
+        if let Some(id) = c.query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE", params![kind, code], |r| r.get(0)).optional()? {
+            return Ok(Some(id));
+        }
+    }
+    c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, title], |r| r.get(0)).optional()
+}
+
+pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<i64>) -> R<Value> {
+    let pages = data.get("pages").and_then(Value::as_array).ok_or_else(|| bad("Clé \"pages\" manquante ou invalide"))?;
+    let mut warnings: Vec<String> = vec![];
+    let mut actions: Vec<Value> = vec![];
+    c.execute_batch("BEGIN")?;
+    let res = (|| -> R<()> {
+        let space = match space_id {
+            Some(id) => id,
+            None => {
+                let name = if st(data, "space").is_empty() { "SilverCS" } else { st(data, "space") };
+                match c.query_row("SELECT id FROM spaces WHERE name=?1 COLLATE NOCASE", [name], |r| r.get(0)).optional()? {
+                    Some(id) => id,
+                    None => {
+                        c.execute("INSERT INTO spaces(name, position) VALUES (?1, (SELECT COALESCE(MAX(position),0)+1 FROM spaces))", [name])?;
+                        actions.push(json!({"action": "création espace", "title": name}));
+                        c.last_insert_rowid()
+                    }
+                }
+            }
+        };
+        let mut created: Vec<(i64, String)> = vec![];
+        for (i, p) in pages.iter().enumerate() {
+            let title = st(p, "title");
+            if title.is_empty() {
+                warnings.push(format!("Page n°{} sans titre : ignorée", i + 1));
+                continue;
+            }
+            let kind = match normalize_kind(st(p, "type")) {
+                Some(k) => k,
+                None => {
+                    warnings.push(format!("« {title} » : type « {} » inconnu, page libre utilisée", st(p, "type")));
+                    "libre"
+                }
+            };
+            let code = st(p, "code");
+            let existing = find_existing(c, space, kind, code, title)?;
+            let old_content = match existing {
+                Some(id) => page_row(c, id)?.map(|v| v["content"].clone()),
+                None => None,
+            };
+            let content = build_content(p, i, old_content.as_ref());
+            let input = PageIn {
+                title: title.into(),
+                space_id: Some(space),
+                parent_id: None,
+                kind: Some(kind.into()),
+                code: Some(code.into()),
+                summary: Some(st(p, "summary").into()),
+                content: Some(content),
+                is_template: false,
+                template_id: None,
+            };
+            let id = match existing {
+                Some(id) => {
+                    write_page(c, id, &input)?;
+                    actions.push(json!({"action": "mise à jour", "title": title, "kind": kind, "code": code}));
+                    id
+                }
+                None => {
+                    let id = insert_page(c, &input)?;
+                    actions.push(json!({"action": "création", "title": title, "kind": kind, "code": code}));
+                    id
+                }
+            };
+            created.push((id, st(p, "parent").to_string()));
+        }
+        // Rattachement aux pages parentes (une fois toutes les pages créées)
+        for (id, parent) in created {
+            if parent.is_empty() {
+                continue;
+            }
+            let pid: Option<i64> = match parent.split_once(':') {
+                Some((k, code)) if normalize_kind(k).is_some() => c
+                    .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE", params![normalize_kind(k).unwrap(), code.trim()], |r| r.get(0))
+                    .optional()?,
+                _ => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, parent], |r| r.get(0)).optional()?,
+            };
+            match pid {
+                Some(pid) if pid != id => {
+                    c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", params![pid, id])?;
+                }
+                _ => warnings.push(format!("Page parente « {parent} » introuvable : page laissée à la racine")),
+            }
+        }
+        Ok(())
+    })();
+    if res.is_err() || dry_run {
+        c.execute_batch("ROLLBACK")?;
+    } else {
+        c.execute_batch("COMMIT")?;
+    }
+    res?;
+    Ok(json!({"dry_run": dry_run, "actions": actions, "warnings": warnings}))
+}
+
+async fn import(State(s): State<AppState>, Query(q): Query<Q>, body: String) -> R<Json<Value>> {
+    let data: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| bad(format!("JSON invalide : {e}")))?;
+    let c = s.db.lock().unwrap();
+    Ok(Json(run_import(&c, &data, q.dry_run, q.space_id)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn import_keeps_zones() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let data: Value = serde_json::from_str(include_str!("../docs/exemple-pages.json")).unwrap();
+        let r = run_import(&c, &data, false, None).unwrap();
+        assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
+        // L'utilisateur dessine une zone sur la capture du champ "Code client"
+        let id: i64 = c.query_row("SELECT id FROM pages WHERE kind='menu' AND code='VTE010'", [], |r| r.get(0)).unwrap();
+        let mut p = page_row(&c, id).unwrap().unwrap();
+        for b in p["content"]["blocks"].as_array_mut().unwrap() {
+            if b["type"] == "screenshot" { b["image_id"] = json!(42); b["zones"] = json!([{"id":"z1","n":1,"x":0.1,"y":0.1,"w":0.2,"h":0.05}]); }
+            if b["name"] == "Code client" { b["zone"] = json!("z1"); }
+        }
+        c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![p["content"].to_string(), id]).unwrap();
+        // Ré-import : la zone et l'image doivent être conservées
+        let r2 = run_import(&c, &data, false, None).unwrap();
+        assert!(r2["actions"].as_array().unwrap().iter().all(|a| a["action"] == "mise à jour"), "{r2}");
+        let p = page_row(&c, id).unwrap().unwrap();
+        let blocks = p["content"]["blocks"].as_array().unwrap();
+        assert!(blocks.iter().any(|b| b["type"] == "screenshot" && b["image_id"] == 42));
+        assert!(blocks.iter().any(|b| b["name"] == "Code client" && b["zone"] == "z1"));
+        let parent: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get(0)).unwrap();
+        assert!(parent.is_some());
+    }
+}

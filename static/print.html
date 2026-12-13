@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>SilverDoc — impression</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  @page { size: A4; margin: 14mm 14mm 16mm; }
+  body { background: #fff; font-size: 13.5px; }
+  .doc { max-width: none; margin: 0; padding: 0; }
+  .print-page + .print-page { break-before: page; }
+  .print-page.sub { break-before: auto; margin-top: 28px; padding-top: 14px; border-top: 2px solid var(--line); }
+  .field, .callout, figure, .deps, table.t tr, pre { break-inside: avoid; }
+  .blk h2, .blk h3 { break-after: avoid; }
+  .page-head h1 { font-size: 26px; }
+  figure img { max-height: 235mm; object-fit: contain; }
+  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; }
+  .cover h1 { font-size: 40px; margin: 0; }
+  .toc a { color: var(--ink); }
+  .toc div { padding: 2px 0; border-bottom: 1px dotted var(--line-2); }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+</style>
+</head>
+<body>
+<div id="out" class="doc"></div>
+<script type="module">
+import { api, esc } from "/util.js";
+import { pageHtml } from "/viewer.js";
+const out = document.getElementById("out");
+const [, scope, id] = location.hash.replace(/^#/, "").split("/");
+async function waitImages() {
+  await Promise.all([...document.images].map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })));
+}
+async function run() {
+  if (scope === "page") {
+    const p = await api(`/api/pages/${id}`);
+    document.title = p.title;
+    out.innerHTML = `<section class="print-page">${pageHtml(p, "print")}</section>`;
+  } else if (scope === "space") {
+    const spaces = await api("/api/spaces");
+    const sp = spaces.find((s) => s.id === +id);
+    const tree = await api(`/api/spaces/${id}/tree`);
+    const ordered = [];
+    const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, depth + 1); });
+    walk(0, 0);
+    document.title = sp?.name || "Documentation";
+    let html = `<section class="print-page cover"><h1>${esc(sp?.name || "")}</h1><p style="font-size:18px;color:var(--muted)">${esc(sp?.description || "")}</p><p style="color:var(--muted)">Édité le ${new Date().toLocaleDateString("fr-FR")}</p></section>
+      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
+    for (const t of ordered) {
+      const p = await api(`/api/pages/${t.id}`);
+      html += `<section class="print-page ${t.depth > 0 ? "sub" : ""}">${pageHtml(p, "print")}</section>`;
+    }
+    out.innerHTML = html;
+  }
+  await waitImages();
+  document.body.dataset.ready = "1";
+  if (new URLSearchParams(location.search).get("print")) setTimeout(() => window.print(), 300);
+}
+run().catch((e) => { out.textContent = "Erreur : " + e.message; });
+</script>
+</body>
+</html>

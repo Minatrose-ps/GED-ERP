@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SilverDoc — Documentation SilverCS</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M9 8h10l4 4v12H9z' fill='white'/></svg>">
+</head>
+<body>
+<header id="topbar">
+  <a class="logo" href="#/">📘 <span>SilverDoc</span></a>
+  <nav>
+    <a href="#/" data-nav="doc">Documentation</a>
+    <a href="#/db" data-nav="db">Bases de données</a>
+    <a href="#/templates" data-nav="templates">Templates</a>
+    <a href="#/import" data-nav="import">Import Copilot</a>
+  </nav>
+  <div id="search-wrap"><input id="search" placeholder="Rechercher (Ctrl+K) : page, programme, VE, table…" autocomplete="off"><div id="search-results" class="hidden"></div></div>
+</header>
+<div id="layout">
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="row"><select class="input" id="space-select"></select><button class="btn sm" id="space-menu" title="Espaces">⋯</button></div>
+      <div class="row"><input class="input" id="tree-filter" placeholder="Filtrer l'arborescence"><button class="btn primary sm" id="new-page" title="Nouvelle page">+ Page</button></div>
+    </div>
+    <div id="tree"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
