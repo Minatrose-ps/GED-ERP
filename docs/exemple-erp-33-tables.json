@@ -1,0 +1,2780 @@
+{
+ "format": "silverdoc-schema/1",
+ "database": {
+  "name": "ERP_DEMO",
+  "engine": "SQL Server",
+  "description": "Base d'exemple fictive : 33 tables d'un ERP de négoce et production"
+ },
+ "modules": [
+  {
+   "name": "Tiers",
+   "color": "#e5487f"
+  },
+  {
+   "name": "Ventes",
+   "color": "#f07c22"
+  },
+  {
+   "name": "Achats",
+   "color": "#9b51e0"
+  },
+  {
+   "name": "Articles",
+   "color": "#e8b41c"
+  },
+  {
+   "name": "Stock",
+   "color": "#2f9ce0"
+  },
+  {
+   "name": "Production",
+   "color": "#14b8a6"
+  },
+  {
+   "name": "Comptabilité",
+   "color": "#6366f1"
+  },
+  {
+   "name": "Paramétrage",
+   "color": "#7cc43a"
+  }
+ ],
+ "tables": [
+  {
+   "name": "PARAM_PAYS",
+   "schema": "dbo",
+   "module": "Paramétrage",
+   "label": "Pays",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_PAYS",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": true,
+     "label": "Code ISO",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CEE",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "Membre UE",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "PARAM_DEVISE",
+   "schema": "dbo",
+   "module": "Paramétrage",
+   "label": "Devises",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_DEVISE",
+     "type": "char(3)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(40)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TAUX",
+     "type": "decimal(12,6)",
+     "nullable": false,
+     "pk": false,
+     "label": "Taux vs EUR",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "PARAM_TVA",
+   "schema": "dbo",
+   "module": "Paramétrage",
+   "label": "Régimes de TVA",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TAUX",
+     "type": "decimal(5,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CPT_TVA",
+     "type": "varchar(12)",
+     "nullable": true,
+     "pk": false,
+     "label": "Compte de TVA",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "PARAM_MODE_REGL",
+   "schema": "dbo",
+   "module": "Paramétrage",
+   "label": "Modes de règlement",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_REGL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NB_JOURS",
+     "type": "int",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "FIN_MOIS",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "UNITE",
+   "schema": "dbo",
+   "module": "Paramétrage",
+   "label": "Unités",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_UNITE",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(40)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DECIMALES",
+     "type": "tinyint",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "REPRESENTANT",
+   "schema": "dbo",
+   "module": "Tiers",
+   "label": "Représentants",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_REP",
+     "type": "varchar(10)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NOM",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "EMAIL",
+     "type": "varchar(120)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TAUX_COM",
+     "type": "decimal(5,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "CLIENT",
+   "schema": "dbo",
+   "module": "Tiers",
+   "label": "Clients",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": true,
+     "label": "Code client",
+     "description": ""
+    },
+    {
+     "name": "RAISON_SOC",
+     "type": "varchar(80)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "SIRET",
+     "type": "varchar(14)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_PAYS",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEVISE",
+     "type": "char(3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REGL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REP",
+     "type": "varchar(10)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "ENCOURS_MAX",
+     "type": "decimal(14,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "BLOQUE",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_CREA",
+     "type": "datetime",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_CLIENT_1",
+     "columns": [
+      "CODE_PAYS"
+     ],
+     "references": {
+      "table": "PARAM_PAYS",
+      "columns": [
+       "CODE_PAYS"
+      ]
+     }
+    },
+    {
+     "name": "FK_CLIENT_2",
+     "columns": [
+      "CODE_DEVISE"
+     ],
+     "references": {
+      "table": "PARAM_DEVISE",
+      "columns": [
+       "CODE_DEVISE"
+      ]
+     }
+    },
+    {
+     "name": "FK_CLIENT_3",
+     "columns": [
+      "CODE_REGL"
+     ],
+     "references": {
+      "table": "PARAM_MODE_REGL",
+      "columns": [
+       "CODE_REGL"
+      ]
+     }
+    },
+    {
+     "name": "FK_CLIENT_4",
+     "columns": [
+      "CODE_REP"
+     ],
+     "references": {
+      "table": "REPRESENTANT",
+      "columns": [
+       "CODE_REP"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "CONTACT",
+   "schema": "dbo",
+   "module": "Tiers",
+   "label": "Contacts clients",
+   "description": "",
+   "columns": [
+    {
+     "name": "ID_CONTACT",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NOM",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "FONCTION",
+     "type": "varchar(60)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TEL",
+     "type": "varchar(20)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "EMAIL",
+     "type": "varchar(120)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_CONTACT_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ADRESSE_LIVR",
+   "schema": "dbo",
+   "module": "Tiers",
+   "label": "Adresses de livraison",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_ADR",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "ADRESSE",
+     "type": "varchar(200)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CP",
+     "type": "varchar(10)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "VILLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_PAYS",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_ADRESSE_LIVR_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    },
+    {
+     "name": "FK_ADRESSE_LIVR_2",
+     "columns": [
+      "CODE_PAYS"
+     ],
+     "references": {
+      "table": "PARAM_PAYS",
+      "columns": [
+       "CODE_PAYS"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "FOURNISSEUR",
+   "schema": "dbo",
+   "module": "Tiers",
+   "label": "Fournisseurs",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_FOU",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "RAISON_SOC",
+     "type": "varchar(80)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_PAYS",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEVISE",
+     "type": "char(3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REGL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DELAI_JOURS",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_FOURNISSEUR_1",
+     "columns": [
+      "CODE_PAYS"
+     ],
+     "references": {
+      "table": "PARAM_PAYS",
+      "columns": [
+       "CODE_PAYS"
+      ]
+     }
+    },
+    {
+     "name": "FK_FOURNISSEUR_2",
+     "columns": [
+      "CODE_DEVISE"
+     ],
+     "references": {
+      "table": "PARAM_DEVISE",
+      "columns": [
+       "CODE_DEVISE"
+      ]
+     }
+    },
+    {
+     "name": "FK_FOURNISSEUR_3",
+     "columns": [
+      "CODE_REGL"
+     ],
+     "references": {
+      "table": "PARAM_MODE_REGL",
+      "columns": [
+       "CODE_REGL"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "FAMILLE_ART",
+   "schema": "dbo",
+   "module": "Articles",
+   "label": "Familles d'articles",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_FAM",
+     "type": "varchar(10)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CPT_VENTE",
+     "type": "varchar(12)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CPT_ACHAT",
+     "type": "varchar(12)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": []
+  },
+  {
+   "name": "ARTICLE",
+   "schema": "dbo",
+   "module": "Articles",
+   "label": "Articles",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DESIGNATION",
+     "type": "varchar(120)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_FAM",
+     "type": "varchar(10)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_UNITE",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_FOU",
+     "type": "varchar(20)",
+     "nullable": true,
+     "pk": false,
+     "label": "Fournisseur principal",
+     "description": ""
+    },
+    {
+     "name": "TYPE_ART",
+     "type": "char(1)",
+     "nullable": false,
+     "pk": false,
+     "label": "A=acheté, F=fabriqué",
+     "description": ""
+    },
+    {
+     "name": "PRIX_REVIENT",
+     "type": "decimal(14,4)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "GERE_LOT",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "ACTIF",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_ARTICLE_1",
+     "columns": [
+      "CODE_FAM"
+     ],
+     "references": {
+      "table": "FAMILLE_ART",
+      "columns": [
+       "CODE_FAM"
+      ]
+     }
+    },
+    {
+     "name": "FK_ARTICLE_2",
+     "columns": [
+      "CODE_UNITE"
+     ],
+     "references": {
+      "table": "UNITE",
+      "columns": [
+       "CODE_UNITE"
+      ]
+     }
+    },
+    {
+     "name": "FK_ARTICLE_3",
+     "columns": [
+      "CODE_TVA"
+     ],
+     "references": {
+      "table": "PARAM_TVA",
+      "columns": [
+       "CODE_TVA"
+      ]
+     }
+    },
+    {
+     "name": "FK_ARTICLE_4",
+     "columns": [
+      "CODE_FOU"
+     ],
+     "references": {
+      "table": "FOURNISSEUR",
+      "columns": [
+       "CODE_FOU"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "TARIF_VENTE",
+   "schema": "dbo",
+   "module": "Articles",
+   "label": "Tarifs de vente",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TARIF",
+     "type": "varchar(10)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_DEBUT",
+     "type": "date",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "PRIX",
+     "type": "decimal(14,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "REMISE",
+     "type": "decimal(5,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_TARIF_VENTE_1",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "NOMENCLATURE",
+   "schema": "dbo",
+   "module": "Articles",
+   "label": "Nomenclatures",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_ART_PERE",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART_FILS",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_NOMENCLATURE_1",
+     "columns": [
+      "CODE_ART_PERE"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_NOMENCLATURE_2",
+     "columns": [
+      "CODE_ART_FILS"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "DEVIS",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Devis",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_DEVIS",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_ADR",
+     "type": "smallint",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_PIECE",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REP",
+     "type": "varchar(10)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEVISE",
+     "type": "char(3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "STATUT",
+     "type": "char(1)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TOTAL_HT",
+     "type": "decimal(14,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_VALIDITE",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_DEVIS_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    },
+    {
+     "name": "FK_DEVIS_2",
+     "columns": [
+      "CODE_CLI",
+      "NUM_ADR"
+     ],
+     "references": {
+      "table": "ADRESSE_LIVR",
+      "columns": [
+       "CODE_CLI",
+       "NUM_ADR"
+      ]
+     }
+    },
+    {
+     "name": "FK_DEVIS_3",
+     "columns": [
+      "CODE_REP"
+     ],
+     "references": {
+      "table": "REPRESENTANT",
+      "columns": [
+       "CODE_REP"
+      ]
+     }
+    },
+    {
+     "name": "FK_DEVIS_4",
+     "columns": [
+      "CODE_DEVISE"
+     ],
+     "references": {
+      "table": "PARAM_DEVISE",
+      "columns": [
+       "CODE_DEVISE"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LIGNE_DEVIS",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Lignes de devis",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_DEVIS",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "PRIX_UNIT",
+     "type": "decimal(14,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "REMISE",
+     "type": "decimal(5,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LIGNE_DEVIS_1",
+     "columns": [
+      "NUM_DEVIS"
+     ],
+     "references": {
+      "table": "DEVIS",
+      "columns": [
+       "NUM_DEVIS"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_DEVIS_2",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_DEVIS_3",
+     "columns": [
+      "CODE_TVA"
+     ],
+     "references": {
+      "table": "PARAM_TVA",
+      "columns": [
+       "CODE_TVA"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "COMMANDE",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Commandes clients",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_CDE",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_ADR",
+     "type": "smallint",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_PIECE",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REP",
+     "type": "varchar(10)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEVISE",
+     "type": "char(3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "STATUT",
+     "type": "char(1)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TOTAL_HT",
+     "type": "decimal(14,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_DEVIS",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_LIVR_PREVUE",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_COMMANDE_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    },
+    {
+     "name": "FK_COMMANDE_2",
+     "columns": [
+      "CODE_CLI",
+      "NUM_ADR"
+     ],
+     "references": {
+      "table": "ADRESSE_LIVR",
+      "columns": [
+       "CODE_CLI",
+       "NUM_ADR"
+      ]
+     }
+    },
+    {
+     "name": "FK_COMMANDE_3",
+     "columns": [
+      "CODE_REP"
+     ],
+     "references": {
+      "table": "REPRESENTANT",
+      "columns": [
+       "CODE_REP"
+      ]
+     }
+    },
+    {
+     "name": "FK_COMMANDE_4",
+     "columns": [
+      "CODE_DEVISE"
+     ],
+     "references": {
+      "table": "PARAM_DEVISE",
+      "columns": [
+       "CODE_DEVISE"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LIGNE_CDE",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Lignes de commande",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_CDE",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "PRIX_UNIT",
+     "type": "decimal(14,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "REMISE",
+     "type": "decimal(5,2)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LIGNE_CDE_1",
+     "columns": [
+      "NUM_CDE"
+     ],
+     "references": {
+      "table": "COMMANDE",
+      "columns": [
+       "NUM_CDE"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_CDE_2",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_CDE_3",
+     "columns": [
+      "CODE_TVA"
+     ],
+     "references": {
+      "table": "PARAM_TVA",
+      "columns": [
+       "CODE_TVA"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "BON_LIVRAISON",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Bons de livraison",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_BL",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_CDE",
+     "type": "int",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_BL",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TRANSPORTEUR",
+     "type": "varchar(40)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_BON_LIVRAISON_1",
+     "columns": [
+      "NUM_CDE"
+     ],
+     "references": {
+      "table": "COMMANDE",
+      "columns": [
+       "NUM_CDE"
+      ]
+     }
+    },
+    {
+     "name": "FK_BON_LIVRAISON_2",
+     "columns": [
+      "CODE_DEPOT"
+     ],
+     "references": {
+      "table": "DEPOT",
+      "columns": [
+       "CODE_DEPOT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LIGNE_BL",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Lignes de BL",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_BL",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_CDE",
+     "type": "int",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE_CDE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE_LIVREE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LOT",
+     "type": "varchar(30)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LIGNE_BL_1",
+     "columns": [
+      "NUM_BL"
+     ],
+     "references": {
+      "table": "BON_LIVRAISON",
+      "columns": [
+       "NUM_BL"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_BL_2",
+     "columns": [
+      "NUM_CDE",
+      "NUM_LIGNE_CDE"
+     ],
+     "references": {
+      "table": "LIGNE_CDE",
+      "columns": [
+       "NUM_CDE",
+       "NUM_LIGNE"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "FACTURE",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Factures clients",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_FACT",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_FACT",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_ECHEANCE",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REGL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TOTAL_HT",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TOTAL_TVA",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TOTAL_TTC",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "AVOIR",
+     "type": "bit",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_FACTURE_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    },
+    {
+     "name": "FK_FACTURE_2",
+     "columns": [
+      "CODE_REGL"
+     ],
+     "references": {
+      "table": "PARAM_MODE_REGL",
+      "columns": [
+       "CODE_REGL"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LIGNE_FACT",
+   "schema": "dbo",
+   "module": "Ventes",
+   "label": "Lignes de facture",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_FACT",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_BL",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "PRIX_UNIT",
+     "type": "decimal(14,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TVA",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LIGNE_FACT_1",
+     "columns": [
+      "NUM_FACT"
+     ],
+     "references": {
+      "table": "FACTURE",
+      "columns": [
+       "NUM_FACT"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_FACT_2",
+     "columns": [
+      "NUM_BL"
+     ],
+     "references": {
+      "table": "BON_LIVRAISON",
+      "columns": [
+       "NUM_BL"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_FACT_3",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "CDE_FOURN",
+   "schema": "dbo",
+   "module": "Achats",
+   "label": "Commandes fournisseurs",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_CDEF",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_FOU",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_CDE",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "STATUT",
+     "type": "char(1)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_CDE_FOURN_1",
+     "columns": [
+      "CODE_FOU"
+     ],
+     "references": {
+      "table": "FOURNISSEUR",
+      "columns": [
+       "CODE_FOU"
+      ]
+     }
+    },
+    {
+     "name": "FK_CDE_FOURN_2",
+     "columns": [
+      "CODE_DEPOT"
+     ],
+     "references": {
+      "table": "DEPOT",
+      "columns": [
+       "CODE_DEPOT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LIGNE_CDE_FOURN",
+   "schema": "dbo",
+   "module": "Achats",
+   "label": "Lignes de commande fournisseur",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_CDEF",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "PRIX_ACHAT",
+     "type": "decimal(14,4)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_PREVUE",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LIGNE_CDE_FOURN_1",
+     "columns": [
+      "NUM_CDEF"
+     ],
+     "references": {
+      "table": "CDE_FOURN",
+      "columns": [
+       "NUM_CDEF"
+      ]
+     }
+    },
+    {
+     "name": "FK_LIGNE_CDE_FOURN_2",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "RECEPTION",
+   "schema": "dbo",
+   "module": "Achats",
+   "label": "Réceptions",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_RECEP",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_CDEF",
+     "type": "int",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LIGNE",
+     "type": "smallint",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_RECEP",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE_RECUE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LOT",
+     "type": "varchar(30)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_RECEPTION_1",
+     "columns": [
+      "NUM_CDEF",
+      "NUM_LIGNE"
+     ],
+     "references": {
+      "table": "LIGNE_CDE_FOURN",
+      "columns": [
+       "NUM_CDEF",
+       "NUM_LIGNE"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "DEPOT",
+   "schema": "dbo",
+   "module": "Stock",
+   "label": "Dépôts",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(60)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_PAYS",
+     "type": "char(2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_DEPOT_1",
+     "columns": [
+      "CODE_PAYS"
+     ],
+     "references": {
+      "table": "PARAM_PAYS",
+      "columns": [
+       "CODE_PAYS"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "EMPLACEMENT",
+   "schema": "dbo",
+   "module": "Stock",
+   "label": "Emplacements",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_EMPL",
+     "type": "varchar(15)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "ALLEE",
+     "type": "varchar(5)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NIVEAU",
+     "type": "tinyint",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_EMPLACEMENT_1",
+     "columns": [
+      "CODE_DEPOT"
+     ],
+     "references": {
+      "table": "DEPOT",
+      "columns": [
+       "CODE_DEPOT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "LOT",
+   "schema": "dbo",
+   "module": "Stock",
+   "label": "Lots",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_LOT",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_FAB",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_PEREMPTION",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_LOT_1",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "STOCK",
+   "schema": "dbo",
+   "module": "Stock",
+   "label": "Stock par emplacement",
+   "description": "",
+   "columns": [
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_EMPL",
+     "type": "varchar(15)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LOT",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE_RESERVEE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_STOCK_1",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_STOCK_2",
+     "columns": [
+      "CODE_DEPOT",
+      "CODE_EMPL"
+     ],
+     "references": {
+      "table": "EMPLACEMENT",
+      "columns": [
+       "CODE_DEPOT",
+       "CODE_EMPL"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "MOUVEMENT_STOCK",
+   "schema": "dbo",
+   "module": "Stock",
+   "label": "Mouvements de stock",
+   "description": "",
+   "columns": [
+    {
+     "name": "ID_MVT",
+     "type": "bigint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_MVT",
+     "type": "datetime",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "TYPE_MVT",
+     "type": "varchar(3)",
+     "nullable": false,
+     "pk": false,
+     "label": "ENT, SOR, TRF, INV",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_LOT",
+     "type": "varchar(30)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "ORIGINE",
+     "type": "varchar(10)",
+     "nullable": true,
+     "pk": false,
+     "label": "BL, RECEP, OF…",
+     "description": ""
+    },
+    {
+     "name": "NUM_ORIGINE",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_MOUVEMENT_STOCK_1",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_MOUVEMENT_STOCK_2",
+     "columns": [
+      "CODE_DEPOT"
+     ],
+     "references": {
+      "table": "DEPOT",
+      "columns": [
+       "CODE_DEPOT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ORDRE_FAB",
+   "schema": "dbo",
+   "module": "Production",
+   "label": "Ordres de fabrication",
+   "description": "",
+   "columns": [
+    {
+     "name": "NUM_OF",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_ART",
+     "type": "varchar(30)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE_A_FAIRE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "QTE_FAITE",
+     "type": "decimal(12,3)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_DEBUT",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_FIN",
+     "type": "date",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_DEPOT",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_CDE",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "Commande d'origine",
+     "description": ""
+    },
+    {
+     "name": "STATUT",
+     "type": "char(1)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_ORDRE_FAB_1",
+     "columns": [
+      "CODE_ART"
+     ],
+     "references": {
+      "table": "ARTICLE",
+      "columns": [
+       "CODE_ART"
+      ]
+     }
+    },
+    {
+     "name": "FK_ORDRE_FAB_2",
+     "columns": [
+      "CODE_DEPOT"
+     ],
+     "references": {
+      "table": "DEPOT",
+      "columns": [
+       "CODE_DEPOT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ECRITURE",
+   "schema": "dbo",
+   "module": "Comptabilité",
+   "label": "Écritures comptables",
+   "description": "",
+   "columns": [
+    {
+     "name": "ID_ECR",
+     "type": "bigint",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "JOURNAL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_ECR",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "COMPTE",
+     "type": "varchar(12)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_TIERS",
+     "type": "varchar(20)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LIBELLE",
+     "type": "varchar(80)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DEBIT",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CREDIT",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_FACT",
+     "type": "int",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "LETTRAGE",
+     "type": "varchar(5)",
+     "nullable": true,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_ECRITURE_1",
+     "columns": [
+      "NUM_FACT"
+     ],
+     "references": {
+      "table": "FACTURE",
+      "columns": [
+       "NUM_FACT"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "REGLEMENT",
+   "schema": "dbo",
+   "module": "Comptabilité",
+   "label": "Règlements clients",
+   "description": "",
+   "columns": [
+    {
+     "name": "ID_REGL",
+     "type": "int",
+     "nullable": false,
+     "pk": true,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_CLI",
+     "type": "varchar(20)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "NUM_FACT",
+     "type": "int",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "DATE_REGL",
+     "type": "date",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "MONTANT",
+     "type": "decimal(14,2)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    },
+    {
+     "name": "CODE_REGL",
+     "type": "varchar(5)",
+     "nullable": false,
+     "pk": false,
+     "label": "",
+     "description": ""
+    }
+   ],
+   "foreign_keys": [
+    {
+     "name": "FK_REGLEMENT_1",
+     "columns": [
+      "CODE_CLI"
+     ],
+     "references": {
+      "table": "CLIENT",
+      "columns": [
+       "CODE_CLI"
+      ]
+     }
+    },
+    {
+     "name": "FK_REGLEMENT_2",
+     "columns": [
+      "NUM_FACT"
+     ],
+     "references": {
+      "table": "FACTURE",
+      "columns": [
+       "NUM_FACT"
+      ]
+     }
+    },
+    {
+     "name": "FK_REGLEMENT_3",
+     "columns": [
+      "CODE_REGL"
+     ],
+     "references": {
+      "table": "PARAM_MODE_REGL",
+      "columns": [
+       "CODE_REGL"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "relations": [
+  {
+   "from_table": "CLIENT",
+   "from_columns": [
+    "CODE_TVA"
+   ],
+   "to_table": "PARAM_TVA",
+   "to_columns": [
+    "CODE_TVA"
+   ],
+   "cardinality": "n-1",
+   "description": "Non déclarée en base : régime de TVA du client"
+  },
+  {
+   "from_table": "COMMANDE",
+   "from_columns": [
+    "NUM_DEVIS"
+   ],
+   "to_table": "DEVIS",
+   "to_columns": [
+    "NUM_DEVIS"
+   ],
+   "cardinality": "n-1",
+   "description": "Devis transformé en commande"
+  },
+  {
+   "from_table": "ORDRE_FAB",
+   "from_columns": [
+    "NUM_CDE"
+   ],
+   "to_table": "COMMANDE",
+   "to_columns": [
+    "NUM_CDE"
+   ],
+   "cardinality": "n-1",
+   "description": "OF lancé pour une commande client"
+  },
+  {
+   "from_table": "STOCK",
+   "from_columns": [
+    "NUM_LOT"
+   ],
+   "to_table": "LOT",
+   "to_columns": [
+    "NUM_LOT"
+   ],
+   "cardinality": "n-1",
+   "description": "Lot stocké (vide si article non géré en lot)"
+  },
+  {
+   "from_table": "LIGNE_BL",
+   "from_columns": [
+    "NUM_LOT"
+   ],
+   "to_table": "LOT",
+   "to_columns": [
+    "NUM_LOT"
+   ],
+   "cardinality": "n-1",
+   "description": "Lot livré"
+  },
+  {
+   "from_table": "ECRITURE",
+   "from_columns": [
+    "CODE_TIERS"
+   ],
+   "to_table": "CLIENT",
+   "to_columns": [
+    "CODE_CLI"
+   ],
+   "cardinality": "n-1",
+   "description": "Tiers de l'écriture quand le journal est VTE"
+  }
+ ]
+}

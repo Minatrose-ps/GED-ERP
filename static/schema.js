@@ -37,8 +37,18 @@ export async function renderDbList(main) {
 }
 
 // ---------- Recherche de chemins ----------
-/** Tous les chemins simples entre a et b, du plus court au plus long (longueur ≤ plus court + 1). */
+/** Une table « de référence » (paramétrage, petite table de codes) : la traverser rapproche des lignes sans vrai lien métier. */
+export function isLookup(t) {
+  return /param/i.test(t.module || "") || /^PARAM/i.test(t.name);
+}
+
+/**
+ * Chemins de jointure entre a et b, du plus pertinent au moins pertinent.
+ * Coût = nombre de jointures + pénalité quand le chemin « pivote » sur une table parente commune
+ * (A → X ← B : on rapproche A et B par une valeur partagée), plus forte si X est une table de paramétrage.
+ */
 export function findPaths(tables, relations, a, b, maxPaths = 8) {
+  const byName = new Map(tables.map((t) => [t.name.toUpperCase(), t]));
   const adj = new Map(tables.map((t) => [t.name.toUpperCase(), []]));
   relations.forEach((r, i) => {
     const f = r.from_table.toUpperCase(), t = r.to_table.toUpperCase();
@@ -46,18 +56,15 @@ export function findPaths(tables, relations, a, b, maxPaths = 8) {
     adj.get(f).push({ to: t, rel: i }); adj.get(t).push({ to: f, rel: i });
   });
   const A = a.toUpperCase(), B = b.toUpperCase();
-  if (A === B) return [];
-  // Plus court chemin (BFS)
-  const dist = new Map([[A, 0]]), q = [A];
-  while (q.length) { const n = q.shift(); for (const e of adj.get(n) || []) if (!dist.has(e.to)) { dist.set(e.to, dist.get(n) + 1); q.push(e.to); } }
-  if (!dist.has(B)) return [];
-  const limit = Math.min(dist.get(B) + 1, 7);
-  // Distance vers B pour élaguer
-  const distB = new Map([[B, 0]]), q2 = [B];
-  while (q2.length) { const n = q2.shift(); for (const e of adj.get(n) || []) if (!distB.has(e.to)) { distB.set(e.to, distB.get(n) + 1); q2.push(e.to); } }
+  if (A === B || !adj.has(A) || !adj.has(B)) return [];
+  const bfs = (src) => { const d = new Map([[src, 0]]), q = [src]; while (q.length) { const n = q.shift(); for (const e of adj.get(n)) if (!d.has(e.to)) { d.set(e.to, d.get(n) + 1); q.push(e.to); } } return d; };
+  const distA = bfs(A);
+  if (!distA.has(B)) return [];
+  const distB = bfs(B);
+  const limit = Math.min(distA.get(B) + 2, 8);
   const out = [];
   const walk = (node, path, rels, seen) => {
-    if (out.length > 200) return;
+    if (out.length >= 400) return;
     if (node === B) { out.push({ nodes: [...path], rels: [...rels] }); return; }
     if (rels.length >= limit) return;
     for (const e of adj.get(node)) {
@@ -68,7 +75,15 @@ export function findPaths(tables, relations, a, b, maxPaths = 8) {
     }
   };
   walk(A, [A], [], new Set([A]));
-  out.sort((x, y) => x.rels.length - y.rels.length);
+  for (const p of out) {
+    p.pivots = [];
+    for (let i = 1; i < p.nodes.length - 1; i++) {
+      const x = p.nodes[i], r1 = relations[p.rels[i - 1]], r2 = relations[p.rels[i]];
+      if (r1.to_table.toUpperCase() === x && r2.to_table.toUpperCase() === x) p.pivots.push(x);
+    }
+    p.cost = p.rels.length + p.pivots.reduce((c, x) => c + (isLookup(byName.get(x)) ? 4 : 1), 0);
+  }
+  out.sort((x, y) => x.cost - y.cost || x.rels.length - y.rels.length);
   return out.slice(0, maxPaths);
 }
 
@@ -351,6 +366,7 @@ export async function renderSchema(main, dbId, params) {
       if (!paths.length) { pb.innerHTML = `<p>Aucun lien trouvé entre ces deux tables (même indirect). Vous pouvez déclarer une relation logique depuis la fiche d'une table.</p>`; return; }
       pb.innerHTML = paths.map((p, i) => `<div class="pth ${i === pathIdx ? "on" : ""}" data-i="${i}">
         <div class="chain">${i === 0 ? "⭐ " : ""}${p.nodes.map((n) => `<span class="mono">${esc(n)}</span>`).join(" → ")} <small style="color:var(--muted);font-weight:400">(${p.rels.length} jointure${p.rels.length > 1 ? "s" : ""})</small></div>
+        ${p.pivots.length ? `<div style="font-size:12px;color:#b45309;margin-top:3px">⚠ Rapprochement via une table commune (${p.pivots.map(esc).join(", ")}) : les lignes sont reliées par une valeur partagée, pas par un lien direct. Vérifiez que c'est bien ce que vous cherchez.</div>` : ""}
         ${i === pathIdx ? `<div class="joins">${joinLines(p).map(esc).join("<br>")}</div><pre>${esc(joinSql(p))}</pre>
           <div style="margin-top:6px;font-size:12.5px;color:var(--ink-2)">Crystal Reports : <i>Base de données › Expert base de données › Liens</i>, ajoutez ${p.nodes.map(esc).join(", ")} et reliez les champs ci-dessus (jointure interne par défaut, externe gauche si la ligne liée peut manquer).</div>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-copy>Copier le SQL</button><button class="btn sm" data-fitp>Cadrer</button></div>` : ""}</div>`).join("");
