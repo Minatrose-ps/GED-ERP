@@ -18,6 +18,7 @@ pub const VARIABLES: &[(&str, &str)] = &[
     ("modifie_le", "Date de dernière modification"),
     ("societe", "Nom de la société (réglage)"),
     ("date_export", "Date de l'export"),
+    ("version", "Version de la page (V1.0, puis +1 à chaque modification enregistrée)"),
     ("page", "Numéro de page"),
     ("pages", "Nombre total de pages"),
 ];
@@ -87,6 +88,7 @@ pub fn values(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<(S
             ("module".into(), s(&p, "module_effectif")), ("espace".into(), space_name),
             ("auteur".into(), s(&p, "created_by")), ("cree_le".into(), fr_date(c, &s(&p, "created_at"))),
             ("modifie_par".into(), s(&p, "updated_by")), ("modifie_le".into(), fr_date(c, &s(&p, "updated_at"))),
+            ("version".into(), format!("V{}.0", 1 + c.query_row("SELECT COUNT(*) FROM page_revisions WHERE page_id=?1", [id], |r| r.get::<_, i64>(0))?)),
         ]);
     } else if let Some(id) = space {
         let name: String = c.query_row("SELECT name FROM spaces WHERE id=?1", [id], |r| r.get(0)).map_err(|_| bad("Espace introuvable"))?;
@@ -96,7 +98,7 @@ pub fn values(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<(S
             ("titre".into(), name.clone()), ("code".into(), String::new()), ("type".into(), "Documentation".into()),
             ("module".into(), name.clone()), ("espace".into(), name), ("auteur".into(), String::new()),
             ("cree_le".into(), fr_date(c, &mn.unwrap_or_default())), ("modifie_par".into(), last_by),
-            ("modifie_le".into(), fr_date(c, &mx.unwrap_or_default())),
+            ("modifie_le".into(), fr_date(c, &mx.unwrap_or_default())), ("version".into(), String::new()),
         ]);
     }
     Ok(v)
@@ -123,18 +125,24 @@ pub fn fill(tpl: &str, vals: &[(String, String)]) -> String {
 /// Cartouche prêt à imprimer.
 pub struct Cart {
     pub enabled: bool,
-    /// « moderne », « bandeau » ou « classique »
+    /// « moderne », « bandeau », « classique » ou « verre »
     pub theme: String,
     /// Couleur d'accent, sans « # » (ex. 2563EB)
     pub accent: String,
     pub logo: Option<i64>,
     pub header: Vec<String>,
     pub footer: Vec<String>,
+    /// Valeurs des variables (titre, module, auteur, version…) pour le thème « verre ».
+    pub vals: Vec<(String, String)>,
+}
+
+impl Cart {
+    pub fn val(&self, k: &str) -> &str { self.vals.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str()).unwrap_or("") }
 }
 
 impl Cart {
     #[allow(dead_code)]
-    pub fn off() -> Cart { Cart { enabled: false, theme: "moderne".into(), accent: "2563EB".into(), logo: None, header: vec![], footer: vec![] } }
+    pub fn off() -> Cart { Cart { enabled: false, theme: "moderne".into(), accent: "2563EB".into(), logo: None, header: vec![], footer: vec![], vals: vec![] } }
 }
 
 pub fn resolve(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Cart> {
@@ -142,7 +150,7 @@ pub fn resolve(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Cart>
     let vals = values(c, page, space)?;
     let cells = |k: &str| conf[k].as_array().map(|a| a.iter().map(|x| fill(x.as_str().unwrap_or(""), &vals)).collect()).unwrap_or_else(|| vec![String::new(); 3]);
     let accent: String = conf["accent"].as_str().unwrap_or("#2563eb").trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
-    let theme = match conf["theme"].as_str().unwrap_or("moderne") { t @ ("moderne" | "bandeau" | "classique") => t.to_string(), _ => "moderne".into() };
+    let theme = match conf["theme"].as_str().unwrap_or("moderne") { t @ ("moderne" | "bandeau" | "classique" | "verre") => t.to_string(), _ => "moderne".into() };
     Ok(Cart {
         enabled: conf["enabled"].as_bool().unwrap_or(true),
         theme,
@@ -150,6 +158,7 @@ pub fn resolve(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Cart>
         logo: conf["logo_id"].as_i64(),
         header: cells("header"),
         footer: cells("footer"),
+        vals,
     })
 }
 
@@ -162,7 +171,7 @@ struct Q {
 async fn resolved(State(s): State<AppState>, Query(q): Query<Q>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let k = resolve(&c, q.page, q.space)?;
-    Ok(Json(json!({"enabled": k.enabled, "theme": k.theme, "accent": format!("#{}", k.accent), "logo_id": k.logo, "header": k.header, "footer": k.footer})))
+    Ok(Json(json!({"enabled": k.enabled, "theme": k.theme, "accent": format!("#{}", k.accent), "logo_id": k.logo, "header": k.header, "footer": k.footer, "fields": k.vals.iter().map(|(a, b)| (a.clone(), Value::from(b.clone()))).collect::<serde_json::Map<String, Value>>()})))
 }
 
 #[cfg(test)]

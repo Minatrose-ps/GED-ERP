@@ -1,5 +1,5 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage, verreCard } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
@@ -227,6 +227,7 @@ const THEMES = [
   ["moderne", "Moderne", "Épuré : logo, titre en gras, filet de couleur"],
   ["bandeau", "Bandeau couleur", "En-tête plein dans la couleur d'accent"],
   ["classique", "Classique encadré", "Cases encadrées, façon cartouche technique"],
+  ["verre", "Verre", "Grand cartouche en première page : module, titre, version, auteur et dates"],
 ];
 async function settingsDialog() {
   const { conf, variables } = await api("/api/settings/cartouche");
@@ -255,7 +256,7 @@ async function settingsDialog() {
   $$("[data-c]", m.el).forEach((t) => (t.onfocus = () => (active = t)));
   const theme = () => $("input[name=theme]:checked", m.el)?.value || "moderne";
   const collect = () => ({ enabled: $("[data-en]", m.el).checked, theme: theme(), accent: $("[data-acc]", m.el).value, logo_id: logoId, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
-  const sample = { titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Module Ventes", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: new Date().toLocaleDateString("fr-FR"), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
+  const sample = { version: "V1.0", titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Gestion commerciale", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: new Date().toLocaleDateString("fr-FR"), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
   $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
   const preview = () => {
@@ -266,7 +267,8 @@ async function settingsDialog() {
     const foot = `<div class="cp-row cp-foot"><div class="cp-l">${fill(c.footer[0])}</div><div class="cp-c">${fill(c.footer[1])}</div><div class="cp-r">${fill(c.footer[2])}</div></div>`;
     const prev = $("[data-prev]", m.el);
     prev.className = `cart-preview cp-${c.theme}`; prev.style.setProperty("--acc", c.accent);
-    prev.innerHTML = c.enabled ? `<div class="cp-sheet">${head}<div class="cp-body"><b>Saisie des commandes</b><span></span><span></span><span style="width:70%"></span></div>${foot}</div>` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
+    const first = c.theme === "verre" ? `<div class="cp-pg">Première page</div>${verreCard(sample, c.logo_id, c.societe)}<div class="cp-body"><span></span><span></span><span style="width:70%"></span></div>${foot}<div class="cp-pg">Pages suivantes</div>` : "";
+    prev.innerHTML = c.enabled ? `<div class="cp-sheet">${first}${head}<div class="cp-body"><b>Saisie des commandes</b><span></span><span></span><span style="width:70%"></span></div>${foot}</div>` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
   };
   $$("textarea, input", m.el).forEach((x) => x.addEventListener("input", preview));
   $$("input[type=radio], [data-en]", m.el).forEach((x) => (x.onchange = preview));

@@ -472,6 +472,8 @@ fn cart_table(cells: &[String], header: bool, k: &crate::cartouche::Cart, logo: 
             }
             ("bandeau", true) => cell.shading(Shading::new().fill(accent)).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
             ("bandeau", false) => cell.shading(Shading::new().fill("F1F5F9")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
+            ("verre", true) => cell.shading(Shading::new().fill("EEF4FF")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Right)).set_border(line(P::Bottom, "FFFFFF", 12)),
+            ("verre", false) => cell.shading(Shading::new().fill("F3F6FB")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
             (_, true) => cell.set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Right)).set_border(line(P::Bottom, accent, 18)),
             (_, false) => cell.set_border(none(P::Left)).set_border(none(P::Bottom)).set_border(none(P::Right)).set_border(line(P::Top, "CBD5E1", 6)),
         };
@@ -479,6 +481,7 @@ fn cart_table(cells: &[String], header: bool, k: &crate::cartouche::Cart, logo: 
         let (main_c, sub_c) = match (theme, header) {
             ("bandeau", true) => ("FFFFFF", "FFFFFF"),
             ("classique", _) => ("334155", "334155"),
+            ("verre", true) => ("1E293B", "475569"),
             (_, true) => ("0F172A", "64748B"),
             _ => ("64748B", "64748B"),
         };
@@ -508,10 +511,64 @@ fn cart_table(cells: &[String], header: bool, k: &crate::cartouche::Cart, logo: 
     Table::new(vec![TableRow::new(row)]).width(9600, WidthType::Dxa).set_grid(widths.to_vec())
 }
 
+/// Thème « verre » : grand cartouche de première page (logo, module, titre, version, puis
+/// auteur / création / modification), en deux tableaux aux teintes claires.
+fn verre_card(k: &crate::cartouche::Cart, logo: Option<&(Vec<u8>, u32, u32)>) -> Vec<Table> {
+    use TableCellBorderPosition as P;
+    let none = |cell: TableCell, color: &str, size: usize| {
+        let b = |pos| TableCellBorder::new(pos).color(color).size(size).border_type(if size == 0 { BorderType::None } else { BorderType::Single });
+        cell.set_border(b(P::Left)).set_border(b(P::Top)).set_border(b(P::Bottom)).set_border(b(P::Right))
+    };
+    let run = |t: &str, size: usize, color: &str, bold: bool| { let r = Run::new().add_text(t).size(size).color(color); if bold { r.bold() } else { r } };
+    let dash = |v: &str| if v.trim().is_empty() { "—".to_string() } else { v.to_string() };
+    // Ligne 1 : logo | module + titre | version
+    let logo_cell = {
+        let p = match logo {
+            Some((png, w, h)) => {
+                let hh = (1.2 * 360000.0) as u32;
+                let ww = ((*w as f64 / (*h).max(1) as f64) * hh as f64).min(3.4 * 360000.0) as u32;
+                let hh = ((*h as f64 / (*w).max(1) as f64) * ww as f64) as u32;
+                Paragraph::new().align(AlignmentType::Center).add_run(Run::new().add_image(Pic::new(png).size(ww, hh)))
+            }
+            None => Paragraph::new().align(AlignmentType::Center).add_run(run(&dash(k.val("societe")), 18, "64748B", false)),
+        };
+        none(TableCell::new().width(2300, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("F8FAFD")).add_paragraph(p), "EAF2FF", 24)
+    };
+    let mut mid = TableCell::new().width(5500, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("EAF2FF"));
+    if !k.val("module").trim().is_empty() {
+        mid = mid.add_paragraph(Paragraph::new().add_run(run(&format!(" {} ", k.val("module")), 17, "1E3A5F", true).highlight("white")));
+    }
+    mid = mid.add_paragraph(Paragraph::new().add_run(run(&dash(k.val("titre")), 32, "0F172A", true)));
+    let ver = TableCell::new().width(1800, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("24375A"))
+        .add_paragraph(Paragraph::new().align(AlignmentType::Center).add_run(run("VERSION", 14, "CBD5E1", true)))
+        .add_paragraph(Paragraph::new().align(AlignmentType::Center).add_run(run(&dash(k.val("version")), 30, "FFFFFF", true)));
+    let top = Table::new(vec![TableRow::new(vec![logo_cell, none(mid, "EAF2FF", 0), none(ver, "EAF2FF", 24)])])
+        .width(9600, WidthType::Dxa).set_grid(vec![2300, 5500, 1800])
+        .margins(TableCellMargins::new().margin(140, 160, 140, 160));
+    // Ligne 2 : trois cases
+    let boxes: Vec<TableCell> = [("AUTEUR", "auteur"), ("CRÉÉ LE", "cree_le"), ("MODIFIÉ LE", "modifie_le")].iter().map(|(label, key)| {
+        none(TableCell::new().width(3200, WidthType::Dxa).shading(Shading::new().fill("F7FAFF"))
+            .add_paragraph(Paragraph::new().add_run(run(label, 14, "64748B", true)))
+            .add_paragraph(Paragraph::new().add_run(run(&dash(k.val(key)), 20, "0F172A", false))), "EAF2FF", 36)
+    }).collect();
+    let bottom = Table::new(vec![TableRow::new(boxes)]).width(9600, WidthType::Dxa).set_grid(vec![3200, 3200, 3200])
+        .margins(TableCellMargins::new().margin(90, 160, 90, 160));
+    vec![top, bottom]
+}
+
 fn build_docx(c: &Connection, pages: &[ExportPage], label: &str, cart: &crate::cartouche::Cart) -> R<Vec<u8>> {
     let mut doc = docx_styles(Docx::new()).page_margin(PageMargin::new().top(1134).bottom(1134).left(1134).right(1134).header(500).footer(400));
     let logo = cart.logo.and_then(|id| image_png(c, id));
-    doc = if cart.enabled {
+    doc = if cart.enabled && cart.theme == "verre" {
+        let mut first = Header::new();
+        for t in verre_card(cart, logo.as_ref()) { first = first.add_table(t); }
+        let foot = || Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.footer, false, cart, None));
+        // Ordre important : docx-rs numérote les images d'en-tête dans l'ordre normal puis première page.
+        // Logo seulement en première page (deux en-têtes avec image se mélangent dans docx-rs).
+        doc.header(Header::new().add_table(cart_table(&cart.header, true, cart, None)).add_paragraph(Paragraph::new()))
+            .first_header(first.add_paragraph(Paragraph::new()))
+            .footer(foot()).first_footer(foot())
+    } else if cart.enabled {
         doc.header(Header::new().add_table(cart_table(&cart.header, true, cart, logo.as_ref())).add_paragraph(Paragraph::new()))
             .footer(Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.footer, false, cart, None)))
     } else {

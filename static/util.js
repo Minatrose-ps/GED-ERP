@@ -261,3 +261,13 @@ export function fileDrop(accept, label, onFile) {
   el.ondrop = (e) => { e.preventDefault(); el.classList.remove("over"); take(e.dataTransfer.files[0]); };
   return el;
 }
+
+/** Cartouche « verre » (première page des exports) : logo, module, titre, version, auteur et dates. */
+export function verreCard(f, logoId, societe = "") {
+  const v = (k) => esc((f[k] || "").trim() || "—");
+  return `<div class="cv-card"><div class="cv-top">
+    <div class="cv-logo">${logoId ? `<img src="/api/images/${logoId}" alt="">` : `<span>${esc(societe || "Logo entreprise")}</span>`}</div>
+    <div class="cv-head">${(f.module || "").trim() ? `<span class="cv-pill">${esc(f.module)}</span>` : ""}<div class="cv-title">${v("titre")}</div></div>
+    <div class="cv-ver"><small>VERSION</small><b>${v("version")}</b></div></div>
+    <div class="cv-boxes"><div><small>AUTEUR</small><span>${v("auteur")}</span></div><div><small>CRÉÉ LE</small><span>${v("cree_le")}</span></div><div><small>MODIFIÉ LE</small><span>${v("modifie_le")}</span></div></div></div>`;
+}

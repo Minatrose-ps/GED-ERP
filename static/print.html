@@ -25,7 +25,7 @@
 <body>
 <div id="out" class="doc"></div>
 <script type="module">
-import { api, esc } from "/util.js";
+import { api, esc, verreCard } from "/util.js";
 import { pageHtml } from "/viewer.js";
 const out = document.getElementById("out");
 const [, scope, id] = location.hash.replace(/^#/, "").split("/");
@@ -46,7 +46,9 @@ async function cartouche(q) {
     c.logoRatio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 2;
   }
   document.head.appendChild(Object.assign(document.createElement("style"), { textContent: cartoucheCss(c) }));
+  if (c.theme === "verre") card = verreCard(c.fields || {}, c.logo_id, (c.fields || {}).societe);
 }
+let card = "";
 /** Feuille @page du cartouche selon le thème (moderne, bandeau, classique). */
 function cartoucheCss(c) {
   const A = c.accent || "#2563eb";
@@ -65,6 +67,12 @@ function cartoucheCss(c) {
       title: `font: 700 11.5pt ${font}; color: #fff;`, right: `font: 600 9pt ${font}; color: #fff;`,
       foot: `vertical-align: middle; padding: 2mm 4mm; background-color: #f1f5f9; color: #475569; margin: 4mm 0 7mm; font: 8pt ${font};`,
       pageNo: `font: 700 8.5pt ${font}; color: #0f172a;`,
+    },
+    verre: {
+      head: `vertical-align: middle; padding: 2mm 4mm; background: linear-gradient(90deg, #e6efff, #f1ecff 55%, #e3f7f7); border: .8pt solid #fff; border-radius: 3mm; margin: 8mm 0 4mm; color: #475569; font: 8.5pt ${font};`,
+      title: `color: #0f172a; font: 700 10.5pt ${font};`, right: `color: #24375a; font: 600 9pt ${font};`,
+      foot: `vertical-align: middle; padding: 1.8mm 4mm; background: #f3f6fb; border-radius: 3mm; margin: 4mm 0 8mm; color: #64748b; font: 8pt ${font};`,
+      pageNo: `color: #24375a; font: 700 8.5pt ${font};`,
     },
     classique: {
       head: `vertical-align: middle; padding: 1.5mm 2.5mm; border: .6pt solid #94a3b8; margin: 8mm 0 3mm; color: #334155; font: 8.5pt ${font};`,
@@ -85,14 +93,15 @@ function cartoucheCss(c) {
     ${box("top-right", h3, `${t.head} ${t.right} text-align: right; width: 30%;`)}
     ${box("bottom-left", f1, `${t.foot} text-align: left; width: 30%;`)}
     ${box("bottom-center", f2, `${t.foot} text-align: center; width: 40%;`)}
-    ${box("bottom-right", f3, `${t.foot} ${t.pageNo} text-align: right; width: 30%;`)} }`;
+    ${box("bottom-right", f3, `${t.foot} ${t.pageNo} text-align: right; width: 30%;`)} }${c.theme === "verre" ? `
+    @page :first { margin-top: 14mm; @top-left { content: none; } @top-center { content: none; } @top-right { content: none; } }` : ""}`;
 }
 async function run() {
   await cartouche(scope === "page" ? `page=${id}` : `space=${id}`);
   if (scope === "page") {
     const p = await api(`/api/pages/${id}`);
     document.title = p.title;
-    out.innerHTML = `<section class="print-page">${pageHtml(p, "print")}</section>`;
+    out.innerHTML = `${card}<section class="print-page">${pageHtml(p, "print")}</section>`;
   } else if (scope === "space") {
     const spaces = await api("/api/spaces");
     const sp = spaces.find((s) => s.id === +id);
@@ -107,7 +116,7 @@ async function run() {
       const p = await api(`/api/pages/${t.id}`);
       html += `<section class="print-page ${t.depth > 0 ? "sub" : ""}">${pageHtml(p, "print")}</section>`;
     }
-    out.innerHTML = html;
+    out.innerHTML = card + html;
   }
   await waitImages();
   document.body.dataset.ready = "1";
