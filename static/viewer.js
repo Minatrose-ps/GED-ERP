@@ -1,4 +1,5 @@
 // Affichage d'une page : blocs, dépendances, et panneau de capture synchronisé au défilement.
+import { diagramSvg } from "./diagram.js";
 import { KINDS, SHORT, esc, inline, mdText, refHtml, plain, h, $, $$, modal, frDate } from "./util.js";
 
 const CALLOUT_ICONS = { info: "ℹ️", warn: "⚠️", danger: "⛔", tip: "💡" };
@@ -54,6 +55,9 @@ function blockHtml(page, b, mode) {
     case "callout": return `<div class="callout ${esc(b.variant || "info")}"><span class="ci">${CALLOUT_ICONS[b.variant] || "ℹ️"}</span><div>${mdText(b.text || "", R) || `<span class="empty-hint">${esc(b.hint || "")}</span>`}</div></div>`;
     case "code": return `<pre><code>${esc(b.text || "")}</code></pre>`;
     case "divider": return `<hr>`;
+    case "diagram":
+      if (!b.data?.nodes?.length) return mode === "print" ? "" : `<p class="empty-hint">◇ Schéma à dessiner (mode Modifier).</p>`;
+      return `<figure class="dg-fig">${diagramSvg(b.data, { resolved: mode === "print" ? null : page.resolved })}${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
     case "table": {
       const rows = b.rows || [];
       return `<div style="overflow:auto"><table class="t">${rows.map((r, i) => `<tr>${r.map((c) => i === 0 && b.header !== false ? `<th>${inline(c, R)}</th>` : `<td>${mdText(c, R)}</td>`).join("")}</tr>`).join("")}</table></div>`;

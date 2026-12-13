@@ -350,7 +350,7 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
                     doc = doc.add_table(Table::new(rows).width(9600, WidthType::Dxa)).add_paragraph(Paragraph::new());
                 }
             }
-            "image" => {
+            "image" | "diagram" => {
                 if let Some((png, w, h)) = b["image_id"].as_i64().and_then(|id| image_png(c, id)) {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center));
                 }

@@ -175,6 +175,9 @@ const nav = { stack: [], going: false, label: "" };
 function setLabel(l) { nav.label = l; const top = nav.stack[nav.stack.length - 1]; if (top) top.label = l; }
 function pushNav() {
   const hash = location.hash || "#/";
+  // En sortant de l'édition vers la page, l'écran d'édition ne compte pas comme « précédent »
+  const top = nav.stack[nav.stack.length - 1];
+  if (top && top.hash.endsWith("/edit") && top.hash.slice(0, -5) === hash) nav.stack.pop();
   if (nav.going) { nav.going = false; } else if (nav.stack[nav.stack.length - 1]?.hash !== hash) { nav.stack.push({ hash, label: "" }); if (nav.stack.length > 50) nav.stack.shift(); }
   if (/^#\/(page|space)\//.test(hash) && !hash.endsWith("/edit")) { localStorage.setItem("lastDoc", hash); }
   $('#topbar nav a[data-nav="doc"]').setAttribute("href", localStorage.getItem("lastDoc") || "#/");

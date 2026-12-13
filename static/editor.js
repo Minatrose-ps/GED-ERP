@@ -1,4 +1,5 @@
 // Éditeur de page par blocs.
+import { diagramSvg, diagramPng, openDiagramEditor, emptyDiagram } from "./diagram.js";
 import { KINDS, SHORT, api, esc, h, $, $$, toast, modal, autocomplete, lookup, pickRef, uploadImage, confirmBox, refHtml } from "./util.js";
 
 const BLOCK_TYPES = [
@@ -8,6 +9,7 @@ const BLOCK_TYPES = [
   ["screenshot", "Capture annotée", "Image + zones numérotées"],
   ["callout", "Encadré", "Info, attention, astuce…"],
   ["table", "Tableau", "Lignes et colonnes"],
+  ["diagram", "Schéma", "Formes et flèches, façon Draw.io"],
   ["image", "Image simple", "Sans zones"],
   ["code", "Code / SQL", "Texte à chasse fixe"],
   ["divider", "Séparateur", "Ligne horizontale"],
@@ -22,6 +24,7 @@ function newBlock(type) {
   if (type === "callout") Object.assign(b, { variant: "info", text: "" });
   if (type === "table") Object.assign(b, { header: true, rows: [["", ""], ["", ""]] });
   if (type === "image") Object.assign(b, { image_id: null, caption: "" });
+  if (type === "diagram") Object.assign(b, { data: emptyDiagram(), image_id: null, caption: "" });
   if (type === "screenshot") Object.assign(b, { image_id: null, caption: "", zones: [] });
   if (type === "field") Object.assign(b, { name: "", shot: null, zone: null, column: "", mandatory: false, default: "", text: "" });
   return b;
@@ -179,6 +182,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       if (prevShot) b.shot = prevShot.id;
     }
     blocks.splice(idx, 0, b); touch(); renderBlocks(b.id);
+    if (type === "diagram") setTimeout(() => $(`.eblk[data-id="${CSS.escape(b.id)}"] [data-open]`, container)?.click(), 50);
     return b;
   };
   const insertBar = (idx) => {
@@ -249,6 +253,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       case "divider": body.innerHTML = `<hr style="border:0;border-top:1px solid var(--line-2)">`; break;
       case "table": body.appendChild(tableEditor(b)); break;
       case "image": case "screenshot": body.appendChild(imageEditor(b)); break;
+      case "diagram": body.appendChild(diagramEditor(b)); break;
       case "field": body.appendChild(fieldEditor(b)); break;
     }
     return el;
@@ -284,6 +289,22 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       const r = await uploadImage(file);
       b.image_id = r.id; touch(); renderBlocks(b.id);
     } catch (e) { toast(e.message, true); }
+  }
+
+  function diagramEditor(b) {
+    const wrap = h(`<div class="dg-block"><div class="dg-prev" title="Cliquer pour modifier le schéma"></div>
+      <div class="row" style="margin-top:6px"><button class="btn primary sm" data-open>✏️ Modifier le schéma</button><input class="input grow" data-cap placeholder="Légende (facultatif)"></div></div>`);
+    const prev = $(".dg-prev", wrap), cap = $("[data-cap]", wrap);
+    const show = () => { prev.innerHTML = b.data?.nodes?.length ? diagramSvg(b.data, { maxWidth: 860 }) : `<div class="dg-empty">✏️ Schéma vide : cliquez pour dessiner (formes, flèches, texte)</div>`; };
+    cap.value = b.caption || ""; cap.oninput = () => { b.caption = cap.value; touch(); };
+    const open = () => openDiagramEditor(b.data, async (res) => {
+      if (!res) return;
+      b.data = res; touch(); show();
+      try { b.image_id = await diagramPng(res); } catch (e) { console.warn("Rendu PNG du schéma impossible", e); b.image_id = null; }
+    });
+    prev.onclick = open; $("[data-open]", wrap).onclick = open;
+    show();
+    return wrap;
   }
 
   function imageEditor(b) {
@@ -456,7 +477,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       tb.forEach((b) => { if (isSec(b)) suggestions.push({ title: b.text || "Section", blocks: [] }); else if (suggestions.length) suggestions[suggestions.length - 1].blocks.push(b); });
     } catch { suggestions = []; }
   }
-  const SEC_QUICK = [["text", "¶ Texte"], ["field", "▣ Champ"], ["screenshot", "📷 Capture"], ["callout", "⚠ Encadré"], ["table", "▦ Tableau"], ["heading", "Sous-titre"]];
+  const SEC_QUICK = [["text", "¶ Texte"], ["field", "▣ Champ"], ["screenshot", "📷 Capture"], ["diagram", "◇ Schéma"], ["callout", "⚠ Encadré"], ["table", "▦ Tableau"], ["heading", "Sous-titre"]];
   const addSection = (title, tplBlocks = []) => {
     const head = { ...newBlock("heading"), level: 2, text: title };
     const fresh = tplBlocks.length ? tplBlocks.map((x) => { const c = structuredClone(x); c.id = uid(); if (c.zones) c.zones = []; return c; }) : [newBlock("text")];
