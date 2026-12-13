@@ -49,6 +49,7 @@
 | `pages[].type` | oui | Un de : `menu`, `prog` (programme / traitement), `ve` (variable d'environnement), `param` (table de paramétrage), `ecran`, `procedure` (mode opératoire), `libre`. |
 | `pages[].code` | recommandé | Identifiant unique dans SilverCS : code du menu, nom du programme, nom de la VE, nom de la table de paramétrage. **Sert à retrouver la page lors d'un ré-import** : garde exactement le même code. |
 | `pages[].parent` | non | Page sous laquelle ranger celle-ci : soit son titre exact, soit `type:CODE` (ex. `"menu:VTE000"`). La page parente peut être dans le même fichier. |
+| `pages[].module` | non | Module fonctionnel (ex. « Ventes »). Repris dans le cartouche des exports. Sans valeur, il est déduit de l'arborescence. |
 | `pages[].summary` | recommandé | Une phrase : à quoi sert cet élément. |
 | `pages[].markdown` | oui | Corps de la page en Markdown (voir § 3). Dans le JSON, les retours à la ligne s'écrivent `\n` et les guillemets `\"`. |
 | `pages[].fields` | non | Champs visibles à l'écran, **dans l'ordre d'affichage** (de haut en bas, de gauche à droite). Ils deviennent des blocs « Champ » numérotés, à relier ensuite aux zones de la capture d'écran. |

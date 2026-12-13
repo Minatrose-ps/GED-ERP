@@ -1,8 +1,8 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { openEditor } from "./editor.js";
-import { renderSchema, renderDbList } from "./schema.js";
+import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
 
 const main = $("#main");
 const state = { spaces: [], space: null, tree: [], pageId: null, editor: null, cleanup: null, collapsed: new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")) };
@@ -110,7 +110,7 @@ async function newPageDialog({ parent_id = null, kind = "", code = "", title = "
     body: `<label class="lbl">Titre</label><input class="input" data-t value="${esc(title)}" placeholder="ex. Saisie des commandes">
       <div class="row"><div class="grow"><label class="lbl">Type</label><select class="input" data-k>${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
       <div class="grow"><label class="lbl">Code</label><input class="input mono" data-c value="${esc(code)}" placeholder="ex. VTE010"></div></div>
-      <label class="lbl">Partir d'un template</label><select class="input" data-tpl><option value="">Page vierge</option>${templates.map((t) => `<option value="${t.id}" data-kind="${t.kind}">${esc(t.title)}</option>`).join("")}</select>
+      <label class="lbl">Sections conseillées</label><select class="input" data-tpl><option value="">Aucune (page libre)</option>${templates.map((t) => `<option value="${t.id}" data-kind="${t.kind}">${esc(t.title)}</option>`).join("")}</select>
       <label class="lbl">Placer sous</label><select class="input" data-p><option value="">(racine de l'espace)</option>${parents}</select>`,
     footer: `<button class="btn primary" data-ok>Créer</button>`,
   });
@@ -122,7 +122,7 @@ async function newPageDialog({ parent_id = null, kind = "", code = "", title = "
   setTimeout(() => $("[data-t]", m.el).focus(), 50);
   const ok = async () => {
     const t = $("[data-t]", m.el).value.trim(); if (!t) return toast("Titre obligatoire", true);
-    const r = await api("/api/pages", { method: "POST", json: { title: t, kind: k.value, code: $("[data-c]", m.el).value.trim(), space_id: state.space, parent_id: +$("[data-p]", m.el).value || null, template_id: +tpl.value || null } });
+    const r = await api("/api/pages", { method: "POST", json: { title: t, kind: k.value, code: $("[data-c]", m.el).value.trim(), space_id: state.space, parent_id: +$("[data-p]", m.el).value || null, template_id: +tpl.value || null, content: { blocks: [], meta: { deps: [], tables: [] } } } });
     m.close(); await loadTree(); location.hash = `#/page/${r.id}/edit`;
   };
   $("[data-ok]", m.el).onclick = ok;
@@ -166,17 +166,98 @@ document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.
 
 // ---------- Vues ----------
 function setNav(name) { $$("#topbar nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === name)); }
-function showSidebar(on) { $("#sidebar").classList.toggle("hidden", !on); main.classList.toggle("full", !on); }
+/** `canvas` : la vue gère elle-même son défilement (schéma) ; sinon la zone principale défile. */
+function showSidebar(on, canvas = false) { $("#sidebar").classList.toggle("hidden", !on); main.classList.toggle("full", canvas); }
+
+// ---------- Navigation : retour à l'écran précédent, fil d'Ariane ----------
+const nav = { stack: [], going: false, label: "" };
+/** Nom lisible de l'écran courant, utilisé par le bouton Retour. */
+function setLabel(l) { nav.label = l; const top = nav.stack[nav.stack.length - 1]; if (top) top.label = l; }
+function pushNav() {
+  const hash = location.hash || "#/";
+  if (nav.going) { nav.going = false; } else if (nav.stack[nav.stack.length - 1]?.hash !== hash) { nav.stack.push({ hash, label: "" }); if (nav.stack.length > 50) nav.stack.shift(); }
+  if (/^#\/(page|space)\//.test(hash) && !hash.endsWith("/edit")) { localStorage.setItem("lastDoc", hash); }
+  $('#topbar nav a[data-nav="doc"]').setAttribute("href", localStorage.getItem("lastDoc") || "#/");
+}
+function renderBack() {
+  const prev = nav.stack[nav.stack.length - 2];
+  const b = $("#back");
+  b.classList.toggle("hidden", !prev);
+  if (prev) { $("span", b).textContent = prev.label || "Retour"; b.title = `Revenir à : ${prev.label || prev.hash}`; }
+}
+$("#back").onclick = () => {
+  if (nav.stack.length < 2) return;
+  nav.stack.pop(); nav.going = true;
+  location.hash = nav.stack[nav.stack.length - 1].hash;
+};
+/** Fil d'Ariane : espace › parents › page courante (tous cliquables sauf le dernier). */
+function crumbsHtml(page) {
+  const sp = state.spaces.find((x) => x.id === page.space_id);
+  const items = [sp ? `<a href="#/space/${sp.id}">🏠 ${esc(sp.name)}</a>` : `<a href="#/">🏠 Accueil</a>`]
+    .concat((page.breadcrumb || []).map((c) => `<a href="#/page/${c.id}">${esc(c.title)}</a>`))
+    .concat([`<b>${esc(page.title)}</b>`]);
+  return `<nav class="ariane">${items.join('<span class="sep">›</span>')}</nav>`;
+}
+
+// ---------- Utilisateur et réglages ----------
+async function askUser(force = false) {
+  if (currentUser() && !force) return;
+  return new Promise((res) => {
+    const m = modal({ title: "Qui êtes-vous ?", body: `<p style="margin-top:0">Votre nom apparaît dans l'historique des pages et dans les cartouches d'export (« modifié par… »). Il est mémorisé sur ce poste.</p><label class="lbl">Nom</label><input class="input" data-n value="${esc(currentUser())}" placeholder="ex. Nicolas P.">`, footer: `<button class="btn primary" data-ok>Valider</button>`, onClose: res });
+    const inp = $("[data-n]", m.el); setTimeout(() => inp.focus(), 50);
+    const ok = () => { if (!inp.value.trim()) return toast("Saisissez votre nom", true); setCurrentUser(inp.value); renderUser(); m.close(); };
+    $("[data-ok]", m.el).onclick = ok;
+    inp.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+  });
+}
+function renderUser() { $("#user-chip").innerHTML = `<span class="avatar">${esc((currentUser() || "?").slice(0, 1).toUpperCase())}</span>${esc(currentUser() || "Anonyme")}`; }
+$("#user-chip").onclick = () => askUser(true);
+
+async function settingsDialog() {
+  const { conf, variables } = await api("/api/settings/cartouche");
+  const cell = (k, i, label) => `<div><small>${label}</small><textarea class="input" rows="2" data-c="${k}" data-i="${i}">${esc(conf[k][i])}</textarea></div>`;
+  const m = modal({
+    title: "Cartouche des exports Word et PDF", wide: true,
+    body: `<p style="margin-top:0">Le cartouche est imprimé en <b>en-tête</b> et en <b>pied</b> de chaque page exportée. Chaque case accepte du texte et des variables, une par ligne si besoin.</p>
+      <div class="row"><label style="font-size:14px"><input type="checkbox" data-en ${conf.enabled ? "checked" : ""}> Ajouter le cartouche aux exports</label><span class="grow"></span><label class="lbl" style="margin:0">Société</label><input class="input" style="width:260px" data-soc value="${esc(conf.societe || "")}" placeholder="Nom affiché par {societe}"></div>
+      <div class="cart-grid"><h4>En-tête</h4>${cell("header", 0, "Gauche")}${cell("header", 1, "Centre")}${cell("header", 2, "Droite")}
+        <h4>Pied de page</h4>${cell("footer", 0, "Gauche")}${cell("footer", 1, "Centre")}${cell("footer", 2, "Droite")}</div>
+      <label class="lbl">Variables (cliquez pour l'insérer dans la case active)</label>
+      <div class="chips">${variables.map((v) => `<button class="btn sm" data-v="${v.key}" title="${esc(v.label)}"><code>{${v.key}}</code> ${esc(v.label)}</button>`).join("")}</div>
+      <label class="lbl">Aperçu (avec des valeurs d’exemple)</label><div class="cart-preview" data-prev></div>`,
+    footer: `<button class="btn ghost" data-reset>Valeurs par défaut</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+  });
+  let active = $("[data-c]", m.el);
+  $$("[data-c]", m.el).forEach((t) => (t.onfocus = () => (active = t)));
+  const collect = () => ({ enabled: $("[data-en]", m.el).checked, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
+  const sample = { titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Module Ventes", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: frDate(new Date().toISOString().slice(0, 19).replace("T", " "), false), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
+  const preview = () => {
+    const c = collect(); sample.societe = c.societe || "—";
+    const fill = (t) => esc(t.replace(/\{(\w+)\}/g, (x, k) => sample[k] ?? x)).replace(/\n/g, "<br>");
+    const row = (cells, head) => `<div class="cart-row ${head ? "head" : ""}">${cells.map((t) => `<div>${fill(t)}</div>`).join("")}</div>`;
+    $("[data-prev]", m.el).innerHTML = c.enabled ? `${row(c.header, true)}<div class="cart-body">… contenu de la page …</div>${row(c.footer)}` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
+  };
+  $$("textarea, input", m.el).forEach((x) => x.addEventListener("input", preview));
+  $("[data-en]", m.el).onchange = preview;
+  $$("[data-v]", m.el).forEach((b) => (b.onclick = () => {
+    const t = active, tok = `{${b.dataset.v}}`, a = t.selectionStart ?? t.value.length;
+    t.value = t.value.slice(0, a) + tok + t.value.slice(t.selectionEnd ?? a); t.focus(); t.selectionStart = t.selectionEnd = a + tok.length; preview();
+  }));
+  $("[data-reset]", m.el).onclick = async () => { const d = (await api("/api/settings/cartouche")).default; $$("[data-c]", m.el).forEach((t) => (t.value = d[t.dataset.c][+t.dataset.i])); preview(); };
+  $("[data-ok]", m.el).onclick = async () => { await api("/api/settings/cartouche", { method: "PUT", json: collect() }); m.close(); toast("Cartouche enregistré"); };
+  preview();
+}
+$("#settings").onclick = settingsDialog;
 
 async function viewHome() {
-  setNav("doc"); showSidebar(true);
+  setNav("doc"); showSidebar(true); setLabel("Accueil");
   const sp = state.spaces.find((s) => s.id === state.space);
   const recent = state.tree.slice(0, 0);
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Documentation SilverCS</h1><p style="color:var(--muted);font-size:17px;margin:0">Pages fonctionnelles, programmes, variables d'environnement, paramétrage et schéma de la base, au même endroit.</p></div>
     <div class="cards" style="margin-top:20px">
       ${state.spaces.map((s) => `<a class="card" href="#/space/${s.id}" style="border-top:5px solid ${esc(s.color)};color:inherit;text-decoration:none"><h3>${esc(s.name)}</h3><p>${esc(s.description || "")}</p><small style="color:var(--muted)">${s.pages} page(s)</small></a>`).join("")}
       <a class="card" href="#/db" style="border-top:5px solid #be185d;color:inherit;text-decoration:none"><h3>🗄️ Bases de données</h3><p>Schéma des tables, relations et chemins de jointure pour Crystal Reports.</p></a>
-      <a class="card" href="#/import" style="border-top:5px solid #0f766e;color:inherit;text-decoration:none"><h3>🤖 Import Copilot</h3><p>Générer automatiquement des pages à partir d'un fichier produit par Copilot.</p></a>
+      <a class="card" href="#/import" style="border-top:5px solid #0f766e;color:inherit;text-decoration:none"><h3>⬆ Import</h3><p>Pages de documentation ou schéma de base de données, à partir d'un fichier produit par Copilot.</p></a>
     </div></div>`;
   void sp; void recent;
 }
@@ -186,6 +267,7 @@ async function viewSpace(id) {
   if (state.space !== id) { state.space = id; localStorage.setItem("space", id); $("#space-select").value = id; await loadTree(); }
   const sp = state.spaces.find((s) => s.id === id);
   if (!sp) return viewHome();
+  setLabel(sp.name);
   const counts = {};
   state.tree.forEach((p) => (counts[p.kind] = (counts[p.kind] || 0) + 1));
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>${esc(sp.name)}</h1><p style="color:var(--muted)">${esc(sp.description || "")}</p></div>
@@ -201,6 +283,7 @@ async function viewPage(id) {
   const page = await api(`/api/pages/${id}`).catch(() => null);
   if (!page) { main.innerHTML = `<div class="wrap"><h2>Page introuvable</h2></div>`; return; }
   if (page.is_template) setNav("templates");
+  setLabel(page.title);
   if (page.space_id && page.space_id !== state.space) { state.space = page.space_id; localStorage.setItem("space", page.space_id); $("#space-select").value = page.space_id; await loadTree(); }
   state.pageId = id; renderTree();
   // Déplie les parents dans l'arbre
@@ -208,6 +291,7 @@ async function viewPage(id) {
   main.scrollTop = 0;
   state.cleanup = renderPage(main, page, { scroller: main });
   const doc = $(".doc", main);
+  if (!page.is_template) doc.prepend(h(crumbsHtml(page)));
   const actions = h(`<div class="page-actions">
     <button class="btn primary" data-edit>✏️ Modifier</button>
     ${page.is_template ? "" : `<button class="btn" data-sub>+ Sous-page</button>`}
@@ -227,7 +311,7 @@ async function viewPage(id) {
 
 async function viewEdit(id) {
   const page = await api(`/api/pages/${id}`);
-  setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template);
+  setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template); setLabel(`${page.title} (édition)`);
   state.pageId = id; renderTree();
   main.scrollTop = 0;
   state.editor = openEditor(main, page, {
@@ -240,14 +324,14 @@ async function historyDialog(page) {
   const revs = await api(`/api/pages/${page.id}/revisions`);
   const m = modal({
     title: `Historique — ${page.title}`, wide: true,
-    body: revs.length ? `<div class="row" style="align-items:flex-start"><div style="width:260px" data-list>${revs.map((r) => `<div class="tree-item" data-r="${r.id}"><span class="t">${esc(r.created_at)} UTC</span></div>`).join("")}</div><div class="grow" data-prev style="border-left:1px solid var(--line);padding-left:16px;min-height:300px"><p class="empty-hint">Choisissez une version.</p></div></div>` : `<p class="empty-hint">Aucune version précédente.</p>`,
+    body: `<div class="hist-current">Version actuelle : ${esc(frDate(page.updated_at))}${page.updated_by ? ` par <b>${esc(page.updated_by)}</b>` : ""}</div>` + (revs.length ? `<div class="row" style="align-items:flex-start"><div style="width:300px" data-list>${revs.map((r) => `<div class="tree-item hist-item" data-r="${r.id}"><span class="t">${esc(frDate(r.version_at || r.created_at))}</span><small>${r.author ? esc(r.author) : "auteur inconnu"}</small></div>`).join("")}</div><div class="grow" data-prev style="border-left:1px solid var(--line);padding-left:16px;min-height:300px"><p class="empty-hint">Choisissez une version.</p></div></div>` : `<p class="empty-hint">Aucune version précédente.</p>`),
   });
   $$("[data-r]", m.el).forEach((el) => (el.onclick = async () => {
     $$("[data-r]", m.el).forEach((x) => x.classList.toggle("active", x === el));
     const rev = await api(`/api/revisions/${el.dataset.r}`);
     const { pageHtml } = await import("./viewer.js");
     const prev = $("[data-prev]", m.el);
-    prev.innerHTML = `<div class="row" style="margin-bottom:8px"><b class="grow">Version du ${esc(rev.created_at)} UTC</b><button class="btn primary sm" data-restore>Restaurer cette version</button></div>` + pageHtml({ ...page, title: rev.title, content: rev.content, breadcrumb: [] }, "print");
+    prev.innerHTML = `<div class="row" style="margin-bottom:8px"><b class="grow">Version du ${esc(frDate(rev.version_at || rev.created_at))}${rev.author ? ` par ${esc(rev.author)}` : ""}</b><button class="btn primary sm" data-restore>Restaurer cette version</button></div>` + pageHtml({ ...page, title: rev.title, content: rev.content, breadcrumb: [] }, "print");
     $("[data-restore]", prev).onclick = async () => {
       if (!(await confirmBox("Restaurer cette version ? La version actuelle restera dans l'historique.", "Restaurer"))) return;
       await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: rev.title, content: rev.content } });
@@ -257,7 +341,7 @@ async function historyDialog(page) {
 }
 
 async function viewTemplates() {
-  setNav("templates"); showSidebar(false);
+  setNav("templates"); showSidebar(false); setLabel("Templates");
   const list = await api("/api/templates");
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Templates de pages</h1><p style="color:var(--muted)">Une page type par sorte d'objet à documenter (menu, VE, programme…). Une nouvelle page peut partir d'un template : elle en copie la structure.</p></div>
     <div class="page-actions"><button class="btn primary" data-new>+ Nouveau template</button></div>
@@ -273,10 +357,14 @@ async function viewTemplates() {
   };
 }
 
-async function viewImport() {
-  setNav("import"); showSidebar(false);
-  main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>🤖 Import de documentation générée par Copilot</h1>
-    <p style="color:var(--muted)">1. Donnez la notice à Copilot avec vos sources (code, écrans, explications). 2. Il produit un fichier JSON. 3. Déposez-le ici : les pages sont créées ou mises à jour automatiquement. Une page déjà existante (même type + code) est mise à jour <b>sans perdre</b> ses captures ni les zones déjà dessinées.</p></div>
+async function viewImport(kind) {
+  setNav("import"); showSidebar(false); setLabel(kind === "db" ? "Import de schéma" : "Import de pages");
+  main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>⬆ Import</h1><p style="color:var(--muted);margin:0">Que voulez-vous importer ?</p></div>
+    <div class="seg-tabs"><a href="#/import/pages" class="${kind === "db" ? "" : "on"}"><b>📄 Pages de documentation</b><small>Menus, programmes, VE, procédures…</small></a><a href="#/import/db" class="${kind === "db" ? "on" : ""}"><b>🗄️ Schéma de base de données</b><small>Tables, colonnes, relations</small></a></div>
+    <div data-box></div></div>`;
+  const box = $("[data-box]", main);
+  if (kind === "db") return renderDbImport(box);
+  box.innerHTML = `<p style="color:var(--muted);margin-top:0">1. Donnez la notice à Copilot avec vos sources (code, écrans, explications). 2. Il produit un fichier JSON. 3. Déposez-le ici : les pages sont créées ou mises à jour automatiquement. Une page déjà existante (même type + code) est mise à jour <b>sans perdre</b> ses captures ni les zones déjà dessinées.</p>
     <div class="page-actions"><a class="btn" href="/docs/notice-copilot-pages.md" download>📄 Télécharger la notice Copilot (pages)</a><a class="btn ghost" href="/docs/exemple-pages.json" download>Exemple de fichier</a></div>
     <div class="ed-section">
       <div class="step"><i>1</i>Choisissez le fichier JSON produit par Copilot</div><div data-drop></div>
@@ -285,22 +373,22 @@ async function viewImport() {
       <select class="input" style="width:auto" data-space><option value="">Celui indiqué dans le fichier</option>${state.spaces.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
       <div class="step"><i>3</i>Vérifier puis importer</div>
       <div class="row"><button class="btn" data-preview style="font-size:15px;padding:8px 16px">👁 Prévisualiser</button><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer les pages</button></div>
-      <div data-report class="report" style="margin-top:12px"></div></div></div>`;
-  const ta = $("[data-json]", main);
-  $("[data-drop]", main).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; run(true); }));
+      <div data-report class="report" style="margin-top:12px"></div></div>`;
+  const ta = $("[data-json]", box);
+  $("[data-drop]", box).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; run(true); }));
   const run = async (dry) => {
     if (!ta.value.trim()) return toast("Choisissez d'abord un fichier", true);
-    const sp = $("[data-space]", main).value;
+    const sp = $("[data-space]", box).value;
     try {
       const r = await api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
-      $("[data-report]", main).innerHTML = `<b>${dry ? "Aperçu (rien n'est encore enregistré)" : "Import terminé"}</b> — ${r.actions.length} action(s)
+      $("[data-report]", box).innerHTML = `<b>${dry ? "Aperçu (rien n'est encore enregistré)" : "Import terminé"}</b> — ${r.actions.length} action(s)
         <ul>${r.actions.map((a) => `<li>${esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}</li>`).join("")}</ul>
         ${r.warnings.length ? `<ul class="warn-list">${r.warnings.map((w) => `<li>⚠ ${esc(w)}</li>`).join("")}</ul>` : ""}`;
       if (!dry) { await loadSpaces(); await loadTree(); toast("Import terminé"); }
-    } catch (e) { $("[data-report]", main).innerHTML = `<p style="color:#b91c1c">❌ ${esc(e.message)}</p>`; }
+    } catch (e) { $("[data-report]", box).innerHTML = `<p style="color:#b91c1c">❌ ${esc(e.message)}</p>`; }
   };
-  $("[data-preview]", main).onclick = () => run(true);
-  $("[data-run]", main).onclick = () => run(false);
+  $("[data-preview]", box).onclick = () => run(true);
+  $("[data-run]", box).onclick = () => run(false);
 }
 
 // ---------- Routeur ----------
@@ -316,19 +404,21 @@ async function route() {
   const params = new URLSearchParams(qs || "");
   const parts = path.split("/").filter(Boolean);
   state.pageId = null;
+  pushNav(); nav.label = "";
   try {
     if (parts[0] === "page" && parts[2] === "edit") await viewEdit(+parts[1]);
     else if (parts[0] === "page") await viewPage(+parts[1]);
     else if (parts[0] === "space") await viewSpace(+parts[1]);
     else if (parts[0] === "templates") await viewTemplates();
-    else if (parts[0] === "import") await viewImport();
-    else if (parts[0] === "db" && parts[1]) { setNav("db"); showSidebar(false); state.cleanup = await renderSchema(main, +parts[1], params); }
-    else if (parts[0] === "db") { setNav("db"); showSidebar(false); await renderDbList(main); }
+    else if (parts[0] === "import") await viewImport(parts[1]);
+    else if (parts[0] === "db" && parts[1]) { setNav("db"); showSidebar(false, true); setLabel("Schéma de la base"); state.cleanup = await renderSchema(main, +parts[1], params); }
+    else if (parts[0] === "db") { setNav("db"); showSidebar(false); setLabel("Bases de données"); await renderDbList(main); }
     else { renderTree(); await viewHome(); }
   } catch (e) { console.error(e); main.innerHTML = `<div class="wrap"><h2>Erreur</h2><p>${esc(e.message)}</p></div>`; }
+  renderBack();
 }
 window.addEventListener("hashchange", route);
 window.addEventListener("beforeunload", (e) => { if (state.editor?.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
-(async () => { await loadSpaces(); await loadTree(); await route(); })();
+(async () => { renderUser(); await loadSpaces(); await loadTree(); await route(); askUser(); })();
 void download;

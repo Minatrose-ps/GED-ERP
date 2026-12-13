@@ -1,5 +1,5 @@
 // Affichage d'une page : blocs, dépendances, et panneau de capture synchronisé au défilement.
-import { KINDS, SHORT, esc, inline, mdText, refHtml, plain, h, $, $$, modal } from "./util.js";
+import { KINDS, SHORT, esc, inline, mdText, refHtml, plain, h, $, $$, modal, frDate } from "./util.js";
 
 const CALLOUT_ICONS = { info: "ℹ️", warn: "⚠️", danger: "⛔", tip: "💡" };
 const USAGE_LABELS = { lecture: "lecture", ecriture: "écriture", "écriture": "écriture", maj: "mise à jour", suppression: "suppression" };
@@ -81,11 +81,11 @@ function blockHtml(page, b, mode) {
 
 export function pageHtml(page, mode = "screen") {
   const blocks = page.content.blocks || [];
-  const crumbs = (page.breadcrumb || []).map((c) => `<a href="#/page/${c.id}">${esc(c.title)}</a>`).join(" › ");
   const kind = page.kind || "libre";
+  const who = (by, at, verb) => at ? `${verb} le ${esc(frDate(at))}${by ? ` par <b>${esc(by)}</b>` : ""}` : "";
+  const stamp = [who(page.created_by, page.created_at, "Créée"), page.updated_at !== page.created_at ? who(page.updated_by, page.updated_at, "modifiée") : ""].filter(Boolean).join(" · ");
   return `<div class="page-head">
-      ${crumbs && mode !== "print" ? `<div class="crumbs">${crumbs}</div>` : ""}
-      <div class="meta"><span class="kind k-${esc(kind)}">${esc(KINDS[kind] || kind)}</span>${page.code ? `<span class="code">${esc(page.code)}</span>` : ""}${mode !== "print" ? `<span>Modifiée le ${esc((page.updated_at || "").replace("T", " ").slice(0, 16))}</span>` : ""}</div>
+      <div class="meta"><span class="kind k-${esc(kind)}">${esc(KINDS[kind] || kind)}</span>${page.code ? `<span class="code">${esc(page.code)}</span>` : ""}${page.module_effectif && mode !== "print" ? `<span class="module-tag">${esc(page.module_effectif)}</span>` : ""}${mode !== "print" ? `<span class="stamp">${stamp}</span>` : ""}</div>
       <h1>${esc(page.title)}</h1>
       ${page.summary ? `<p class="summary">${inline(page.summary, page.resolved)}</p>` : ""}
     </div>

@@ -10,13 +10,16 @@
 <body>
 <header id="topbar">
   <a class="logo" href="#/">📘 <span>SilverDoc</span></a>
+  <button id="back" class="back hidden" title="Revenir à l'écran précédent">←&nbsp;<span></span></button>
   <nav>
     <a href="#/" data-nav="doc">Documentation</a>
     <a href="#/db" data-nav="db">Bases de données</a>
     <a href="#/templates" data-nav="templates">Templates</a>
-    <a href="#/import" data-nav="import">Import Copilot</a>
+    <a href="#/import" data-nav="import">Import</a>
   </nav>
   <div id="search-wrap"><input id="search" placeholder="Rechercher (Ctrl+K) : page, programme, VE, table…" autocomplete="off"><div id="search-results" class="hidden"></div></div>
+  <button id="user-chip" class="user-chip" title="Changer d'utilisateur"></button>
+  <button id="settings" class="icon-btn" title="Cartouche des exports Word / PDF">⚙</button>
 </header>
 <div id="layout">
   <aside id="sidebar">

@@ -134,7 +134,7 @@ async fn list_templates(State(s): State<AppState>) -> R<Json<Value>> {
 
 pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
     c.query_row(
-        "SELECT id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, created_at, updated_at FROM pages WHERE id=?1",
+        "SELECT id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, created_at, updated_at, created_by, updated_by, module FROM pages WHERE id=?1",
         [id],
         |r| {
             let content: String = r.get(7)?;
@@ -144,6 +144,7 @@ pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
                 "summary": r.get::<_, String>(6)?, "content": serde_json::from_str::<Value>(&content).unwrap_or(json!({"blocks":[]})),
                 "is_template": r.get::<_, i64>(8)? == 1, "template_id": r.get::<_, Option<i64>>(9)?,
                 "created_at": r.get::<_, String>(10)?, "updated_at": r.get::<_, String>(11)?,
+                "created_by": r.get::<_, String>(12)?, "updated_by": r.get::<_, String>(13)?, "module": r.get::<_, String>(14)?,
             }))
         },
     )
@@ -197,7 +198,7 @@ pub fn resolve_table(c: &Connection, target: &str) -> Option<Value> {
 }
 
 /// Résolution de toutes les références d'une page + pages qui la référencent.
-fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
+pub fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
     let id = page["id"].as_i64().unwrap_or(0);
     let refs = refs::extract(&page["content"]);
     let mut resolved = serde_json::Map::new();
@@ -241,6 +242,14 @@ fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
             break;
         }
     }
+    // Module effectif : celui saisi, sinon le 2e niveau de l'arborescence (ex. « Module Ventes »), sinon l'espace.
+    let module = match page["module"].as_str().unwrap_or("") {
+        "" => crumbs.get(1).or(crumbs.first()).and_then(|c| c["title"].as_str()).map(String::from)
+            .or_else(|| page["space_id"].as_i64().and_then(|sid| c.query_row("SELECT name FROM spaces WHERE id=?1", [sid], |r| r.get::<_, String>(0)).ok()))
+            .unwrap_or_default(),
+        m => m.to_string(),
+    };
+    page["module_effectif"] = json!(module);
     page["breadcrumb"] = json!(crumbs);
     Ok(())
 }
@@ -279,6 +288,27 @@ pub struct PageIn {
     pub is_template: bool,
     #[serde(default)]
     pub template_id: Option<i64>,
+    #[serde(default)]
+    pub module: Option<String>,
+    /// Utilisateur à l'origine de l'écriture (en-tête X-SilverDoc-User).
+    #[serde(skip)]
+    pub author: String,
+}
+
+/// Nom de l'utilisateur envoyé par l'interface (encodé en URI pour les accents).
+pub fn user_of(h: &HeaderMap) -> String {
+    let raw = h.get("x-silverdoc-user").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let b = raw.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&raw[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).trim().chars().take(60).collect()
 }
 
 pub fn insert_page(c: &Connection, b: &PageIn) -> R<i64> {
@@ -297,8 +327,8 @@ pub fn insert_page(c: &Connection, b: &PageIn) -> R<i64> {
     }
     let content = content.unwrap_or(json!({"blocks": [], "meta": {"deps": [], "tables": []}}));
     c.execute(
-        "INSERT INTO pages(space_id, parent_id, title, kind, code, summary, content, is_template, template_id, position)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
+        "INSERT INTO pages(space_id, parent_id, title, kind, code, summary, content, is_template, template_id, module, created_by, updated_by, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
         params![
             if b.is_template { None } else { b.space_id },
             b.parent_id,
@@ -308,7 +338,9 @@ pub fn insert_page(c: &Connection, b: &PageIn) -> R<i64> {
             b.summary.clone().unwrap_or_default(),
             content.to_string(),
             b.is_template as i64,
-            b.template_id
+            b.template_id,
+            b.module.clone().unwrap_or_default().trim(),
+            b.author
         ],
     )?;
     let id = c.last_insert_rowid();
@@ -316,7 +348,8 @@ pub fn insert_page(c: &Connection, b: &PageIn) -> R<i64> {
     Ok(id)
 }
 
-async fn create_page(State(s): State<AppState>, Json(b): Json<PageIn>) -> R<Json<Value>> {
+async fn create_page(State(s): State<AppState>, headers: HeaderMap, Json(mut b): Json<PageIn>) -> R<Json<Value>> {
+    b.author = user_of(&headers);
     let c = s.db.lock().unwrap();
     if !b.is_template && b.space_id.is_none() {
         return Err(bad("Espace obligatoire"));
@@ -329,28 +362,32 @@ pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
     let old = page_row(c, id)?.ok_or_else(not_found)?;
     let content = b.content.clone().unwrap_or(old["content"].clone());
     // Révision : on garde l'ancienne version si le contenu change
-    if old["content"] != content || old["title"].as_str() != Some(b.title.as_str()) {
+    let changed = |k: &str, v: &Option<String>| v.as_ref().is_some_and(|v| old[k].as_str() != Some(v.trim()));
+    if old["content"] != content || old["title"].as_str() != Some(b.title.trim()) || changed("summary", &b.summary) || changed("code", &b.code) || changed("kind", &b.kind) || changed("module", &b.module) {
         c.execute(
-            "INSERT INTO page_revisions(page_id, title, content) VALUES (?1, ?2, ?3)",
-            params![id, old["title"].as_str().unwrap_or(""), old["content"].to_string()],
+            "INSERT INTO page_revisions(page_id, title, content, author, version_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, old["title"].as_str().unwrap_or(""), old["content"].to_string(), old["updated_by"].as_str().unwrap_or(""), old["updated_at"].as_str().unwrap_or("")],
         )?;
     }
     c.execute(
-        "UPDATE pages SET title=?1, kind=?2, code=?3, summary=?4, content=?5, updated_at=datetime('now') WHERE id=?6",
+        "UPDATE pages SET title=?1, kind=?2, code=?3, summary=?4, content=?5, module=?7, updated_by=?8, updated_at=datetime('now') WHERE id=?6",
         params![
             b.title.trim(),
             b.kind.clone().unwrap_or_else(|| old["kind"].as_str().unwrap_or("libre").into()),
             b.code.clone().unwrap_or_else(|| old["code"].as_str().unwrap_or("").into()).trim(),
             b.summary.clone().unwrap_or_else(|| old["summary"].as_str().unwrap_or("").into()),
             content.to_string(),
-            id
+            id,
+            b.module.clone().unwrap_or_else(|| old["module"].as_str().unwrap_or("").into()).trim(),
+            b.author
         ],
     )?;
     save_refs(c, id, &content)?;
     Ok(())
 }
 
-async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PageIn>) -> R<Json<Value>> {
+async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(mut b): Json<PageIn>) -> R<Json<Value>> {
+    b.author = user_of(&headers);
     let c = s.db.lock().unwrap();
     write_page(&c, id, &b)?;
     Ok(Json(json!({"ok": true})))
@@ -397,9 +434,9 @@ async fn move_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
 
 async fn list_revisions(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    let mut st = c.prepare("SELECT id, title, created_at FROM page_revisions WHERE page_id=?1 ORDER BY id DESC LIMIT 200")?;
+    let mut st = c.prepare("SELECT id, title, created_at, author, version_at FROM page_revisions WHERE page_id=?1 ORDER BY id DESC LIMIT 200")?;
     let rows: Vec<Value> = st
-        .query_map([id], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "created_at": r.get::<_, String>(2)?})))?
+        .query_map([id], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "created_at": r.get::<_, String>(2)?, "author": r.get::<_, String>(3)?, "version_at": r.get::<_, String>(4)?})))?
         .collect::<Result<_, _>>()?;
     Ok(Json(json!(rows)))
 }
@@ -407,8 +444,8 @@ async fn list_revisions(State(s): State<AppState>, Path(id): Path<i64>) -> R<Jso
 async fn get_revision(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let v = c
-        .query_row("SELECT page_id, title, content, created_at FROM page_revisions WHERE id=?1", [id], |r| {
-            Ok(json!({"page_id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "content": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(json!({})), "created_at": r.get::<_, String>(3)?}))
+        .query_row("SELECT page_id, title, content, created_at, author, version_at FROM page_revisions WHERE id=?1", [id], |r| {
+            Ok(json!({"page_id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "content": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(json!({})), "created_at": r.get::<_, String>(3)?, "author": r.get::<_, String>(4)?, "version_at": r.get::<_, String>(5)?}))
         })
         .optional()?
         .ok_or_else(not_found)?;

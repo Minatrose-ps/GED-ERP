@@ -67,6 +67,11 @@ Jeu de démonstration complet : `docs/exemple-erp-33-tables.json` (schéma, menu
 
 Elles sont aussi téléchargeables depuis l'application (menus « Bases de données » et « Import Copilot »).
 
+## Utilisateurs, historique et cartouches
+
+- Au premier lancement, chaque poste indique le nom de son utilisateur (modifiable en cliquant sur le nom en haut à droite). Il est enregistré avec chaque création, modification et version de l'historique.
+- Le bouton ⚙ règle le **cartouche** des exports Word et PDF : 3 cases en en-tête, 3 en pied de page, avec des variables (`{titre}`, `{code}`, `{type}`, `{module}`, `{auteur}`, `{cree_le}`, `{modifie_par}`, `{modifie_le}`, `{societe}`, `{date_export}`, `{page}`, `{pages}`).
+
 ## Développement
 
 ```

@@ -428,8 +428,61 @@ fn footer(label: &str) -> Footer {
     )
 }
 
-fn build_docx(c: &Connection, pages: &[ExportPage], label: &str) -> R<Vec<u8>> {
-    let mut doc = docx_styles(Docx::new()).page_margin(PageMargin::new().top(1134).bottom(1134).left(1134).right(1134)).footer(footer(label));
+/// Une ligne de cartouche : texte avec les champs Word PAGE / NUMPAGES à la place de {page} / {pages}.
+fn cart_para(line: &str, align: AlignmentType, size: usize, bold: bool) -> Paragraph {
+    let mut p = Paragraph::new().align(align);
+    let txt = |t: &str| { let r = Run::new().add_text(t).size(size).color("334155"); if bold { r.bold() } else { r } };
+    let mut rest = line;
+    while !rest.is_empty() {
+        let (pos, field) = match (rest.find("{page}"), rest.find("{pages}")) {
+            (Some(a), Some(b)) if b <= a => (b, Some(true)),
+            (Some(a), _) => (a, Some(false)),
+            (None, Some(b)) => (b, Some(true)),
+            (None, None) => (rest.len(), None),
+        };
+        if pos > 0 { p = p.add_run(txt(&rest[..pos])); }
+        let Some(total) = field else { break };
+        let instr = if total { InstrText::NUMPAGES(InstrNUMPAGES::new()) } else { InstrText::PAGE(InstrPAGE::new()) };
+        p = p.add_run(Run::new().add_field_char(FieldCharType::Begin, false))
+            .add_run(Run::new().add_instr_text(instr))
+            .add_run(Run::new().add_field_char(FieldCharType::Separate, false))
+            .add_run(txt("1"))
+            .add_run(Run::new().add_field_char(FieldCharType::End, false));
+        rest = &rest[pos + if total { 7 } else { 6 }..];
+    }
+    p
+}
+
+/// Cartouche à 3 cases (gauche, centre, droite) encadrées.
+fn cart_table(cells: &[String], header: bool) -> Table {
+    let widths = [2900, 3800, 2900];
+    let aligns = [AlignmentType::Left, AlignmentType::Center, AlignmentType::Right];
+    let row: Vec<TableCell> = (0..3).map(|i| {
+        let text = cells.get(i).map(String::as_str).unwrap_or("");
+        let mut cell = TableCell::new().width(widths[i], WidthType::Dxa).vertical_align(VAlignType::Center);
+        if header && i == 1 { cell = cell.shading(Shading::new().fill("F1F5F9")); }
+        let lines: Vec<&str> = if text.is_empty() { vec![""] } else { text.lines().collect() };
+        for (j, l) in lines.iter().enumerate() {
+            cell = cell.add_paragraph(cart_para(l, aligns[i], if header && i == 1 && j == 0 { 20 } else { 16 }, header && i == 1 && j == 0));
+        }
+        let b = |pos| TableCellBorder::new(pos).color("94A3B8").size(6);
+        cell.set_border(b(TableCellBorderPosition::Left)).set_border(b(TableCellBorderPosition::Top))
+            .set_border(b(TableCellBorderPosition::Bottom)).set_border(b(TableCellBorderPosition::Right))
+    }).collect();
+    Table::new(vec![TableRow::new(row)]).width(9600, WidthType::Dxa).set_grid(widths.to_vec())
+}
+
+/// Cartouche (en-tête, pied) pour une page ou un espace.
+pub type Cartouche = (bool, Vec<String>, Vec<String>);
+
+fn build_docx(c: &Connection, pages: &[ExportPage], label: &str, cart: &Cartouche) -> R<Vec<u8>> {
+    let mut doc = docx_styles(Docx::new()).page_margin(PageMargin::new().top(1134).bottom(1134).left(1134).right(1134).header(500).footer(400));
+    doc = if cart.0 {
+        doc.header(Header::new().add_table(cart_table(&cart.1, true)).add_paragraph(Paragraph::new()))
+            .footer(Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.2, false)))
+    } else {
+        doc.footer(footer(label))
+    };
     for (i, ep) in pages.iter().enumerate() {
         doc = docx_page(c, doc, ep, i == 0);
     }
@@ -709,7 +762,7 @@ async fn export_page(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Stri
         let title = page["title"].as_str().unwrap_or("page").to_string();
         let pages = vec![ExportPage { page, depth: 0 }];
         match fmt.as_str() {
-            "docx" => (title.clone(), Some(build_docx(&c, &pages, &title)?)),
+            "docx" => (title.clone(), Some(build_docx(&c, &pages, &title, &crate::cartouche::resolve(&c, Some(id), None)?)?)),
             "xlsx" => (title, Some(build_xlsx(&c, &pages)?)),
             "pdf" => (title, None),
             _ => return Err(bad("Format inconnu")),
@@ -728,7 +781,7 @@ async fn export_space(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Str
         let name: String = c.query_row("SELECT name FROM spaces WHERE id=?1", [id], |r| r.get(0)).map_err(|_| not_found())?;
         let pages = space_pages(&c, id)?;
         match fmt.as_str() {
-            "docx" => (name.clone(), Some(build_docx(&c, &pages, &name)?)),
+            "docx" => (name.clone(), Some(build_docx(&c, &pages, &name, &crate::cartouche::resolve(&c, None, Some(id))?)?)),
             "xlsx" => (name, Some(build_xlsx(&c, &pages)?)),
             "pdf" => (name, None),
             _ => return Err(bad("Format inconnu")),
@@ -771,7 +824,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../docs/exemple-schema.json")).unwrap();
         crate::schema::import_schema(&c, &schema, false).unwrap();
         let pages: Value = serde_json::from_str(include_str!("../docs/exemple-pages.json")).unwrap();
-        crate::import_pages::run_import(&c, &pages, false, None).unwrap();
+        crate::import_pages::run_import(&c, &pages, false, None, "test").unwrap();
         // Capture factice 200x100 avec une zone
         let img = image::RgbaImage::from_pixel(200, 100, image::Rgba([240, 240, 240, 255]));
         let mut png = std::io::Cursor::new(Vec::new());
@@ -788,14 +841,14 @@ mod tests {
         let p = page_row(&c, id).unwrap().unwrap();
         assert_eq!(field_number(&blocks(&p), blocks(&p).iter().find(|b| b["name"] == "Code client").unwrap()), Some(1));
         let pages = vec![ExportPage { page: p, depth: 0 }];
-        let d = build_docx(&c, &pages, "test").unwrap();
+        let d = build_docx(&c, &pages, "test", &crate::cartouche::resolve(&c, Some(1), None).unwrap()).unwrap();
         assert!(d.starts_with(b"PK"));
         let x = build_xlsx(&c, &pages).unwrap();
         assert!(x.starts_with(b"PK"));
         let space: i64 = c.query_row("SELECT id FROM spaces WHERE name='SilverCS'", [], |r| r.get(0)).unwrap();
         let all = space_pages(&c, space).unwrap();
         assert!(all.len() >= 3);
-        assert!(build_docx(&c, &all, "SilverCS").unwrap().starts_with(b"PK"));
+        assert!(build_docx(&c, &all, "SilverCS", &(false, vec![], vec![])).unwrap().starts_with(b"PK"));
         let dbid: i64 = c.query_row("SELECT id FROM dbs", [], |r| r.get(0)).unwrap();
         assert!(build_db_xlsx(&c, dbid).unwrap().starts_with(b"PK"));
         std::fs::write(std::env::temp_dir().join("silverdoc-test.docx"), d).unwrap();

@@ -14,7 +14,18 @@ export async function renderDbList(main) {
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>🗄️ Bases de données</h1><p style="color:var(--muted)">Schéma des tables et relations, pour comprendre la base et construire vos états Crystal Reports.</p></div>
     <div class="cards">${dbs.map((d) => `<div class="card"><h3>${esc(d.name)}</h3><p>${esc(d.description || d.engine || "")}</p><small style="color:var(--muted)">${d.tables} tables · ${d.relations} relations · importée le ${esc(d.imported_at)}</small>
       <div class="row" style="margin-top:10px"><a class="btn sm primary" href="#/db/${d.id}">Ouvrir le schéma</a><button class="btn sm" data-x="${d.id}">⬇ Excel</button><button class="btn sm ghost danger" data-del="${d.id}" data-name="${esc(d.name)}">🗑</button></div></div>`).join("") || `<p class="empty-hint">Aucune base importée pour l'instant.</p>`}</div>
-    <div class="ed-section" style="margin-top:24px"><h4>Importer ou mettre à jour un schéma</h4>
+    <div class="page-actions" style="margin-top:20px"><a class="btn primary" href="#/import/db">⬆ Importer ou mettre à jour un schéma</a></div></div>`;
+  $$("[data-x]", main).forEach((b) => (b.onclick = () => download(`/api/export/db/${b.dataset.x}/xlsx`)));
+  $$("[data-del]", main).forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ?`, "Supprimer"))) return;
+    await api(`/api/dbs/${b.dataset.del}`, { method: "DELETE" }); renderDbList(main);
+  }));
+
+}
+
+/** Formulaire d'import d'un schéma (affiché dans l'onglet Import). */
+export function renderDbImport(main) {
+  main.innerHTML = `<div class="ed-section">
       <p style="margin-top:0">Faites générer le fichier par Copilot avec la notice ci-dessous (elle contient la requête SQL à lui faire écrire). Un ré-import <b>conserve</b> vos descriptions, couleurs et positions.</p>
       <div class="page-actions" style="margin:0 0 10px"><a class="btn" href="/docs/notice-copilot-schema.md" download>📄 Télécharger la notice Copilot (schéma)</a><a class="btn ghost" href="/docs/exemple-schema.json" download>Exemple de fichier</a></div>
       <div class="step"><i>1</i>Choisissez le fichier JSON</div><div data-drop></div>
@@ -22,12 +33,7 @@ export async function renderDbList(main) {
       <div class="step"><i>2</i>Mode d'import</div>
       <div class="row"><label style="font-size:14px"><input type="radio" name="mode" value="merge" checked> <b>Fusionner</b> (garde vos descriptions, libellés et positions)</label><label style="font-size:14px"><input type="radio" name="mode" value="replace"> Remplacer entièrement</label></div>
       <div class="step"><i>3</i>Lancer</div>
-      <div class="row"><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer le schéma</button></div><div data-report class="report"></div></div></div>`;
-  $$("[data-x]", main).forEach((b) => (b.onclick = () => download(`/api/export/db/${b.dataset.x}/xlsx`)));
-  $$("[data-del]", main).forEach((b) => (b.onclick = async () => {
-    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ?`, "Supprimer"))) return;
-    await api(`/api/dbs/${b.dataset.del}`, { method: "DELETE" }); renderDbList(main);
-  }));
+      <div class="row"><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer le schéma</button></div><div data-report class="report"></div></div>`;
   const ta = $("[data-json]", main);
   $("[data-drop]", main).appendChild(fileDrop(".json,application/json", "Fichier de schéma (.json)", (text) => {
     ta.value = text;

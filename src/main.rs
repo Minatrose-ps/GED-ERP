@@ -2,6 +2,7 @@
 //! Un seul exécutable : serveur web + base SQLite + interface embarquée.
 mod annotate;
 mod api;
+mod cartouche;
 mod db;
 mod export;
 mod import_pages;
@@ -42,6 +43,7 @@ pub fn app(state: api::AppState) -> Router {
         .merge(schema::routes())
         .merge(import_pages::routes())
         .merge(export::routes())
+        .merge(cartouche::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)

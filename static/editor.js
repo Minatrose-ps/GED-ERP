@@ -103,19 +103,25 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       <button class="btn" data-md title="Convertir du Markdown (par ex. produit par Copilot) en blocs">📋 Coller du Markdown</button>
       ${page.is_template ? `<span class="kind k-libre">Template</span>` : ""}
     </div>
-    <input class="ed-title" data-title placeholder="Titre de la page">
-    <div class="ed-meta">
-      <div><label class="lbl">Type</label><select class="input" data-kind>${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
-      <div><label class="lbl">Code (programme, VE…)</label><input class="input mono" data-code placeholder="ex. VTE010"></div>
-      <div><label class="lbl">Résumé</label><input class="input" data-summary placeholder="Une phrase qui dit à quoi sert cette page"></div>
+    <div class="ed-ident">
+      <div class="ed-step"><i>1</i>Identité de la page</div>
+      <input class="ed-title" data-title placeholder="Titre de la page">
+      <div class="ed-meta">
+        <div><label class="lbl">Type</label><select class="input" data-kind>${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+        <div><label class="lbl">Code (programme, VE…)</label><input class="input mono" data-code placeholder="ex. VTE010"></div>
+        <div><label class="lbl">Module</label><input class="input" data-module placeholder="${esc(original.module_effectif || "ex. Ventes")}" title="Laissé vide : déduit de l'arborescence"></div>
+      </div>
+      <div style="margin-top:10px"><label class="lbl">Résumé</label><input class="input" data-summary placeholder="Une phrase qui dit à quoi sert cette page"></div>
     </div>
-    <div class="ed-section" data-deps></div>
+    <div class="ed-deps-wrap"><div class="ed-step"><i>2</i>Ce que la page utilise</div><div class="ed-section" data-deps></div></div>
+    <div class="ed-step"><i>3</i>Contenu, section par section</div>
     <div data-blocks></div>
   </div>`;
-  const $t = $("[data-title]", root), $k = $("[data-kind]", root), $c = $("[data-code]", root), $s = $("[data-summary]", root);
-  $t.value = page.title || ""; $k.value = page.kind || "libre"; $c.value = page.code || ""; $s.value = page.summary || "";
+  const $t = $("[data-title]", root), $k = $("[data-kind]", root), $c = $("[data-code]", root), $s = $("[data-summary]", root), $m = $("[data-module]", root);
+  $t.value = page.title || ""; $k.value = page.kind || "libre"; $c.value = page.code || ""; $s.value = page.summary || ""; $m.value = page.module || "";
+  $m.oninput = () => { page.module = $m.value; touch(); };
   $t.oninput = () => { page.title = $t.value; touch(); };
-  $k.onchange = () => { page.kind = $k.value; touch(); };
+  $k.onchange = () => { page.kind = $k.value; touch(); loadSuggestions().then(() => renderBlocks()); };
   $c.oninput = () => { page.code = $c.value; touch(); };
   $s.oninput = () => { page.summary = $s.value; touch(); };
   if (!page.title) setTimeout(() => $t.focus(), 50);
@@ -123,7 +129,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
   // ---------- Dépendances déclarées ----------
   const renderDeps = () => {
     const box = $("[data-deps]", root), meta = page.content.meta;
-    box.innerHTML = `<h4>🔗 Dépendances : variables d'environnement, tables de paramétrage, tables de la base…</h4>
+    box.innerHTML = `<h4>🔗 Variables d'environnement, tables de paramétrage, tables de la base, programmes…</h4>
       <div class="chips" data-list></div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap">
         <select class="input" style="width:190px" data-dk><option value="ve">Variable d'env.</option><option value="param">Table de paramétrage</option><option value="table">Table BDD</option>
@@ -176,7 +182,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     return b;
   };
   const insertBar = (idx) => {
-    const bar = h(`<div class="insert ${blocks.length === 0 ? "always" : ""}"><button title="Ajouter un bloc">+</button></div>`);
+    const bar = h(`<div class="insert"><button title="Ajouter un bloc ici">+</button></div>`);
     $("button", bar).onclick = (e) => {
       e.stopPropagation();
       $$(".add-menu", root).forEach((m) => m.remove());
@@ -426,23 +432,97 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     return wrap;
   }
 
+  // ---------- Sections ----------
+  // Une section commence à chaque titre de niveau 1 ou 2 ; ce qui précède forme l'introduction.
+  const isSec = (b) => b.type === "heading" && (b.level || 2) <= 2;
+  const sections = () => {
+    const out = [];
+    blocks.forEach((b, i) => {
+      if (isSec(b) || !out.length) out.push({ start: i, head: isSec(b) ? b : null, end: i + 1 });
+      else out[out.length - 1].end = i + 1;
+    });
+    return out;
+  };
+  // Sections proposées : celles du template correspondant au type de page.
+  let suggestions = [];
+  async function loadSuggestions() {
+    try {
+      const list = await api("/api/templates");
+      const tpl = list.find((t) => t.id === page.template_id) || list.find((t) => t.kind === (page.kind || "libre"));
+      if (!tpl || page.is_template) { suggestions = []; return; }
+      const full = await api(`/api/pages/${tpl.id}`);
+      const tb = full.content.blocks || [];
+      suggestions = [];
+      tb.forEach((b) => { if (isSec(b)) suggestions.push({ title: b.text || "Section", blocks: [] }); else if (suggestions.length) suggestions[suggestions.length - 1].blocks.push(b); });
+    } catch { suggestions = []; }
+  }
+  const SEC_QUICK = [["text", "¶ Texte"], ["field", "▣ Champ"], ["screenshot", "📷 Capture"], ["callout", "⚠ Encadré"], ["table", "▦ Tableau"], ["heading", "Sous-titre"]];
+  const addSection = (title, tplBlocks = []) => {
+    const head = { ...newBlock("heading"), level: 2, text: title };
+    const fresh = tplBlocks.length ? tplBlocks.map((x) => { const c = structuredClone(x); c.id = uid(); if (c.zones) c.zones = []; return c; }) : [newBlock("text")];
+    if (fresh.some((x) => x.type === "heading")) fresh.forEach((x) => { if (x.type === "heading") x.level = 3; });
+    blocks.push(head, ...fresh); touch(); renderBlocks(fresh[0].id);
+  };
+
   function renderBlocks(focusId, focusName = false) {
     container.innerHTML = "";
-    container.appendChild(insertBar(0));
-    blocks.forEach((b, i) => { container.appendChild(blockEditor(b, i)); container.appendChild(insertBar(i + 1)); });
-    if (!blocks.length) container.appendChild(h(`<p class="empty-hint" style="text-align:center">Page vide : cliquez sur + pour ajouter un bloc.</p>`));
+    const secs = sections();
+    secs.forEach((sec, si) => {
+      const card = h(`<section class="sec ${sec.head ? "" : "intro"}" data-hid="${esc(sec.head?.id || "")}"><header class="sec-head"></header><div class="sec-body"></div><footer class="sec-foot"></footer></section>`);
+      const head = $(".sec-head", card), body = $(".sec-body", card), foot = $(".sec-foot", card);
+      if (sec.head) {
+        const n = secs.filter((x) => x.head).indexOf(sec) + 1;
+        head.innerHTML = `<span class="sec-n">${n}</span><input class="sec-title" placeholder="Titre de la section"><span class="grow"></span>
+          <button class="btn sm ghost" data-su title="Monter la section">↑</button><button class="btn sm ghost" data-sd title="Descendre la section">↓</button><button class="btn sm ghost danger" data-sx title="Supprimer la section">🗑</button>`;
+        const inp = $(".sec-title", head); inp.value = sec.head.text || ""; inp.oninput = () => { sec.head.text = inp.value; touch(); };
+        head.addEventListener("focusin", () => (activeId = sec.head.id));
+        const move = (dir) => {
+          const j = si + dir; if (j < 0 || j >= secs.length || !secs[j].head) return;
+          const [A, B] = dir < 0 ? [secs[j], sec] : [sec, secs[j]];
+          const a = blocks.slice(A.start, A.end), bb = blocks.slice(B.start, B.end);
+          blocks.splice(A.start, B.end - A.start, ...bb, ...a); touch(); renderBlocks(sec.head.id);
+        };
+        $("[data-su]", head).onclick = () => move(-1);
+        $("[data-sd]", head).onclick = () => move(1);
+        $("[data-sx]", head).onclick = async () => {
+          const filled = blocks.slice(sec.start + 1, sec.end).some((x) => x.text || x.image_id || x.name);
+          if (filled && !(await confirmBox(`Supprimer la section « ${sec.head.text || "sans titre"} » et son contenu ?`, "Supprimer"))) return;
+          blocks.splice(sec.start, sec.end - sec.start); touch(); renderBlocks();
+        };
+      } else {
+        head.innerHTML = `<span class="sec-n">·</span><b>Introduction</b><span class="sec-hint">texte avant la première section</span>`;
+      }
+      const from = sec.head ? sec.start + 1 : sec.start;
+      body.appendChild(insertBar(from));
+      for (let i = from; i < sec.end; i++) { body.appendChild(blockEditor(blocks[i], i)); body.appendChild(insertBar(i + 1)); }
+      foot.innerHTML = `<span>Ajouter dans cette section :</span>${SEC_QUICK.map(([t, l]) => `<button class="btn sm" data-q="${t}">${l}</button>`).join("")}`;
+      $$("[data-q]", foot).forEach((btn) => (btn.onclick = () => { const nb = insertAt(sec.end, btn.dataset.q); if (nb.type === "heading") { nb.level = 3; renderBlocks(nb.id); } }));
+      container.appendChild(card);
+    });
+    // Ajout de section
+    const present = new Set(blocks.filter(isSec).map((b) => (b.text || "").trim().toLowerCase()));
+    const sugg = suggestions.filter((x) => !present.has(x.title.trim().toLowerCase()));
+    const adder = h(`<div class="sec-add"><div class="sec-add-t">＋ Ajouter une section</div>
+      ${sugg.length ? `<div class="sec-add-l">Sections conseillées pour ${esc(KINDS[page.kind] ? "« " + KINDS[page.kind] + " »" : "ce type de page")} :</div><div class="sec-sugg">${sugg.map((x, i) => `<button class="btn" data-sg="${i}">＋ ${esc(x.title)}</button>`).join("")}</div>` : ""}
+      <div class="row" style="margin-top:10px"><input class="input" style="max-width:340px" data-free placeholder="Ou une section libre : son titre…"><button class="btn primary" data-addfree>Ajouter</button></div></div>`);
+    $$("[data-sg]", adder).forEach((btn) => (btn.onclick = () => { const x = sugg[+btn.dataset.sg]; addSection(x.title, x.blocks); }));
+    const free = $("[data-free]", adder);
+    const addFree = () => addSection(free.value.trim() || "Nouvelle section");
+    $("[data-addfree]", adder).onclick = addFree;
+    free.onkeydown = (e) => { if (e.key === "Enter") addFree(); };
+    container.appendChild(adder);
     if (focusId) {
-      const el = $(`.eblk[data-id="${CSS.escape(focusId)}"]`, container);
+      const el = $(`.eblk[data-id="${CSS.escape(focusId)}"]`, container) || $(`.sec[data-hid="${CSS.escape(focusId)}"]`, container);
       if (el) {
         activeId = focusId;
         const r = el.getBoundingClientRect();
         if (r.top < 60 || r.top > innerHeight - 80) el.scrollIntoView({ block: "center" });
-        const f = focusName ? $("[data-n]", el) : null;
-        if (f) f.focus();
+        const f = focusName ? $("[data-n]", el) : $("textarea, input:not([type=checkbox])", el);
+        if (f && el.classList.contains("eblk")) f.focus();
       }
     }
   }
-  renderBlocks();
+  loadSuggestions().then(() => renderBlocks());
 
   // ---------- Coller une image n'importe où dans l'éditeur ----------
   const onPaste = (e) => {
@@ -476,7 +556,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     if (!page.title.trim()) { toast("Le titre est obligatoire", true); $t.focus(); return; }
     blocks.forEach((b) => { if (b.type === "screenshot") (b.zones || []).forEach((z, i) => (z.n = i + 1)); });
     try {
-      await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: page.title, kind: page.kind, code: page.code, summary: page.summary, content: page.content } });
+      await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: page.title, kind: page.kind, code: page.code, summary: page.summary, module: page.module || "", content: page.content } });
       dirty = false; toast("Page enregistrée");
       cleanup(); onSaved && onSaved();
     } catch (e) { toast(e.message, true); }

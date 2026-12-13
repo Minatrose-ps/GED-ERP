@@ -8,8 +8,21 @@ export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.",
 export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d" };
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table"];
 
+/** Utilisateur courant (nom saisi une fois, gardé dans le navigateur) : envoyé à chaque appel pour l'historique. */
+export const currentUser = () => localStorage.getItem("user") || "";
+export const setCurrentUser = (n) => localStorage.setItem("user", n.trim());
+
+/** Date SQLite UTC « 2026-12-13 12:16:00 » → « 13/12/2026 13:16 » à l'heure locale. */
+export function frDate(ts, withTime = true) {
+  if (!ts) return "";
+  const d = new Date(ts.replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? "" : "Z"));
+  if (isNaN(d)) return ts;
+  return d.toLocaleDateString("fr-FR") + (withTime ? " " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "");
+}
+
 export async function api(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.headers || {}) } };
+  if (currentUser()) o.headers["X-SilverDoc-User"] = encodeURIComponent(currentUser());
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
   const r = await fetch(path, o);
   const ct = r.headers.get("content-type") || "";

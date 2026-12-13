@@ -32,7 +32,27 @@ const [, scope, id] = location.hash.replace(/^#/, "").split("/");
 async function waitImages() {
   await Promise.all([...document.images].map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })));
 }
+// Cartouche : en-tête et pied de page dans les marges (@page), avec numéros de page
+function cssStr(t) {
+  return t.split(/(\{pages?\})/).filter(Boolean).map((x) => x === "{page}" ? "counter(page)" : x === "{pages}" ? "counter(pages)" : JSON.stringify(x).replace(/\\n/g, "\\A ")).join(" ") || '""';
+}
+async function cartouche(q) {
+  const c = await api(`/api/cartouche?${q}`).catch(() => null);
+  if (!c || !c.enabled) return;
+  const box = (pos, txt, extra = "") => `@${pos} { content: ${cssStr(txt)}; white-space: pre-wrap; font: 8.5pt -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #334155; border: .6pt solid #94a3b8; padding: 1.5mm 2.5mm; vertical-align: middle; ${extra} }`;
+  const [h1, h2, h3] = c.header, [f1, f2, f3] = c.footer;
+  const st = document.createElement("style");
+  st.textContent = `@page { margin: 30mm 14mm 24mm;
+    ${box("top-left", h1, "text-align: left; width: 30%; margin: 8mm 0 3mm;")}
+    ${box("top-center", h2, "text-align: center; width: 40%; font-weight: 700; font-size: 10pt; background: #f1f5f9; margin: 8mm 0 3mm;")}
+    ${box("top-right", h3, "text-align: right; width: 30%; margin: 8mm 0 3mm;")}
+    ${box("bottom-left", f1, "text-align: left; width: 30%; margin: 3mm 0 7mm;")}
+    ${box("bottom-center", f2, "text-align: center; width: 40%; margin: 3mm 0 7mm;")}
+    ${box("bottom-right", f3, "text-align: right; width: 30%; margin: 3mm 0 7mm;")} }`;
+  document.head.appendChild(st);
+}
 async function run() {
+  await cartouche(scope === "page" ? `page=${id}` : `space=${id}`);
   if (scope === "page") {
     const p = await api(`/api/pages/${id}`);
     document.title = p.title;

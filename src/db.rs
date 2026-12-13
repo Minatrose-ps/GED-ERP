@@ -9,7 +9,16 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Migrations successives : la n-ième fait passer la base de la version n-1 à n.
 /// Ne JAMAIS modifier une migration publiée : en ajouter une nouvelle à la fin.
-const MIGRATIONS: &[&str] = &[BASE_SCHEMA];
+const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS];
+
+/// v2 : auteurs (création, modification, révisions) et module de la page.
+const V2_AUTEURS: &str = r#"
+ALTER TABLE pages ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE pages ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE pages ADD COLUMN module TEXT NOT NULL DEFAULT '';
+ALTER TABLE page_revisions ADD COLUMN author TEXT NOT NULL DEFAULT '';
+ALTER TABLE page_revisions ADD COLUMN version_at TEXT NOT NULL DEFAULT '';
+"#;
 
 /// Ouvre (ou crée) la base. Avant toute migration d'une base existante, une copie
 /// complète est faite dans `backups/` à côté du fichier.

@@ -1,5 +1,5 @@
 //! Import automatique de pages générées par Copilot (format `silverdoc-pages/1`).
-use crate::api::{AppState, PageIn, R, bad, insert_page, page_row, write_page};
+use crate::api::{AppState, PageIn, R, bad, insert_page, page_row, user_of, write_page};
 use crate::md::{IdGen, to_blocks};
 use axum::{Json, Router, extract::{Query, State}, routing::post};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -131,7 +131,7 @@ fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str
     c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, title], |r| r.get(0)).optional()
 }
 
-pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<i64>) -> R<Value> {
+pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<i64>, author: &str) -> R<Value> {
     let pages = data.get("pages").and_then(Value::as_array).ok_or_else(|| bad("Clé \"pages\" manquante ou invalide"))?;
     let mut warnings: Vec<String> = vec![];
     let mut actions: Vec<Value> = vec![];
@@ -194,6 +194,8 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 content: Some(content),
                 is_template: false,
                 template_id: None,
+                module: Some(st(p, "module").into()),
+                author: author.to_string(),
             };
             let id = match existing {
                 Some(id) => {
@@ -238,10 +240,10 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
     Ok(json!({"dry_run": dry_run, "actions": actions, "warnings": warnings}))
 }
 
-async fn import(State(s): State<AppState>, Query(q): Query<Q>, body: String) -> R<Json<Value>> {
+async fn import(State(s): State<AppState>, Query(q): Query<Q>, headers: axum::http::HeaderMap, body: String) -> R<Json<Value>> {
     let data: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| bad(format!("JSON invalide : {e}")))?;
     let c = s.db.lock().unwrap();
-    Ok(Json(run_import(&c, &data, q.dry_run, q.space_id)?))
+    Ok(Json(run_import(&c, &data, q.dry_run, q.space_id, &format!("{} (import)", user_of(&headers)).trim_start().to_string())?))
 }
 
 #[cfg(test)]
@@ -253,7 +255,7 @@ mod tests {
         let c = db.lock().unwrap();
         crate::db::seed(&c).unwrap();
         let data: Value = serde_json::from_str(include_str!("../docs/exemple-pages.json")).unwrap();
-        let r = run_import(&c, &data, false, None).unwrap();
+        let r = run_import(&c, &data, false, None, "test").unwrap();
         assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
         // L'utilisateur dessine une zone sur la capture du champ "Code client"
         let id: i64 = c.query_row("SELECT id FROM pages WHERE kind='menu' AND code='VTE010'", [], |r| r.get(0)).unwrap();
@@ -264,7 +266,7 @@ mod tests {
         }
         c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![p["content"].to_string(), id]).unwrap();
         // Ré-import : la zone et l'image doivent être conservées
-        let r2 = run_import(&c, &data, false, None).unwrap();
+        let r2 = run_import(&c, &data, false, None, "test").unwrap();
         assert!(r2["actions"].as_array().unwrap().iter().all(|a| a["action"] == "mise à jour"), "{r2}");
         let p = page_row(&c, id).unwrap().unwrap();
         let blocks = p["content"]["blocks"].as_array().unwrap();
@@ -285,7 +287,7 @@ mod tests {
         let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()));
         let data = json!({"format": "silverdoc-pages/1", "pages": [{"title": "Écran test", "type": "menu", "code": "T01", "markdown": "x", "screenshot": url,
             "fields": [{"name": "A", "description": "a", "zone": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1}}, {"name": "B", "description": "b"}]}]});
-        run_import(&c, &data, false, None).unwrap();
+        run_import(&c, &data, false, None, "test").unwrap();
         let id: i64 = c.query_row("SELECT id FROM pages WHERE code='T01'", [], |r| r.get(0)).unwrap();
         let content = page_row(&c, id).unwrap().unwrap()["content"].clone();
         let blocks = content["blocks"].as_array().unwrap();
@@ -295,7 +297,7 @@ mod tests {
         let fa = blocks.iter().find(|b| b["type"] == "field" && b["name"] == "A").unwrap();
         assert_eq!(fa["zone"], shot["zones"][0]["id"]);
         // Ré-import : la capture existante est gardée, pas de doublon d'image
-        let r = run_import(&c, &data, false, None).unwrap();
+        let r = run_import(&c, &data, false, None, "test").unwrap();
         assert_eq!(r["warnings"].as_array().unwrap().len(), 1);
         let n: i64 = c.query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
