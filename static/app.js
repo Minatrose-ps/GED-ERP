@@ -289,22 +289,33 @@ async function settingsDialog() {
 $("#settings").onclick = settingsDialog;
 
 // ---------- Vie de l'application : signe de vie et fermeture ----------
-let closedShown = false;
+let closedEl = null;
 function showClosed(msg) {
-  if (closedShown) return; closedShown = true;
-  document.body.appendChild(h(`<div class="app-closed"><div><div class="ac-ico">📘</div><h2>SilverDoc est fermé</h2><p>${esc(msg)}</p><p class="muted">Pour le rouvrir, lancez SilverDoc depuis ${navigator.platform.startsWith("Mac") ? "le Launchpad ou le dossier Applications" : "le menu Démarrer ou le bureau"}.</p></div></div>`));
+  if (closedEl) return;
+  closedEl = h(`<div class="app-closed"><div><div class="ac-ico">📘</div><h2>SilverDoc est fermé</h2><p>${esc(msg)}</p><p class="muted">Pour le rouvrir, lancez SilverDoc depuis ${navigator.platform.startsWith("Mac") ? "le Launchpad ou le dossier Applications" : "le menu Démarrer ou le bureau"}.</p></div></div>`);
+  document.body.appendChild(closedEl);
 }
-let pingFails = 0;
+let pingFails = 0, quitting = false;
 const WIN_ID = Math.random().toString(36).slice(2);
 addEventListener("pagehide", () => navigator.sendBeacon("/api/bye", JSON.stringify({ id: WIN_ID })));
 async function heartbeat() {
-  try { await fetch("/api/ping", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: WIN_ID }) }); pingFails = 0; }
-  catch { if (++pingFails >= 3) showClosed("Le programme ne répond plus."); }
+  try {
+    const r = await fetch("/api/ping", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: WIN_ID }) });
+    if (!r.ok) throw new Error();
+    pingFails = 0;
+    if (closedEl && !quitting) { closedEl.remove(); closedEl = null; } // de nouveau joignable (redémarrage après mise à jour…)
+  } catch {
+    // Pas de réponse : on réessaie vite avant de conclure (réveil de l'ordinateur, réseau local lent…)
+    if (++pingFails >= 4) showClosed("Le programme ne répond plus.");
+    else setTimeout(heartbeat, 3000);
+  }
 }
 heartbeat(); setInterval(heartbeat, 20000);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && heartbeat());
+addEventListener("focus", heartbeat);
 $("#quit").onclick = async () => {
   if (!(await confirmBox("Quitter SilverDoc ? Vos modifications enregistrées sont conservées.", "Quitter"))) return;
+  quitting = true;
   try { await fetch("/api/quit", { method: "POST" }); } catch { /* déjà arrêté */ }
   showClosed("Vous pouvez fermer cette fenêtre.");
   setTimeout(() => window.close(), 300);

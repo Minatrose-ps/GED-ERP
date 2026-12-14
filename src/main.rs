@@ -125,6 +125,8 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let _ = EXE.set(std::env::current_exe().unwrap_or_default());
+    // Toute erreur interne est écrite dans le journal (l'application n'a pas de console).
+    std::panic::set_hook(Box::new(|info| { log_line(&format!("ERREUR INTERNE : {info}")); }));
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8080);
     let host = arg("--host").unwrap_or_else(|| "127.0.0.1".into());
     let url = format!("http://{}:{port}/", if host == "0.0.0.0" { "localhost" } else { &host });

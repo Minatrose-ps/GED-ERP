@@ -10,7 +10,7 @@ Téléchargez la dernière version dans l'onglet **Releases** du dépôt (Releas
   Premier lancement : l'application n'étant pas signée par Apple, macOS la bloque une fois. Faites **clic droit › Ouvrir** sur SilverDoc dans Applications, ou **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
 - **Windows** : `SilverDoc-setup.exe`. L'installeur ne demande pas de droits administrateur, ajoute SilverDoc au menu Démarrer (et au bureau si vous le souhaitez) et se désinstalle depuis *Paramètres › Applications*. Premier lancement : SmartScreen peut afficher « Informations complémentaires › Exécuter quand même ».
 
-SilverDoc s'ouvre dans **sa propre fenêtre**, sans console. Il s'arrête tout seul quelques secondes après la fermeture de sa dernière fenêtre (ou avec le bouton **⏻** de la barre du haut). Le journal est dans `silverdoc.log`, dans le dossier de données.
+SilverDoc s'ouvre dans **sa propre fenêtre**, sans console. Il s’arrête tout seul une vingtaine de secondes après la fermeture de sa dernière fenêtre (ou avec le bouton **⏻** de la barre du haut). Le journal est dans `silverdoc.log`, dans le dossier de données.
 
 Les fichiers `SilverDoc-macos.zip` et `SilverDoc-windows.zip` servent à la mise à jour intégrée.
 

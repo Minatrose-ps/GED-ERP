@@ -339,25 +339,18 @@ async fn quit(State(s): State<AppState>) -> Json<Value> {
 }
 
 /// Les fenêtres ouvertes envoient un signe de vie toutes les 20 s et un « au revoir » en se fermant.
-/// SilverDoc s'arrête quelques secondes après la fermeture de la dernière fenêtre, ou après 4 min
-/// sans nouvelles (fenêtre plantée). Une mise en veille de l'ordinateur ne compte pas.
+/// SilverDoc s'arrête 20 s après l'« au revoir » de la dernière fenêtre. Une fenêtre silencieuse
+/// (réduite, mise en veille par Edge/Chrome, ordinateur en veille) ne provoque jamais d'arrêt.
 pub async fn idle_watchdog(win: Windows, db: crate::db::Db) {
-    const STALE: u64 = 240;
-    const AFTER_BYE: u64 = 8;
-    let mut last_tick = now();
-    let mut seen = false;
+    const AFTER_BYE: u64 = 20;
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         let t = now();
-        let mut g = win.0.lock().unwrap();
-        if t.saturating_sub(last_tick) > 60 { for v in g.0.values_mut() { *v = t; } } // retour de veille
-        last_tick = t;
-        g.0.retain(|_, p| t.saturating_sub(*p) <= STALE);
-        if !g.0.is_empty() { seen = true; continue; }
-        let bye = g.1;
+        let g = win.0.lock().unwrap();
+        let (open, bye) = (g.0.len(), g.1);
         drop(g);
-        if seen && (bye == 0 || t.saturating_sub(bye) >= AFTER_BYE) {
-            crate::say!("Plus aucune fenêtre ouverte : arrêt de SilverDoc.");
+        if open == 0 && bye > 0 && t.saturating_sub(bye) >= AFTER_BYE {
+            crate::say!("Dernière fenêtre fermée : arrêt de SilverDoc.");
             shutdown(&db);
         }
     }
