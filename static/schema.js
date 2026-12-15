@@ -1,6 +1,16 @@
 // Bases de données : import, schéma visuel (cartes colorées, liens courbes), chemin de jointure.
 import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS, fileDrop } from "./util.js";
 
+function askName(title, value = "") {
+  return new Promise((res) => {
+    const m = modal({ title, body: `<input class="input" data-n value="${esc(value)}" placeholder="ex. Commande client → facture">`, footer: `<button class="btn" data-c>Annuler</button><button class="btn primary" data-ok>Valider</button>`, onClose: () => res(null) });
+    const inp = $("[data-n]", m.el); inp.focus(); inp.select();
+    const ok = () => { const v = inp.value.trim(); if (!v) return; res(v); m.el.remove(); };
+    $("[data-c]", m.el).onclick = () => m.close(); $("[data-ok]", m.el).onclick = ok;
+    inp.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+  });
+}
+
 const CARD_W = 230, HEAD = 41, ROW = 21.6, MAX_ROWS = 18;
 const ICON = {
   pk: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.5 12.5 20 3m-4 4 3 3m-6 0 2 2"/></svg>`,
@@ -77,25 +87,27 @@ export function findPaths(tables, relations, a, b, maxPaths = 8) {
   const distB = bfs(B);
   const limit = Math.min(distA.get(B) + 2, 8);
   const out = [];
+  // Par longueur croissante : les chemins les plus courts sont toujours trouvés avant la limite de 400
+  let L = 0;
   const walk = (node, path, rels, seen) => {
     if (out.length >= 400) return;
-    if (node === B) { out.push({ nodes: [...path], rels: [...rels] }); return; }
-    if (rels.length >= limit) return;
+    if (node === B) { if (rels.length === L) out.push({ nodes: [...path], rels: [...rels] }); return; }
+    if (rels.length >= L) return;
     for (const e of adj.get(node)) {
-      if (seen.has(e.to) || rels.length + 1 + (distB.get(e.to) ?? 99) > limit) continue;
+      if (seen.has(e.to) || rels.length + 1 + (distB.get(e.to) ?? 99) > L) continue;
       seen.add(e.to); path.push(e.to); rels.push(e.rel);
       walk(e.to, path, rels, seen);
       seen.delete(e.to); path.pop(); rels.pop();
     }
   };
-  walk(A, [A], [], new Set([A]));
+  for (L = distA.get(B); L <= limit && out.length < 400; L++) walk(A, [A], [], new Set([A]));
   for (const p of out) {
     p.pivots = [];
     for (let i = 1; i < p.nodes.length - 1; i++) {
       const x = p.nodes[i], r1 = relations[p.rels[i - 1]], r2 = relations[p.rels[i]];
       if (r1.to_table.toUpperCase() === x && r2.to_table.toUpperCase() === x) p.pivots.push(x);
     }
-    p.cost = p.rels.length + p.pivots.reduce((c, x) => c + (isLookup(byName.get(x)) ? 4 : 1), 0);
+    p.cost = p.rels.length + p.pivots.reduce((c, x) => c + (isLookup(byName.get(x)) ? 4 : 1), 0) + 0.1 * p.rels.filter((i) => relations[i].kind === "logique").length; // à longueur égale, on préfère les clés déclarées
   }
   out.sort((x, y) => x.cost - y.cost || x.rels.length - y.rels.length);
   return out.slice(0, maxPaths);
@@ -108,14 +120,15 @@ export async function renderSchema(main, dbId, params) {
   let T = byName();
   const UP = (n) => String(n || "").toUpperCase();
   // Domaines d'utilisation (modules) : chacun a sa propre vue (tables ajoutées + positions)
-  const normView = (v) => ({ pins: Array.isArray(v?.pins) ? v.pins.map(UP) : [], pos: v?.pos && typeof v.pos === "object" ? v.pos : {} });
+  const normView = (v) => ({ pins: Array.isArray(v?.pins) ? v.pins.map(UP) : [], via: Array.isArray(v?.via) ? v.via.map(UP) : [], pos: v?.pos && typeof v.pos === "object" ? v.pos : {} });
   const views = new Map();
-  let MODS = [], adj = new Map();
+  let MODS = [], CUSTOMS = [], adj = new Map();
   function buildMods() {
     const cnt = new Map();
     S.tables.forEach((t) => cnt.set(t.module || "", (cnt.get(t.module || "") || 0) + 1));
     (S.modules || []).forEach((m) => { if (!views.has(m.name)) views.set(m.name, normView(m.view)); });
-    MODS = (S.modules || []).filter((m) => cnt.has(m.name)).map((m) => ({ name: m.name, color: m.color || S.tables.find((t) => t.module === m.name)?.color || "#94a3b8", count: cnt.get(m.name) }));
+    CUSTOMS = (S.modules || []).filter((m) => m.custom).map((m) => m.name);
+    MODS = (S.modules || []).filter((m) => !m.custom && cnt.has(m.name)).map((m) => ({ name: m.name, color: m.color || S.tables.find((t) => t.module === m.name)?.color || "#94a3b8", count: cnt.get(m.name) }));
     if (cnt.has("")) MODS.push({ name: "", color: "#94a3b8", count: cnt.get("") });
     MODS.forEach((m) => { if (!views.has(m.name)) views.set(m.name, normView(null)); });
     adj = new Map(S.tables.map((t) => [UP(t.name), new Set()]));
@@ -125,7 +138,7 @@ export async function renderSchema(main, dbId, params) {
   S.tables.forEach((t) => { t.gx = t.x; t.gy = t.y; });
   const BIG = S.tables.length > 120 && MODS.length > 1;
   let focus = localStorage.getItem(`focus-${dbId}`);
-  if (focus == null || (focus !== "#home" && focus !== "*" && !MODS.some((m) => m.name === focus))) focus = BIG ? "#home" : "*";
+  if (focus == null || (focus !== "#home" && focus !== "*" && !MODS.some((m) => m.name === focus) && !CUSTOMS.includes(focus))) focus = BIG ? "#home" : "*";
   const viewKey = () => `view-${dbId}-${focus}`;
   const loadView = () => JSON.parse(localStorage.getItem(viewKey()) || "null");
   const view = loadView() || { tx: 40, ty: 40, k: 0.9 };
@@ -176,7 +189,8 @@ export async function renderSchema(main, dbId, params) {
   const cardHeight = (t) => HEAD + visibleCols(t).length * ROW + 8 + (visibleCols(t).length < t.columns.length ? 20 : 0);
   const isHidden = (t) => !vis.has(UP(t.name));
   const inModule = () => focus !== "*" && focus !== "#home";
-  const isExt = (t) => inModule() && (t.module || "") !== focus;
+  const isCustom = () => CUSTOMS.includes(focus);
+  const isExt = (t) => inModule() && !isCustom() && (t.module || "") !== focus;
   function computeVis() {
     vis = new Set();
     if (focus === "#home") return;
@@ -294,7 +308,8 @@ export async function renderSchema(main, dbId, params) {
   function cardHtml(t) {
     const cols = visibleCols(t), hidden = t.columns.length - cols.length;
     const hl = inModule() ? hiddenLinks(t).length : 0;
-    const ext = isExt(t) ? `<div class="ext-tag" title="Table d'un autre domaine, ajoutée à cette vue">↗ ${esc(t.module || "(sans module)")}${tmp.has(UP(t.name)) ? "" : ` <b data-unpin title="Retirer de cette vue">✕</b>`}</div>` : "";
+    const isVia = isCustom() && views.get(focus).via.includes(UP(t.name));
+    const ext = isExt(t) || isCustom() ? `<div class="ext-tag ${isVia ? "via" : ""}" title="${isVia ? "Table de liaison ajoutée automatiquement" : "Domaine de la table"}">${isVia ? "🔗 liaison · " : isCustom() ? "" : "↗ "}${esc(t.module || "(sans module)")}${tmp.has(UP(t.name)) ? "" : ` <b data-unpin title="Retirer de ce schéma">✕</b>`}</div>` : "";
     return `${ext}<div class="th" data-drag>${headHtml(t)}${hl ? `<span class="lk" data-lk title="${hl} table(s) liée(s) hors de cette vue : cliquez pour les ajouter">＋${hl}</span>` : ""}<span class="menu" title="Détails">⋮</span></div><div class="cols">${cols.map((c) => {
       const k = FK.get(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`);
       const icon = c.pk ? ICON.pk : k === "fk" ? ICON.fk : k === "ref" ? ICON.idx : "";
@@ -603,20 +618,43 @@ export async function renderSchema(main, dbId, params) {
     if (v) { Object.assign(view, v); applyView(); } else if (focus !== "#home") fit(null, true);
     renderSide();
   }
+  // Schéma personnalisé : tables à ajouter pour relier n au reste du schéma (chemin le plus court)
+  function linkTables(n) {
+    const others = [...vis].filter((x) => x !== n && !tmp.has(x));
+    if (!others.length || others.some((o) => adj.get(n)?.has(o))) return [];
+    let best = null;
+    for (const o of others) { const p = findPaths(S.tables, S.relations, n, o, 1)[0]; if (p && (!best || p.cost < best.cost)) best = p; }
+    return best ? best.nodes.filter((x) => x !== n && !vis.has(x)) : null;
+  }
   function pin(names) {
     if (!inModule()) return;
-    const v = views.get(focus), add = names.map(UP).filter((n) => T.has(n) && (T.get(n).module || "") !== focus && !v.pins.includes(n));
+    const v = views.get(focus);
+    let add = names.map(UP).filter((n) => T.has(n) && (isCustom() || (T.get(n).module || "") !== focus) && !v.pins.includes(n));
     names.forEach((n) => tmp.delete(UP(n)));
-    v.pins.push(...add);
+    let viaMsg = "";
+    if (isCustom()) {
+      const auto = [], none = [];
+      for (const n of add) {
+        v.pins.push(n); v.via = v.via.filter((x) => x !== n); computeVis();
+        const l = linkTables(n);
+        if (l === null) none.push(n);
+        else l.forEach((x) => { if (!v.pins.includes(x)) { v.pins.push(x); v.via.push(x); auto.push(x); } });
+        computeVis();
+      }
+      v.pins = v.pins.filter((x, i, a) => a.indexOf(x) === i);
+      add = [...add, ...auto];
+      if (auto.length) viaMsg = ` + ${auto.length} table(s) de liaison (${auto.join(", ")})`;
+      if (none.length) viaMsg += ` · aucun lien trouvé pour ${none.join(", ")}`;
+    } else v.pins.push(...add);
     computeVis();
     const fresh = add.filter((n) => !v.pos[n]).map((n) => T.get(n)).filter((t) => !cards.has(UP(t.name)) || t.x == null);
     placeNear(fresh, [...vis].filter((n) => !fresh.includes(T.get(n))).map((n) => T.get(n)));
     drawCards(); saveLayout(); renderSide();
-    if (add.length) toast(`${add.length} table(s) ajoutée(s) à la vue « ${focus || "(sans module)"} »`);
+    if (add.length) toast(isCustom() ? `${names.map(UP).join(", ")} ajoutée(s)${viaMsg}` : `${add.length} table(s) ajoutée(s) à la vue « ${focus || "(sans module)"} »`);
   }
   function unpin(name) {
     const v = views.get(focus);
-    v.pins = v.pins.filter((n) => n !== name); delete v.pos[name];
+    v.pins = v.pins.filter((n) => n !== name); v.via = v.via.filter((n) => n !== name); delete v.pos[name];
     if (sel === name) sel = null;
     computeVis(); drawCards(); saveLayout(); renderSide();
   }
@@ -627,7 +665,7 @@ export async function renderSchema(main, dbId, params) {
     const t = T.get(name); if (!t) return;
     if (col) hlCol = `${name}.${UP(col)}`;
     if (!vis.has(name)) {
-      if (addHere && inModule()) pin([name]);
+      if ((addHere || isCustom()) && inModule()) pin([name]);
       else setFocus(t.module || "", true);
     }
     selectTable(name); requestAnimationFrame(() => center(name));
@@ -670,7 +708,7 @@ export async function renderSchema(main, dbId, params) {
       [[a, b], [b, a]].forEach(([x, y]) => { if (!cross.has(x)) cross.set(x, new Map()); cross.get(x).set(y, (cross.get(x).get(y) || 0) + 1); });
     });
     ov.innerHTML = `<div class="ov-head"><h2>${esc(S.db.name)}</h2><p>${S.tables.length} tables réparties en ${MODS.length} domaines d'utilisation. Ouvrez un domaine pour voir ses tables et leurs liens, ou cherchez une table ou un champ à gauche.</p></div>
-      <div class="ov-grid">${MODS.map((m) => {
+      <div class="ov-grid">${CUSTOMS.map((c) => `<button class="ov-tile custom" data-m="${esc(c)}" style="--c:#6366f1"><span class="ov-n">${views.get(c).pins.length}</span><b>✏️ ${esc(c)}</b><small class="ov-t">${views.get(c).pins.slice(0, 6).map(esc).join(" · ")}</small></button>`).join("")}<button class="ov-tile newc" data-newc style="--c:#94a3b8"><b>＋ Nouveau schéma personnalisé</b><small class="ov-t">Choisissez vos tables : les liaisons s'affichent en direct, et les tables de liaison manquantes sont ajoutées automatiquement.</small></button>${MODS.map((m) => {
         const top = S.tables.filter((t) => (t.module || "") === m.name).sort((a, b) => adj.get(UP(b.name)).size - adj.get(UP(a.name)).size).slice(0, 4);
         const links = [...(cross.get(m.name) || new Map())].sort((a, b) => b[1] - a[1]).slice(0, 3);
         return `<button class="ov-tile" data-m="${esc(m.name)}" style="--c:${esc(m.color)}"><span class="ov-n">${m.count}</span><b>${esc(m.name || "(sans module)")}</b>
@@ -678,6 +716,7 @@ export async function renderSchema(main, dbId, params) {
           ${links.length ? `<small class="ov-l">Liée à : ${links.map(([x]) => esc(x || "(sans module)")).join(", ")}</small>` : ""}</button>`;
       }).join("")}</div>`;
     $$("[data-m]", ov).forEach((b) => (b.onclick = () => setFocus(b.dataset.m)));
+    $("[data-newc]", ov).onclick = newCustom;
   }
 
   // ---------- Panneau latéral : arborescence des domaines, recherche ----------
@@ -688,10 +727,11 @@ export async function renderSchema(main, dbId, params) {
     const q = norm($("[data-q]", main).value.trim());
     if (q) return renderSearch(q);
     if (MODS.length < 2) {
-      side.innerHTML = `<div class="side-note">${S.tables.length} table(s) · Maj+clic sur 2 tables pour voir leur jointure</div>` + S.tables.map((t) => tl(t)).join("");
+      side.innerHTML = `<div class="mtree">${customTree()}${CUSTOMS.length ? `<div class="mt ${focus === "*" ? "on" : ""}" data-f="*"><span class="ico">🗺</span><span class="grow">Toutes les tables</span><small>${S.tables.length}</small></div>` : ""}</div><div class="side-note">${S.tables.length} table(s) · Maj+clic sur 2 tables pour voir leur jointure</div>` + (isCustom() ? "" : S.tables.map((t) => tl(t)).join(""));
     } else {
       const open = (m) => focus === m || (focus === "*" && S.tables.length <= 200);
-      side.innerHTML = `<div class="mtree">
+      side.innerHTML = `<div class="mtree">${customTree()}
+        <div class="mt-sub">Domaines d'utilisation</div>
         <div class="mt ${focus === "#home" ? "on" : ""}" data-f="#home"><span class="ico">🏠</span><span class="grow">Vue d'ensemble</span></div>
         ${MODS.map((m) => {
           let body = "";
@@ -704,10 +744,57 @@ export async function renderSchema(main, dbId, params) {
         }).join("")}
         <div class="mt ${focus === "*" ? "on" : ""}" data-f="*" title="${S.tables.length > 200 ? "Affiche toutes les tables sur un seul plan : plus lent" : ""}"><span class="ico">🗺</span><span class="grow">Toutes les tables${S.tables.length > 200 ? " <small>(plan complet, plus lent)</small>" : ""}</span><small>${S.tables.length}</small></div>
       </div><div class="side-note">Maj+clic sur 2 tables pour voir leur jointure. Le ＋ d'une carte ajoute ses tables liées d'autres domaines.</div>`;
-      $$("[data-f]", side).forEach((el) => (el.onclick = () => setFocus(el.dataset.f)));
     }
+    $$("[data-f]", side).forEach((el) => (el.onclick = () => setFocus(el.dataset.f)));
+    bindCustomTree();
     $$(".tl", side).forEach((el) => (el.onclick = (e) => { if (e.target.closest("[data-unpin]")) return; showTable(el.dataset.t); }));
     $$("[data-unpin]", side).forEach((b) => (b.onclick = () => unpin(b.dataset.unpin)));
+  }
+  // ---------- Schémas personnalisés ----------
+  function customTree() {
+    return `<div class="mt-sub">Mes schémas</div>${CUSTOMS.map((c) => {
+      const on = focus === c, v = views.get(c);
+      const body = on ? `<div class="mt-body"><div class="addt"><input class="input mono" list="tbl-list" data-addt placeholder="Ajouter une table…"><button class="btn sm primary" data-addgo>＋</button></div>
+        ${v.pins.filter((n) => T.has(n)).map((n) => tl(T.get(n), `${v.via.includes(n) ? `<em class="via-b" title="Ajoutée automatiquement pour relier les tables">liaison</em>` : ""}<b class="unpin" data-unpin="${esc(n)}" title="Retirer">✕</b>`)).join("") || `<div class="side-note">Ajoutez des tables : les liaisons s'affichent tout de suite, et les tables nécessaires pour relier deux tables sans lien direct sont ajoutées automatiquement.</div>`}
+        <div class="row" style="margin-top:6px"><button class="btn sm ghost" data-ren>✎ Renommer</button><button class="btn sm ghost danger" data-del>Supprimer</button></div></div>` : "";
+      return `<div class="mt ${on ? "on" : ""}" data-f="${esc(c)}"><span class="ico">✏️</span><span class="grow">${esc(c)}</span><small>${v.pins.length}</small></div>${body}`;
+    }).join("")}<div class="mt newc" data-newc><span class="ico">＋</span><span class="grow">Nouveau schéma</span></div>`;
+  }
+  async function newCustom() {
+    const name = await askName("Nouveau schéma personnalisé");
+    if (!name) return;
+    try { await api(`/api/dbs/${dbId}/custom-view`, { method: "POST", json: { name } }); } catch (e) { return toast(e.message, true); }
+    views.set(name, normView(null)); CUSTOMS.push(name); S.modules = [...(S.modules || []), { name, custom: true, view: {} }];
+    setFocus(name);
+    setTimeout(() => $("[data-addt]", side)?.focus(), 50);
+  }
+  function bindCustomTree() {
+    const nc = $("[data-newc]", side); if (nc) nc.onclick = newCustom;
+    const inp = $("[data-addt]", side);
+    if (inp) {
+      const go = () => { const n = UP(inp.value.trim()); if (!T.has(n)) return toast("Table inconnue", true); inp.value = ""; pin([n]); fit(); setTimeout(() => $("[data-addt]", side)?.focus(), 30); };
+      $("[data-addgo]", side).onclick = go;
+      inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+      inp.onchange = () => { if (T.has(UP(inp.value.trim()))) go(); };
+    }
+    const ren = $("[data-ren]", side);
+    if (ren) ren.onclick = async () => {
+      const old = focus, to = await askName("Renommer le schéma", old);
+      if (!to || to === old) return;
+      try { await api(`/api/dbs/${dbId}/custom-view`, { method: "PUT", json: { name: old, to } }); } catch (e) { return toast(e.message, true); }
+      views.set(to, views.get(old)); views.delete(old); CUSTOMS[CUSTOMS.indexOf(old)] = to;
+      const sm = (S.modules || []).find((m) => m.name === old); if (sm) sm.name = to;
+      const v = localStorage.getItem(`view-${dbId}-${old}`); if (v) localStorage.setItem(`view-${dbId}-${to}`, v);
+      focus = to; localStorage.setItem(`focus-${dbId}`, to); renderSide();
+    };
+    const del = $("[data-del]", side);
+    if (del) del.onclick = async () => {
+      if (!(await confirmBox(`Supprimer le schéma « ${focus} » ? Les tables elles-mêmes ne sont pas touchées.`, "Supprimer"))) return;
+      const old = focus;
+      await api(`/api/dbs/${dbId}/custom-view`, { method: "DELETE", json: { name: old } });
+      CUSTOMS = CUSTOMS.filter((c) => c !== old); views.delete(old); S.modules = (S.modules || []).filter((m) => m.name !== old);
+      setFocus(BIG ? "#home" : "*");
+    };
   }
   function renderSearch(q) {
     const words = q.split(/\s+/).filter(Boolean);

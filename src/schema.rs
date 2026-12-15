@@ -16,6 +16,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/dbs/{id}", get(get_schema).delete(delete_db))
         .route("/api/dbs/{id}/layout", put(save_layout))
         .route("/api/dbs/{id}/module-view", put(save_module_view))
+        .route("/api/dbs/{id}/custom-view", post(create_custom_view).put(rename_custom_view).delete(delete_custom_view))
         .route("/api/dbs/{id}/relations", post(add_relation))
         .route("/api/relations/{id}", put(update_relation).delete(delete_relation))
         .route("/api/tables/{id}", put(update_table))
@@ -81,12 +82,12 @@ pub fn load_schema(c: &Connection, id: i64) -> R<Value> {
         })?
         .collect::<Result<_, _>>()?;
     // Modules dans l'ordre de l'import, puis ceux qui n'existent que sur les tables
-    let mut st = c.prepare("SELECT name, color, description, view FROM db_modules WHERE db_id=?1 ORDER BY position, name")?;
+    let mut st = c.prepare("SELECT name, color, description, view, custom FROM db_modules WHERE db_id=?1 ORDER BY custom, position, name")?;
     let mut modules: Vec<Value> = st
         .query_map([id], |r| {
             let view: String = r.get(3)?;
             Ok(json!({"name": r.get::<_, String>(0)?, "color": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?,
-                      "view": serde_json::from_str::<Value>(&view).unwrap_or(Value::Null)}))
+                      "view": serde_json::from_str::<Value>(&view).unwrap_or(Value::Null), "custom": r.get::<_, i64>(4)? == 1}))
         })?
         .collect::<Result<_, _>>()?;
     let mut extra: Vec<(String, String)> = vec![];
@@ -343,6 +344,48 @@ async fn save_layout(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Js
 struct ModuleViewIn {
     module: String,
     view: Value,
+}
+
+#[derive(Deserialize)]
+struct CustomIn {
+    name: String,
+    #[serde(default)]
+    to: String,
+}
+
+/// Schéma personnalisé : l'utilisateur choisit ses tables, SilverDoc ajoute les tables de liaison.
+async fn create_custom_view(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<CustomIn>) -> R<Json<Value>> {
+    let name = b.name.trim();
+    if name.is_empty() {
+        return Err(bad("Nom obligatoire"));
+    }
+    let c = s.db.lock().unwrap();
+    let taken: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM db_modules WHERE db_id=?1 AND name=?2) OR EXISTS(SELECT 1 FROM db_tables WHERE db_id=?1 AND module=?2)", params![id, name], |r| r.get(0))?;
+    if taken {
+        return Err(bad("Ce nom est déjà utilisé par un schéma ou un domaine"));
+    }
+    c.execute("INSERT INTO db_modules(db_id, name, position, view, custom) VALUES (?1, ?2, 0, '{}', 1)", params![id, name])?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn rename_custom_view(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<CustomIn>) -> R<Json<Value>> {
+    let to = b.to.trim();
+    if to.is_empty() {
+        return Err(bad("Nom obligatoire"));
+    }
+    let c = s.db.lock().unwrap();
+    let taken: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM db_modules WHERE db_id=?1 AND name=?2) OR EXISTS(SELECT 1 FROM db_tables WHERE db_id=?1 AND module=?2)", params![id, to], |r| r.get(0))?;
+    if taken {
+        return Err(bad("Ce nom est déjà utilisé par un schéma ou un domaine"));
+    }
+    c.execute("UPDATE db_modules SET name=?3 WHERE db_id=?1 AND name=?2 AND custom=1", params![id, b.name, to])?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn delete_custom_view(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<CustomIn>) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    c.execute("DELETE FROM db_modules WHERE db_id=?1 AND name=?2 AND custom=1", params![id, b.name])?;
+    Ok(Json(json!({"ok": true})))
 }
 
 /// Vue d'un module : tables ajoutées depuis d'autres modules et positions des cartes.

@@ -786,3 +786,11 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .ov-tile .ov-n { position: absolute; right: 12px; top: 10px; font-weight: 800; font-size: 18px; color: var(--c); }
 .ov-tile .ov-t { color: var(--ink-2); font-size: 12px; line-height: 1.4; }
 .ov-tile .ov-l { color: var(--muted); font-size: 11.5px; }
+/* Schémas personnalisés */
+.mtree .addt { display: flex; gap: 4px; margin: 4px 0 6px; }
+.mtree .addt .input { flex: 1; min-width: 0; padding: 5px 8px; font-size: 13px; }
+.mtree .newc { color: var(--accent); }
+.schema-side .tl .via-b { font-style: normal; font-size: 10.5px; padding: 0 5px; border-radius: 999px; background: #eef2ff; color: #4338ca; margin-left: 4px; flex: none; }
+.tcard .ext-tag.via { color: #4338ca; }
+.ov-tile.newc { border-style: dashed; border-top-style: solid; background: rgba(255, 255, 255, .6); color: var(--accent); }
+.ov-tile.newc b { color: var(--accent); }
