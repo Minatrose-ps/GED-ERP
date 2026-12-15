@@ -529,7 +529,7 @@ async function historyDialog(page) {
     $("[data-restore]", prev).onclick = async () => {
       if (!(await confirmBox("Restaurer cette version ? La version actuelle restera dans l'historique.", "Restaurer"))) return;
       await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: rev.title, content: rev.content } });
-      m.close(); toast("Version restaurée"); route();
+      m.close(); toast("Version restaurée"); await loadTree(); route();
     };
   }));
 }
