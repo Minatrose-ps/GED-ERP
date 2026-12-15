@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/dbs/import", post(import))
         .route("/api/dbs/{id}", get(get_schema).delete(delete_db))
         .route("/api/dbs/{id}/layout", put(save_layout))
+        .route("/api/dbs/{id}/module-view", put(save_module_view))
         .route("/api/dbs/{id}/relations", post(add_relation))
         .route("/api/relations/{id}", put(update_relation).delete(delete_relation))
         .route("/api/tables/{id}", put(update_table))
@@ -79,7 +80,25 @@ pub fn load_schema(c: &Connection, id: i64) -> R<Value> {
                       "kind": r.get::<_, String>(6)?, "cardinality": r.get::<_, String>(7)?, "description": r.get::<_, String>(8)?}))
         })?
         .collect::<Result<_, _>>()?;
-    Ok(json!({"db": db, "tables": tables, "relations": rels}))
+    // Modules dans l'ordre de l'import, puis ceux qui n'existent que sur les tables
+    let mut st = c.prepare("SELECT name, color, description, view FROM db_modules WHERE db_id=?1 ORDER BY position, name")?;
+    let mut modules: Vec<Value> = st
+        .query_map([id], |r| {
+            let view: String = r.get(3)?;
+            Ok(json!({"name": r.get::<_, String>(0)?, "color": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?,
+                      "view": serde_json::from_str::<Value>(&view).unwrap_or(Value::Null)}))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut extra: Vec<(String, String)> = vec![];
+    for t in &tables {
+        let (m, col) = (t["module"].as_str().unwrap_or(""), t["color"].as_str().unwrap_or(""));
+        if !m.is_empty() && !modules.iter().any(|x| x["name"] == m) && !extra.iter().any(|x| x.0 == m) {
+            extra.push((m.to_string(), col.to_string()));
+        }
+    }
+    extra.sort();
+    modules.extend(extra.into_iter().map(|(n, col)| json!({"name": n, "color": col, "description": "", "view": null})));
+    Ok(json!({"db": db, "tables": tables, "relations": rels, "modules": modules}))
 }
 
 async fn get_schema(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -148,11 +167,24 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
             }
         };
         let mut module_colors = std::collections::HashMap::new();
-        for m in data.get("modules").and_then(Value::as_array).into_iter().flatten() {
-            if !s(m, &["name"]).is_empty() && !s(m, &["color"]).is_empty() {
-                module_colors.insert(s(m, &["name"]).to_string(), s(m, &["color"]).to_string());
+        // Ordre des modules : celui du tableau "modules" (menu de l'outil de modélisation)
+        for (i, m) in data.get("modules").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let mname = s(m, &["name"]);
+            if mname.is_empty() {
+                continue;
             }
+            if !s(m, &["color"]).is_empty() {
+                module_colors.insert(mname.to_string(), s(m, &["color"]).to_string());
+            }
+            c.execute(
+                "INSERT INTO db_modules(db_id, name, color, description, position) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(db_id, name) DO UPDATE SET color=excluded.color, position=excluded.position,
+                   description=CASE WHEN description='' THEN excluded.description ELSE description END",
+                params![db_id, mname, s(m, &["color"]), s(m, &["description"]), i as i64 + 1],
+            )?;
         }
+        // Tables présentes dans plusieurs modules : ajoutées à la vue des modules secondaires
+        let mut also: Vec<(String, String)> = vec![];
         let (mut n_tables, mut n_cols, mut n_rels) = (0, 0, 0);
         let mut seen_tables = std::collections::HashSet::new();
         for t in tables {
@@ -166,6 +198,11 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                 continue;
             }
             let module = s(t, &["module", "group"]);
+            for m in str_list(t.get("also_in")) {
+                if !m.is_empty() && m != module {
+                    also.push((m, tname.to_uppercase()));
+                }
+            }
             let color = if !s(t, &["color"]).is_empty() {
                 s(t, &["color"]).to_string()
             } else if let Some(col) = module_colors.get(module) {
@@ -248,6 +285,23 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
             )?;
             n_rels += 1;
         }
+        for (m, tname) in also {
+            let view: Option<String> = c.query_row("SELECT view FROM db_modules WHERE db_id=?1 AND name=?2", params![db_id, m], |r| r.get(0)).optional()?;
+            let mut v: Value = view.as_deref().and_then(|x| serde_json::from_str(x).ok()).unwrap_or(json!({}));
+            if !v.is_object() {
+                v = json!({});
+            }
+            let pins = v.as_object_mut().unwrap().entry("pins").or_insert(json!([]));
+            if let Some(a) = pins.as_array_mut() {
+                if !a.iter().any(|x| x.as_str() == Some(tname.as_str())) {
+                    a.push(json!(tname));
+                }
+            }
+            c.execute(
+                "INSERT INTO db_modules(db_id, name, position, view) VALUES (?1, ?2, 100000, ?3) ON CONFLICT(db_id, name) DO UPDATE SET view=excluded.view",
+                params![db_id, m, v.to_string()],
+            )?;
+        }
         // Vérifie que les tables cibles existent
         let mut st = c.prepare("SELECT DISTINCT r.to_table FROM db_relations r WHERE r.db_id=?1 AND NOT EXISTS (SELECT 1 FROM db_tables t WHERE t.db_id=r.db_id AND t.name=r.to_table COLLATE NOCASE)")?;
         for missing in st.query_map([db_id], |r| r.get::<_, String>(0))? {
@@ -282,6 +336,22 @@ async fn save_layout(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Js
         c.execute("UPDATE db_tables SET x=?1, y=?2 WHERE id=?3 AND db_id=?4", params![x, y, tid, id])?;
     }
     c.execute_batch("COMMIT")?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ModuleViewIn {
+    module: String,
+    view: Value,
+}
+
+/// Vue d'un module : tables ajoutées depuis d'autres modules et positions des cartes.
+async fn save_module_view(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<ModuleViewIn>) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    c.execute(
+        "INSERT INTO db_modules(db_id, name, position, view) VALUES (?1, ?2, 100000, ?3) ON CONFLICT(db_id, name) DO UPDATE SET view=excluded.view",
+        params![id, b.module, b.view.to_string()],
+    )?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -381,5 +451,21 @@ mod tests {
         assert_eq!(d, "ma description");
         let n: i64 = c.query_row("SELECT COUNT(*) FROM db_relations WHERE kind='fk'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, r["relations"].as_i64().unwrap() - 1);
+    }
+
+    #[test]
+    fn modules_keep_import_order_and_secondary_tables() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        let data = json!({"database": {"name": "M"}, "modules": [{"name": "Zeta", "color": "#111111"}, {"name": "Alpha"}],
+            "tables": [{"name": "A", "module": "Alpha", "columns": [{"name": "ID"}]},
+                       {"name": "Z", "module": "Zeta", "also_in": ["Alpha"], "columns": [{"name": "ID"}]},
+                       {"name": "B", "module": "Beta", "columns": [{"name": "ID"}]}]});
+        let r = import_schema(&c, &data, false).unwrap();
+        let s = load_schema(&c, r["db_id"].as_i64().unwrap()).unwrap();
+        let names: Vec<&str> = s["modules"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Zeta", "Alpha", "Beta"]);
+        assert_eq!(s["modules"][1]["view"]["pins"], json!(["Z"]));
+        assert_eq!(s["tables"].as_array().unwrap().iter().find(|t| t["name"] == "Z").unwrap()["color"], "#111111");
     }
 }

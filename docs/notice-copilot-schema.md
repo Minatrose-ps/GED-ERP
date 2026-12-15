@@ -52,10 +52,11 @@
 | `format` | oui | Toujours `"silverdoc-schema/1"`. |
 | `database.name` | oui | Nom de la base. **Toujours le même** d'un import à l'autre (sinon une nouvelle base est créée). |
 | `database.engine` | non | `SQL Server`, `Oracle`, `PostgreSQL`, `MySQL`… |
-| `modules` | non | Liste des modules fonctionnels avec une couleur hexadécimale. Une table sans couleur prend celle de son module. |
+| `modules` | non | Liste des modules fonctionnels (domaines d'utilisation) avec une couleur hexadécimale. **L'ordre de la liste est celui du menu** de SilverDoc (vue d'ensemble et arborescence). Une table sans couleur prend celle de son module. |
 | `tables[].name` | oui | Nom **exact** de la table, casse respectée. Unique. |
 | `tables[].schema` | non | Schéma SQL (`dbo`…). |
 | `tables[].module` | non | Module fonctionnel (Ventes, Achats, Stock, Comptabilité, Production, Paramétrage, Système…). Si le nom suit un préfixe (ex. `VTE_`, `ACH_`), regroupe par préfixe. |
+| `tables[].also_in` | non | Autres modules où la table apparaît aussi (liste de noms) : elle y est ajoutée à la vue, en pointillé. |
 | `tables[].label` | non | Libellé court en français (ex. « Lignes de commande »). Laisse `""` si tu n'es pas sûr. |
 | `tables[].description` | non | Une ou deux phrases. Laisse `""` si l'information n'est pas fournie. |
 | `columns[].name` | oui | Nom exact de la colonne. Ordre = ordre physique dans la table. |

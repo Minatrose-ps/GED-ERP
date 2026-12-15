@@ -9,7 +9,7 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Migrations successives : la n-ième fait passer la base de la version n-1 à n.
 /// Ne JAMAIS modifier une migration publiée : en ajouter une nouvelle à la fin.
-const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS];
+const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS, V3_MODULES];
 
 /// v2 : auteurs (création, modification, révisions) et module de la page.
 const V2_AUTEURS: &str = r#"
@@ -18,6 +18,20 @@ ALTER TABLE pages ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE pages ADD COLUMN module TEXT NOT NULL DEFAULT '';
 ALTER TABLE page_revisions ADD COLUMN author TEXT NOT NULL DEFAULT '';
 ALTER TABLE page_revisions ADD COLUMN version_at TEXT NOT NULL DEFAULT '';
+"#;
+
+/// v3 : modules (domaines d'utilisation) d'une base de données : ordre d'affichage,
+/// et vue enregistrée par module (tables ajoutées depuis d'autres modules, positions).
+const V3_MODULES: &str = r#"
+CREATE TABLE IF NOT EXISTS db_modules (
+  db_id INTEGER NOT NULL REFERENCES dbs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL DEFAULT 0,
+  view TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(db_id, name)
+);
 "#;
 
 /// Ouvre (ou crée) la base. Avant toute migration d'une base existante, une copie

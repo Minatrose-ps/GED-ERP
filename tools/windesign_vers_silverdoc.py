@@ -121,7 +121,15 @@ for d, _ in sorted(diags.items()):
     fam = max((f for f in FAM if d.startswith(f[0])), key=lambda f: len(f[0]), default=None)
     pal = fam[1] if fam else ['#64748b']
     colors[d] = pal[used[fam[0] if fam else ''] % len(pal)]; used[fam[0] if fam else ''] += 1
-modules = [{'name': d, 'color': colors[d]} for d in sorted(diags)]
+# Ordre des modules : celui de l'arborescence de la documentation (wd_tree.htm), sinon alphabétique
+order = []
+for tree in glob.glob(os.path.join(D, '..', '*', 'wd_tree.htm')) + glob.glob(os.path.join(D, 'wd_tree.htm')):
+    for m in re.findall(r'm_mlr\.gif" alt="([^"]+)"', open(tree, encoding='latin1').read()):
+        m = m.strip()
+        if m in diags and m not in order: order.append(m)
+order += sorted(d for d in diags if d not in order)
+log('ordre des modules', 'arborescence' if len(order) and order != sorted(diags) else 'alphabétique')
+modules = [{'name': d, 'color': colors[d]} for d in order]
 tables = []; inferred = []; skipped = []
 for name in sorted(T):
     t = T[name]
@@ -154,7 +162,7 @@ for name in sorted(T):
     others = t['diagrams'][1:]
     desc = clean_notes(t['notes'], name)
     if others: desc = (desc + '\nAussi dans : ' + ', '.join(others)).strip()
-    tables.append({'name': name, 'module': t['diagrams'][0] if t['diagrams'] else '', 'label': clean_alias(t['alias'], name), 'description': desc, 'columns': cols, 'foreign_keys': fks})
+    tables.append({'name': name, 'module': t['diagrams'][0] if t['diagrams'] else '', 'label': clean_alias(t['alias'], name), 'description': desc, 'columns': cols, 'foreign_keys': fks, **({'also_in': others} if others else {})})
 out = {'format': 'silverdoc-schema/1',
        'database': {'name': 'SILVERCS', 'engine': "Modèle Win'Design (SILVER-CS V3 Net)",
                     'description': "Base SilverCS complète, importée depuis la documentation d'analyse Win'Design « SILVER-CS V3 Net ». Types : A = alphanumérique, N = numérique, DEC = décimal (longueur, décimales), D = date, BOO = booléen."},
