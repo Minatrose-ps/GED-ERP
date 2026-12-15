@@ -91,15 +91,72 @@ fn gh_err(status: reqwest::StatusCode, has_token: bool) -> crate::api::AppError 
     })
 }
 
+/// Requête GET vers GitHub. 1) client intégré (proxy système pris en compte), 2 essais ;
+/// 2) sous Windows, si le réseau ne répond pas (proxy d'entreprise, PAC, authentification),
+/// nouvel essai par PowerShell, qui passe par le proxy et l'identité Windows du poste.
+async fn fetch(url: &str, accept: &str, token: &str) -> R<(u16, Vec<u8>)> {
+    let mut last = String::new();
+    for attempt in 0..2 {
+        match auth(client()?.get(url), token).header("Accept", accept).send().await {
+            Ok(r) => {
+                let st = r.status().as_u16();
+                return Ok((st, r.bytes().await.map(|b| b.to_vec()).unwrap_or_default()));
+            }
+            Err(e) => {
+                last = chain(&e);
+                crate::say!("Mise à jour : essai {} échoué ({last})", attempt + 1);
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let (u, a, t) = (url.to_string(), accept.to_string(), token.to_string());
+        match tokio::task::spawn_blocking(move || fetch_powershell(&u, &a, &t)).await {
+            Ok(Ok(r)) => return Ok(r),
+            Ok(Err(e)) => { crate::say!("Mise à jour : essai par PowerShell échoué ({e})"); last = format!("{last} ; via le proxy Windows : {e}"); }
+            Err(e) => last = format!("{last} ; {e}"),
+        }
+    }
+    Err(bad(format!("Impossible de joindre GitHub depuis ce poste (réseau d'entreprise, proxy ou pare-feu ?). Installez la nouvelle version à la main avec SilverDoc-setup.exe (ou SilverDoc-macos.dmg) : vos données sont conservées. Détail : {last}")))
+}
+
+#[cfg(windows)]
+fn fetch_powershell(url: &str, accept: &str, token: &str) -> Result<(u16, Vec<u8>), String> {
+    use std::os::windows::process::CommandExt;
+    const SCRIPT: &str = r#"$ErrorActionPreference='Stop'
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$p=[Net.WebRequest]::DefaultWebProxy; if($p){$p.Credentials=[Net.CredentialCache]::DefaultNetworkCredentials}
+function Req($u,$withAuth){ $r=[Net.HttpWebRequest]::Create($u); $r.AllowAutoRedirect=$false; $r.UserAgent='SilverDoc'; $r.Accept=$env:SD_ACCEPT; $r.Timeout=300000
+  if($withAuth -and $env:SD_TOKEN){ $r.Headers.Add('Authorization','Bearer '+$env:SD_TOKEN); $r.Headers.Add('X-GitHub-Api-Version','2022-11-28') }
+  try { return $r.GetResponse() } catch [Net.WebException] { if($_.Exception.Response){ return $_.Exception.Response } else { throw } } }
+$resp=Req $env:SD_URL $true; $code=[int]$resp.StatusCode
+if($code -ge 300 -and $code -lt 400){ $loc=$resp.Headers['Location']; $resp.Close(); $resp=Req $loc $false; $code=[int]$resp.StatusCode }
+$s=$resp.GetResponseStream(); $f=[IO.File]::Create($env:SD_OUT); $s.CopyTo($f); $f.Close(); $resp.Close()
+Write-Output "HTTP=$code""#;
+    let out = std::env::temp_dir().join(format!("silverdoc-dl-{}.bin", std::process::id()));
+    let res = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .env("SD_URL", url).env("SD_ACCEPT", accept).env("SD_TOKEN", token).env("SD_OUT", &out)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| format!("PowerShell introuvable : {e}"))?;
+    let stdout = String::from_utf8_lossy(&res.stdout).to_string();
+    let code = stdout.lines().find_map(|l| l.trim().strip_prefix("HTTP=").and_then(|c| c.parse::<u16>().ok()));
+    let body = std::fs::read(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    match code {
+        Some(c) => Ok((c, body)),
+        None => Err(String::from_utf8_lossy(&res.stderr).lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join(" ")),
+    }
+}
+
 /// Lit la Release « latest » : numéro de compilation publié et identifiant du zip de cette plateforme.
 async fn latest(repo: &str, token: &str) -> R<(Value, u64)> {
     let plat = platform().ok_or_else(|| bad("Mise à jour automatique disponible sur Mac et Windows uniquement."))?;
-    let cl = client()?;
-    let r = auth(cl.get(format!("https://api.github.com/repos/{repo}/releases/tags/latest")), token)
-        .header("Accept", "application/vnd.github+json").send().await
-        .map_err(|e| bad(format!("Impossible de joindre GitHub : {}", chain(&e))))?;
-    if !r.status().is_success() { return Err(gh_err(r.status(), !token.is_empty())); }
-    let rel: Value = r.json().await?;
+    let (st, body) = fetch(&format!("https://api.github.com/repos/{repo}/releases/tags/latest"), "application/vnd.github+json", token).await?;
+    if !(200..300).contains(&st) { return Err(gh_err(reqwest::StatusCode::from_u16(st).unwrap_or(reqwest::StatusCode::BAD_GATEWAY), !token.is_empty())); }
+    let rel: Value = serde_json::from_slice(&body).map_err(|e| bad(format!("Réponse GitHub illisible : {e}")))?;
     let assets = rel["assets"].as_array().cloned().unwrap_or_default();
     let find = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["id"].as_u64());
     let zip_id = find(&format!("SilverDoc-{plat}.zip")).ok_or_else(|| bad(format!("La Release ne contient pas SilverDoc-{plat}.zip.")))?;
@@ -112,11 +169,9 @@ async fn latest(repo: &str, token: &str) -> R<(Value, u64)> {
 
 async fn download(repo: &str, token: &str, asset: u64) -> R<Vec<u8>> {
     // GitHub redirige vers un stockage externe ; reqwest retire l'en-tête Authorization en changeant d'hôte.
-    let r = auth(client()?.get(format!("https://api.github.com/repos/{repo}/releases/assets/{asset}")), token)
-        .header("Accept", "application/octet-stream").send().await
-        .map_err(|e| bad(format!("Téléchargement impossible : {}", chain(&e))))?;
-    if !r.status().is_success() { return Err(gh_err(r.status(), !token.is_empty())); }
-    Ok(r.bytes().await?.to_vec())
+    let (st, body) = fetch(&format!("https://api.github.com/repos/{repo}/releases/assets/{asset}"), "application/octet-stream", token).await?;
+    if !(200..300).contains(&st) { return Err(gh_err(reqwest::StatusCode::from_u16(st).unwrap_or(reqwest::StatusCode::BAD_GATEWAY), !token.is_empty())); }
+    Ok(body)
 }
 
 async fn check(State(s): State<AppState>) -> R<Json<Value>> {
