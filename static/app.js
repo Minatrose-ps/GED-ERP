@@ -19,7 +19,35 @@ async function loadTree() {
   state.tree = state.space ? await api(`/api/spaces/${state.space}/tree`) : [];
   renderTree();
 }
+// ---------- Personnalisation du menu (propre à chaque poste) ----------
+const MENU_DEFAULT = { code: "below", dot: true, wrap: false, size: "normal", add: true };
+function menuPrefs() { return { ...MENU_DEFAULT, ...JSON.parse(localStorage.getItem("menuPrefs") || "{}") }; }
+function resetSideWidth() { localStorage.setItem("sideWidth", "0"); applyMenuPrefs(); }
+function applyMenuPrefs() {
+  const m = menuPrefs(), sb = $("#sidebar");
+  sb.classList.toggle("m-wrap", !!m.wrap); sb.classList.toggle("m-nodot", !m.dot); sb.classList.toggle("m-noadd", !m.add);
+  sb.classList.toggle("m-compact", m.size === "compact"); sb.classList.toggle("m-large", m.size === "large");
+  const w = +localStorage.getItem("sideWidth");
+  sb.style.width = w ? `${Math.min(700, Math.max(200, w))}px` : "";
+}
+// Bord du menu : glisser pour l'élargir ou le rétrécir, double-clic pour revenir à la largeur d'origine
+(function sideResizer() {
+  const sb = $("#sidebar"), gr = h(`<div class="side-resizer" title="Glisser pour élargir ou rétrécir le menu (double-clic : largeur d'origine)"></div>`);
+  sb.appendChild(gr);
+  gr.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = sb.getBoundingClientRect().width;
+    document.body.classList.add("resizing");
+    const move = (ev) => { const w = Math.min(700, Math.max(200, w0 + ev.clientX - x0)); sb.style.width = w + "px"; localStorage.setItem("sideWidth", Math.round(w)); };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); document.body.classList.remove("resizing"); };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  });
+  gr.ondblclick = resetSideWidth;
+})();
+applyMenuPrefs();
+
 function renderTree() {
+  const mp = menuPrefs();
   const filter = $("#tree-filter").value.trim().toLowerCase();
   const byParent = {};
   state.tree.forEach((p) => (byParent[p.parent_id ?? 0] ||= []).push(p));
@@ -31,7 +59,7 @@ function renderTree() {
       const open = filter || !state.collapsed.has(p.id);
       const it = h(`<div class="tree-item ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="${esc(KINDS[p.kind] || "")}${p.code ? " " + esc(p.code) : ""}">
         <span class="tw">${kids.length ? (open ? "▼" : "▶") : ""}</span><span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>
-        <span class="t">${esc(p.title)}</span>${p.code ? `<small class="mono" style="color:var(--muted);font-size:11px">${esc(p.code)}</small>` : ""}
+        <span class="t ${p.code && mp.code === "below" ? "two" : ""}"><span class="tt">${esc(p.title)}</span>${p.code && mp.code === "below" ? `<small class="code mono">${esc(p.code)}</small>` : ""}</span>${p.code && mp.code === "side" ? `<small class="code mono">${esc(p.code)}</small>` : ""}
         <button class="btn sm ghost add" title="Ajouter une sous-page">+</button></div>`);
       $(".tw", it).onclick = (e) => { e.stopPropagation(); state.collapsed.has(p.id) ? state.collapsed.delete(p.id) : state.collapsed.add(p.id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
       $(".add", it).onclick = (e) => { e.stopPropagation(); newPageDialog({ parent_id: p.id }); };
@@ -250,7 +278,7 @@ async function settingsDialog() {
         <h4>Pied de page</h4>${cell("footer", 0, "Gauche")}${cell("footer", 1, "Centre")}${cell("footer", 2, "Droite")}</div>
       <label class="lbl">Variables (cliquez pour l'insérer dans la case active)</label>
       <div class="chips">${variables.map((v) => `<button class="btn sm" data-v="${v.key}" title="${esc(v.label)}"><code>{${v.key}}</code> ${esc(v.label)}</button>`).join("")}</div></details>`,
-    footer: `<button class="btn ghost" data-reset>Textes par défaut</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+    footer: `<button class="btn ghost" data-reset>Textes par défaut</button><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
   let active = $("[data-c]", m.el);
   $$("[data-c]", m.el).forEach((t) => (t.onfocus = () => (active = t)));
@@ -284,9 +312,35 @@ async function settingsDialog() {
   $("[data-reset]", m.el).onclick = async () => { const d = (await api("/api/settings/cartouche")).default; $$("[data-c]", m.el).forEach((t) => (t.value = d[t.dataset.c][+t.dataset.i])); preview(); };
   $("[data-ok]", m.el).onclick = async () => { const c = collect(); await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Cartouche enregistré"); };
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
+  $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
   renderLogo(); preview();
 }
 $("#settings").onclick = settingsDialog;
+
+function menuDialog() {
+  const m0 = menuPrefs();
+  const opt = (k, v, label) => `<label class="mp-opt"><input type="radio" name="${k}" value="${v}" ${String(m0[k]) === v ? "checked" : ""}> ${label}</label>`;
+  const chk = (k, label) => `<label class="mp-opt"><input type="checkbox" data-k="${k}" ${m0[k] ? "checked" : ""}> ${label}</label>`;
+  const m = modal({
+    title: "Réglages : menu de la documentation",
+    body: `<p style="margin-top:0;color:var(--muted)">Ces réglages sont propres à ce poste et s'appliquent tout de suite.</p>
+      <label class="lbl">Nom du programme (code)</label><div class="mp-row">${opt("code", "below", "En petit sous le titre")}${opt("code", "side", "À droite du titre")}${opt("code", "hide", "Masqué")}</div>
+      <label class="lbl">Titres longs</label><div class="mp-row">${opt("wrap", "false", "Coupés avec « … »")}${opt("wrap", "true", "Sur plusieurs lignes")}</div>
+      <label class="lbl">Taille du texte</label><div class="mp-row">${opt("size", "compact", "Compacte")}${opt("size", "normal", "Normale")}${opt("size", "large", "Grande")}</div>
+      <label class="lbl">Affichage</label><div class="mp-row">${chk("dot", "Pastille de couleur du type de page")}${chk("add", "Bouton « + » de sous-page au survol")}</div>
+      <label class="lbl">Largeur du menu</label><div class="mp-row"><span style="color:var(--muted);font-size:13px">Glissez le bord droit du menu pour l'élargir ou le rétrécir.</span><button class="btn sm" data-w>Largeur d'origine</button></div>`,
+    footer: `<button class="btn ghost" data-def>Valeurs par défaut</button><span class="grow"></span><button class="btn primary" data-ok>Fermer</button>`,
+  });
+  const save = () => {
+    const v = { code: $("input[name=code]:checked", m.el).value, wrap: $("input[name=wrap]:checked", m.el).value === "true", size: $("input[name=size]:checked", m.el).value };
+    $$("[data-k]", m.el).forEach((c) => (v[c.dataset.k] = c.checked));
+    localStorage.setItem("menuPrefs", JSON.stringify(v)); applyMenuPrefs(); renderTree();
+  };
+  $$("input", m.el).forEach((i) => (i.onchange = save));
+  $("[data-w]", m.el).onclick = resetSideWidth;
+  $("[data-def]", m.el).onclick = () => { localStorage.setItem("menuPrefs", "{}"); resetSideWidth(); renderTree(); m.close(); menuDialog(); };
+  $("[data-ok]", m.el).onclick = () => m.close();
+}
 
 // ---------- Vie de l'application : signe de vie et fermeture ----------
 let closedEl = null;

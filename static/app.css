@@ -794,3 +794,25 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .tcard .ext-tag.via { color: #4338ca; }
 .ov-tile.newc { border-style: dashed; border-top-style: solid; background: rgba(255, 255, 255, .6); color: var(--accent); }
 .ov-tile.newc b { color: var(--accent); }
+
+/* Menu de la documentation : nom du programme sous le titre, réglages, largeur */
+#sidebar { position: relative; flex: none; }
+.side-resizer { position: absolute; top: 0; right: 0; width: 10px; height: 100%; cursor: col-resize; z-index: 20; }
+.side-resizer::after { content: ""; position: absolute; right: 2px; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: transparent; transition: background .15s; }
+.side-resizer:hover::after, body.resizing .side-resizer::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe { pointer-events: none; }
+.tree-item .t.two { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.tree-item .t .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-item small.code { color: var(--muted); font-size: 10.5px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-item .t.two small.code { margin-top: 1px; }
+#sidebar.m-wrap .tree-item .t, #sidebar.m-wrap .tree-item .t .tt { white-space: normal; overflow: visible; }
+#sidebar.m-wrap .tree-item { align-items: flex-start; }
+#sidebar.m-wrap .tree-item .tw, #sidebar.m-wrap .tree-item .kdot { margin-top: 6px; }
+#sidebar.m-nodot .tree-item .kdot { display: none; }
+#sidebar.m-noadd .tree-item .add { display: none; }
+#sidebar.m-compact .tree-item { font-size: 13px; padding-top: 2px; padding-bottom: 2px; }
+#sidebar.m-large .tree-item { font-size: 15.5px; padding-top: 7px; padding-bottom: 7px; }
+#sidebar.m-large .tree-item small.code { font-size: 12px; }
+.mp-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 6px; }
+.mp-opt { font-size: 14px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
