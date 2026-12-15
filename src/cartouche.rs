@@ -27,6 +27,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/settings/cartouche", get(get_conf).put(put_conf))
         .route("/api/cartouche", get(resolved))
+        .route("/api/settings/diagram-themes", get(get_themes).put(put_themes))
 }
 
 pub fn default_conf() -> Value {
@@ -64,6 +65,30 @@ async fn put_conf(State(s): State<AppState>, Json(b): Json<Value>) -> R<Json<Val
     }
     let c = s.db.lock().unwrap();
     c.execute("INSERT INTO settings(key, value) VALUES ('cartouche', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [b.to_string()])?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Thèmes de schémas enregistrés (« Mes thèmes ») et thème par défaut des nouveaux schémas.
+async fn get_themes(State(s): State<AppState>) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    let v = c
+        .query_row("SELECT value FROM settings WHERE key='diagram_themes'", [], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({"themes": [], "default": null}));
+    Ok(Json(v))
+}
+
+async fn put_themes(State(s): State<AppState>, Json(b): Json<Value>) -> R<Json<Value>> {
+    if !b.get("themes").is_some_and(Value::is_array) {
+        return Err(bad("Format attendu : {themes: [...], default}"));
+    }
+    let txt = b.to_string();
+    if txt.len() > 512 * 1024 {
+        return Err(bad("Trop de thèmes enregistrés"));
+    }
+    let c = s.db.lock().unwrap();
+    c.execute("INSERT INTO settings(key, value) VALUES ('diagram_themes', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [txt])?;
     Ok(Json(json!({"ok": true})))
 }
 

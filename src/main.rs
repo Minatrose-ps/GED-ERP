@@ -66,6 +66,7 @@ pub fn app(state: api::AppState) -> Router {
         .route("/util.js", asset!("static/util.js", "text/javascript; charset=utf-8"))
         .route("/schema.js", asset!("static/schema.js", "text/javascript; charset=utf-8"))
         .route("/diagram.js", asset!("static/diagram.js", "text/javascript; charset=utf-8"))
+        .route("/diagram-icons.js", asset!("static/diagram-icons.js", "text/javascript; charset=utf-8"))
         .route("/docs/notice-copilot-schema.md", asset!("docs/notice-copilot-schema.md", "text/markdown; charset=utf-8"))
         .route("/docs/notice-copilot-pages.md", asset!("docs/notice-copilot-pages.md", "text/markdown; charset=utf-8"))
         .route("/docs/exemple-schema.json", asset!("docs/exemple-schema.json", "application/json"))
