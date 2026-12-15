@@ -735,3 +735,11 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .cp-verre .cp-head { background: linear-gradient(90deg, #e6efff, #f1ecff 55%, #e3f7f7); border-radius: 8px; padding: 7px 10px; margin-top: 18px; align-items: center; }
 .cp-verre .cp-foot { background: #f3f6fb; border-radius: 8px; padding: 6px 10px; align-items: center; }
 .cp-verre .cp-foot .cp-r { color: #24375a; font-weight: 700; }
+.pathbox .via { font: 12px var(--mono, ui-monospace, monospace); color: var(--muted); margin-top: 3px; }
+/* Schéma : mise en évidence d'un chemin (une seule classe sur le plan) et allègement des grands schémas */
+.haspath .tcard:not(.path) { opacity: .14; }
+.haspath .links path:not(.hl) { opacity: .08; }
+.big .tcard { transition: none; }
+.big .links path { transition: none; }
+.mod-title { position: absolute; font: 800 44px var(--font); letter-spacing: -.02em; white-space: nowrap; pointer-events: none; opacity: .85; }
+.mod-title small { font-size: 24px; font-weight: 600; color: #94a3b8; }

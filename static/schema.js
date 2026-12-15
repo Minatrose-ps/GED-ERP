@@ -160,7 +160,9 @@ export async function renderSchema(main, dbId, params) {
     const adj = new Map(S.tables.map((t) => [t.name.toUpperCase(), new Set()]));
     S.relations.forEach((r) => { adj.get(r.from_table.toUpperCase())?.add(r.to_table.toUpperCase()); adj.get(r.to_table.toUpperCase())?.add(r.from_table.toUpperCase()); });
     let x0 = 0, y0 = 0, rowH = 0;
-    const MAX_W = 2000;
+    // Blocs par module à peu près carrés, rangés en lignes : le plan reste lisible même avec des centaines de tables
+    const area = (ts) => ts.reduce((a, t) => a + (CARD_W + 70) * (cardHeight(t) + 50), 0);
+    const MAX_W = Math.max(2000, Math.sqrt(area(S.tables)) * 1.5);
     for (const m of mods) {
       // Ordre : parcours en largeur depuis la table la plus connectée, pour garder les tables liées côte à côte
       const ts = S.tables.filter((t) => (t.module || "") === m);
@@ -170,9 +172,9 @@ export async function renderSchema(main, dbId, params) {
         const q = [start]; left.delete(start);
         while (q.length) { const n = q.shift(); order.push(T.get(n)); for (const nb of adj.get(n)) if (left.has(nb)) { left.delete(nb); q.push(nb); } }
       }
-      const ncol = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(order.length))));
+      const ncol = Math.max(1, Math.min(order.length, Math.round(Math.sqrt(area(order) * 1.3) / (CARD_W + 70))));
       const w = ncol * (CARD_W + 70);
-      if (x0 > 0 && x0 + w > MAX_W) { x0 = 0; y0 += rowH + 90; rowH = 0; }
+      if (x0 > 0 && x0 + w > MAX_W) { x0 = 0; y0 += rowH + 150; rowH = 0; }
       const colH = new Array(ncol).fill(y0);
       order.forEach((t) => {
         const c = colH.indexOf(Math.min(...colH));
@@ -214,7 +216,19 @@ export async function renderSchema(main, dbId, params) {
       bindCard(el, t);
       world.appendChild(el); cards.set(t.name.toUpperCase(), el);
     }
-    drawLinks(); applyHighlight();
+    drawModuleTitles(); drawLinks(); applyHighlight();
+  }
+  // Titre de chaque module au-dessus de son groupe de tables (repère sur les grands schémas)
+  function drawModuleTitles() {
+    $$(".mod-title", world).forEach((e) => e.remove());
+    const groups = new Map();
+    for (const t of S.tables) {
+      if (isHidden(t) || !t.module) continue;
+      const g = groups.get(t.module) || { x: Infinity, y: Infinity, color: t.color, n: 0 };
+      g.x = Math.min(g.x, t.x); g.y = Math.min(g.y, t.y); g.n++; groups.set(t.module, g);
+    }
+    if (groups.size < 2) return;
+    groups.forEach((g, m) => world.appendChild(h(`<div class="mod-title" style="left:${g.x}px;top:${g.y - 74}px;color:${esc(g.color || "#475569")}">${esc(m)} <small>${g.n}</small></div>`)));
   }
   function colY(t, colName) {
     const cols = visibleCols(t), i = cols.findIndex((c) => c.name.toUpperCase() === colName.toUpperCase());
@@ -244,34 +258,34 @@ export async function renderSchema(main, dbId, params) {
       out += `<path data-r="${i}" class="${r.kind === "logique" ? "logique" : ""}" d="${g.path}"/><path data-r="${i}" class="crow" d="${crow} ${bar}"/>`;
     });
     svg.innerHTML = out;
+    linkEls = new Map();
+    svg.querySelectorAll("path").forEach((el) => { const i = +el.dataset.r; if (!linkEls.has(i)) linkEls.set(i, []); linkEls.get(i).push(el); });
+    world.classList.toggle("big", S.tables.length > 200);
   }
+  let linkEls = new Map();
   function applyView() {
     world.style.transform = `translate(${view.tx}px,${view.ty}px) scale(${view.k})`;
     $("[data-zl]", main).textContent = `${Math.round(view.k * 100)} %`;
     localStorage.setItem(`view-${dbId}`, JSON.stringify(view));
   }
+  // Mise en évidence : on ne touche qu'aux éléments qui changent (indispensable avec des centaines de tables)
+  let hlCards = [], hlColEls = [], hlLinkEls = [];
   function applyHighlight() {
     const p = paths[pathIdx];
     const pathTables = new Set(p ? p.nodes : []), pathRels = new Set(p ? p.rels : []);
-    const neighRels = new Set(), neighTables = new Set();
-    if (!p && sel) {
-      S.relations.forEach((r, i) => { if (r.from_table.toUpperCase() === sel || r.to_table.toUpperCase() === sel) { neighRels.add(i); neighTables.add(r.from_table.toUpperCase()); neighTables.add(r.to_table.toUpperCase()); } });
-    }
-    const hlCols = new Set();
+    const neighRels = new Set();
+    if (!p && sel) S.relations.forEach((r, i) => { if (r.from_table.toUpperCase() === sel || r.to_table.toUpperCase() === sel) neighRels.add(i); });
     const relsOn = p ? pathRels : neighRels;
-    relsOn.forEach((i) => { const r = S.relations[i]; r.from_columns.forEach((c) => hlCols.add(`${r.from_table}.${c}`.toUpperCase())); r.to_columns.forEach((c) => hlCols.add(`${r.to_table}.${c}`.toUpperCase())); });
-    if (hlCol) hlCols.add(hlCol);
-    cards.forEach((el, name) => {
-      el.classList.toggle("sel", name === sel && !p);
-      el.classList.toggle("path", pathTables.has(name));
-      el.classList.toggle("dim", p ? !pathTables.has(name) : false);
-      $$(".c", el).forEach((c) => c.classList.toggle("hl", hlCols.has(`${name}.${c.dataset.col}`)));
-    });
-    $$("path", svg).forEach((el) => {
-      const i = +el.dataset.r;
-      el.classList.toggle("hl", relsOn.has(i));
-      el.classList.toggle("dim", !!p && !pathRels.has(i));
-    });
+    hlCards.forEach((el) => el.classList.remove("sel", "path")); hlColEls.forEach((el) => el.classList.remove("hl")); hlLinkEls.forEach((el) => el.classList.remove("hl"));
+    hlCards = []; hlColEls = []; hlLinkEls = [];
+    world.classList.toggle("haspath", !!p);
+    const mark = (name, cls) => { const el = cards.get(name); if (el) { el.classList.add(cls); hlCards.push(el); } };
+    if (p) pathTables.forEach((n) => mark(n, "path")); else if (sel) mark(sel, "sel");
+    const hlCols = new Map();
+    const addCol = (t, c) => { const k = t.toUpperCase(); if (!hlCols.has(k)) hlCols.set(k, new Set()); hlCols.get(k).add(c.toUpperCase()); };
+    relsOn.forEach((i) => { const r = S.relations[i]; r.from_columns.forEach((c) => addCol(r.from_table, c)); r.to_columns.forEach((c) => addCol(r.to_table, c)); (linkEls.get(i) || []).forEach((el) => { el.classList.add("hl"); hlLinkEls.push(el); }); });
+    if (hlCol) { const [t, ...c] = hlCol.split("."); addCol(t, c.join(".")); }
+    hlCols.forEach((cols, t) => { const el = cards.get(t); if (!el) return; $$(".c", el).forEach((c) => { if (cols.has(c.dataset.col)) { c.classList.add("hl"); hlColEls.push(c); } }); });
   }
 
   // ---------- Interactions ----------
@@ -289,7 +303,7 @@ export async function renderSchema(main, dbId, params) {
         el.style.left = t.x + "px"; el.style.top = t.y + "px";
         drawLinks(); applyHighlight();
       };
-      const up = (ev) => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); if (moved) saveLayout(); else clickTable(name, ev); };
+      const up = (ev) => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); if (moved) { saveLayout(); drawModuleTitles(); } else clickTable(name, ev); };
       document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
     });
     el.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -333,11 +347,11 @@ export async function renderSchema(main, dbId, params) {
     e.preventDefault();
     closeColumn();
     const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-    const k = Math.min(2.5, Math.max(0.1, view.k * Math.exp(-e.deltaY * 0.0015)));
+    const k = Math.min(2.5, Math.max(0.04, view.k * Math.exp(-e.deltaY * 0.0015)));
     view.tx = mx - ((mx - view.tx) * k) / view.k; view.ty = my - ((my - view.ty) * k) / view.k; view.k = k;
     applyView();
   }, { passive: false });
-  const zoomBy = (f) => { const r = canvas.getBoundingClientRect(), mx = r.width / 2, my = r.height / 2, k = Math.min(2.5, Math.max(0.1, view.k * f)); view.tx = mx - ((mx - view.tx) * k) / view.k; view.ty = my - ((my - view.ty) * k) / view.k; view.k = k; applyView(); };
+  const zoomBy = (f) => { const r = canvas.getBoundingClientRect(), mx = r.width / 2, my = r.height / 2, k = Math.min(2.5, Math.max(0.04, view.k * f)); view.tx = mx - ((mx - view.tx) * k) / view.k; view.ty = my - ((my - view.ty) * k) / view.k; view.k = k; applyView(); };
   $("[data-zi]", main).onclick = () => zoomBy(1.2);
   $("[data-zo]", main).onclick = () => zoomBy(1 / 1.2);
   function fit(names) {
@@ -347,7 +361,7 @@ export async function renderSchema(main, dbId, params) {
     const x1 = Math.max(...ts.map((t) => t.x + CARD_W)), y1 = Math.max(...ts.map((t) => t.y + cardHeight(t)));
     const r = canvas.getBoundingClientRect(), pad = 60;
     const reserve = paths.length && names ? 470 : 0;
-    view.k = Math.min(1.3, Math.max(0.1, Math.min((r.width - reserve - pad * 2) / (x1 - x0), (r.height - pad * 2) / (y1 - y0))));
+    view.k = Math.min(1.3, Math.max(0.04, Math.min((r.width - reserve - pad * 2) / (x1 - x0), (r.height - pad * 2) / (y1 - y0))));
     view.tx = reserve + pad + ((r.width - reserve - pad * 2) - (x1 - x0) * view.k) / 2 - x0 * view.k;
     view.ty = pad + ((r.height - pad * 2) - (y1 - y0) * view.k) / 2 - y0 * view.k;
     applyView();
@@ -438,6 +452,7 @@ export async function renderSchema(main, dbId, params) {
       pb.innerHTML = paths.map((p, i) => `<div class="pth ${i === pathIdx ? "on" : ""}" data-i="${i}">
         <div class="chain">${i === 0 ? "⭐ " : ""}${p.nodes.map((n) => `<span class="mono">${esc(n)}</span>`).join(" → ")} <small style="color:var(--muted);font-weight:400">(${p.rels.length} jointure${p.rels.length > 1 ? "s" : ""})</small></div>
         ${p.pivots.length ? `<div style="font-size:12px;color:#b45309;margin-top:3px">⚠ Rapprochement via une table commune (${p.pivots.map(esc).join(", ")}) : les lignes sont reliées par une valeur partagée, pas par un lien direct. Vérifiez que c'est bien ce que vous cherchez.</div>` : ""}
+        ${i !== pathIdx ? (() => { const ref = new Set(joinLines(paths[pathIdx])), diff = joinLines(p).filter((l) => !ref.has(l)); return diff.length && diff.length < p.rels.length + 1 ? `<div class="via">via ${diff.map(esc).join(" · ")}</div>` : ""; })() : ""}
         ${i === pathIdx ? `<div class="joins">${joinLines(p).map(esc).join("<br>")}</div><pre>${esc(joinSql(p))}</pre>
           <div style="margin-top:6px;font-size:12.5px;color:var(--ink-2)">Crystal Reports : <i>Base de données › Expert base de données › Liens</i>, ajoutez ${p.nodes.map(esc).join(", ")} et reliez les champs ci-dessus (jointure interne par défaut, externe gauche si la ligne liée peut manquer).</div>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-copy>Copier le SQL</button><button class="btn sm" data-fitp>Cadrer</button></div>` : ""}</div>`).join("");
