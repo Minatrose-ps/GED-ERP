@@ -558,7 +558,7 @@ async function viewImport(kind) {
     <div data-box></div></div>`;
   const box = $("[data-box]", main);
   if (kind === "db") return renderDbImport(box);
-  box.innerHTML = `<p style="color:var(--muted);margin-top:0">1. Donnez la notice à Copilot avec vos sources (code, écrans, explications). 2. Il produit un fichier JSON. 3. Déposez-le ici : les pages sont créées ou mises à jour automatiquement. Une page déjà existante (même type + code) est mise à jour <b>sans perdre</b> ses captures ni les zones déjà dessinées.</p>
+  box.innerHTML = `<p style="color:var(--muted);margin-top:0">1. Donnez la notice à Copilot avec vos sources (code, écrans, explications). 2. Il produit un fichier JSON. 3. Déposez-le ici : les pages sont créées ou mises à jour. Une page existante n'est mise à jour que si c'est <b>la même page</b> (même type, même code <b>et même titre</b>) : un code partagé, comme les onglets d'un écran, crée une nouvelle page sans rien écraser. Toute mise à jour est signalée et demandée avant l'import, et une sauvegarde de la base est faite à chaque import.</p>
     <div class="page-actions"><a class="btn" href="/docs/notice-copilot-pages.md" download>📄 Télécharger la notice Copilot (pages)</a><a class="btn ghost" href="/docs/exemple-pages.json" download>Exemple de fichier</a></div>
     <div class="ed-section">
       <div class="step"><i>1</i>Choisissez le fichier JSON produit par Copilot</div><div data-drop></div>
@@ -570,15 +570,33 @@ async function viewImport(kind) {
       <div data-report class="report" style="margin-top:12px"></div></div>`;
   const ta = $("[data-json]", box);
   $("[data-drop]", box).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; run(true); }));
+  const actionLi = (a) => {
+    const upd = a.action === "mise à jour";
+    return `<li class="${upd ? "act-upd" : a.action === "création" ? "act-new" : ""}">${upd ? "✏️ <b>Mise à jour de la page existante</b>" : a.action === "création" ? "➕ Nouvelle page" : esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}${upd && a.old_title && a.old_title !== a.title ? ` <span class="warn-inline">(renommée, titre actuel : « ${esc(a.old_title)} »)</span>` : ""}${upd && a.page_id ? ` <a href="#/page/${a.page_id}" target="_blank">voir</a>` : ""}</li>`;
+  };
+  const report = (r, dry) => {
+    const upd = r.actions.filter((a) => a.action === "mise à jour").length;
+    $("[data-report]", box).innerHTML = `<b>${dry ? "Aperçu (rien n'est encore enregistré)" : "Import terminé"}</b> — ${r.actions.length} action(s)${upd ? ` dont <b class="warn-inline">${upd} mise(s) à jour de pages existantes</b>` : ""}
+      <ul class="act-list">${r.actions.map(actionLi).join("")}</ul>
+      ${r.warnings.length ? `<ul class="warn-list">${r.warnings.map((w) => `<li>⚠ ${esc(w)}</li>`).join("")}</ul>` : ""}
+      ${!dry && r.backup ? `<p class="muted-s">Sauvegarde de la base faite juste avant l'import : <span class="mono">${esc(r.backup)}</span>. L'ancienne version de chaque page mise à jour est aussi dans son historique.</p>` : ""}`;
+  };
+  const call = (dry) => {
+    const sp = $("[data-space]", box).value;
+    return api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
+  };
   const run = async (dry) => {
     if (!ta.value.trim()) return toast("Choisissez d'abord un fichier", true);
-    const sp = $("[data-space]", box).value;
     try {
-      const r = await api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
-      $("[data-report]", box).innerHTML = `<b>${dry ? "Aperçu (rien n'est encore enregistré)" : "Import terminé"}</b> — ${r.actions.length} action(s)
-        <ul>${r.actions.map((a) => `<li>${esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}</li>`).join("")}</ul>
-        ${r.warnings.length ? `<ul class="warn-list">${r.warnings.map((w) => `<li>⚠ ${esc(w)}</li>`).join("")}</ul>` : ""}`;
-      if (!dry) { await loadSpaces(); await loadTree(); toast("Import terminé"); }
+      // Toujours un aperçu d'abord ; une mise à jour de page existante doit être confirmée
+      const pre = await call(true);
+      report(pre, true);
+      if (dry) return;
+      const upd = pre.actions.filter((a) => a.action === "mise à jour");
+      if (upd.length && !(await confirmBox(`Cet import va MODIFIER ${upd.length} page(s) existante(s) : ${upd.map((a) => `« ${a.old_title || a.title} »`).join(", ")}. Leur version actuelle restera dans l'historique. Continuer ?`, "Mettre à jour ces pages"))) return;
+      const r = await call(false);
+      report(r, false);
+      await loadSpaces(); await loadTree(); toast("Import terminé");
     } catch (e) { $("[data-report]", box).innerHTML = `<p style="color:#b91c1c">❌ ${esc(e.message)}</p>`; }
   };
   $("[data-preview]", box).onclick = () => run(true);

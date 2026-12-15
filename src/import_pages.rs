@@ -134,36 +134,20 @@ fn resolve_parent(c: &Connection, space: i64, parent: &str) -> rusqlite::Result<
     }
 }
 
-/// Page existante à mettre à jour. Plusieurs pages peuvent partager un code (onglets d'un même
-/// écran, ex. wdpram01 › Description, Poids & Statut…) : on cherche d'abord type + code + titre,
-/// puis type + code en écartant la page parente et ses autres sous-pages (ce sont d'autres onglets).
-fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str, parent: &str, pending: &[(i64, String)]) -> rusqlite::Result<Option<i64>> {
-    let pid = resolve_parent(c, space, parent)?;
+/// Page existante à mettre à jour. Règle de sécurité : une page n'est mise à jour que si c'est
+/// **la même** page : même type + même code + même titre (ou, sans code, même titre sous le même
+/// parent). Un code partagé (onglets d'un écran, ex. wdpram01) ne suffit jamais à écraser une
+/// autre page. Pour renommer une page par import, le fichier doit le dire : "replaces": "Titre actuel".
+fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str, parent: &str, replaces: &str) -> rusqlite::Result<Option<i64>> {
+    let wanted = if replaces.is_empty() { title } else { replaces };
     if !code.is_empty() {
-        if let Some(id) = c.query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE", params![kind, code, title], |r| r.get(0)).optional()? {
-            return Ok(Some(id));
-        }
-        let mut st = c.prepare("SELECT id, parent_id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE ORDER BY id")?;
-        let mut cands: Vec<(i64, Option<i64>)> = st.query_map(params![kind, code], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        // Pages créées plus haut dans ce même fichier : leur parent n'est rattaché qu'à la fin
-        for cd in cands.iter_mut() {
-            if let Some((_, par)) = pending.iter().find(|(id, _)| *id == cd.0) {
-                if !par.is_empty() && par.eq_ignore_ascii_case(parent) {
-                    cd.1 = pid;
-                }
-            }
-        }
-        let shares_code = pid.is_some_and(|p| cands.iter().any(|c| c.0 == p || c.1 == Some(p)));
-        if let Some((id, _)) = cands.iter().find(|(id, par)| !(shares_code && (Some(*id) == pid || *par == pid))) {
-            return Ok(Some(*id));
-        }
-        if shares_code {
-            return Ok(None);
-        }
+        return c
+            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE ORDER BY id", params![kind, code, wanted], |r| r.get(0))
+            .optional();
     }
-    match pid {
-        Some(p) => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND parent_id=?3", params![space, title, p], |r| r.get(0)).optional(),
-        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, title], |r| r.get(0)).optional(),
+    match resolve_parent(c, space, parent)? {
+        Some(p) => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND parent_id=?3", params![space, wanted, p], |r| r.get(0)).optional(),
+        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND kind=?3", params![space, wanted, kind], |r| r.get(0)).optional(),
     }
 }
 
@@ -202,7 +186,19 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 }
             };
             let code = st(p, "code");
-            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), &created)?;
+            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), st(p, "replaces"))?;
+            if existing.is_none() && !code.is_empty() {
+                let same: Vec<String> = c
+                    .prepare("SELECT title FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE")?
+                    .query_map(params![kind, code], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                if !same.is_empty() {
+                    warnings.push(format!("« {title} » : le code {code} est déjà utilisé par « {} » ; une nouvelle page est créée, aucune page existante n'est modifiée", same.join(" », « ")));
+                }
+                if !st(p, "replaces").is_empty() {
+                    warnings.push(format!("« {title} » : page à remplacer « {} » introuvable ; une nouvelle page est créée", st(p, "replaces")));
+                }
+            }
             let old_content = match existing {
                 Some(id) => page_row(c, id)?.map(|v| v["content"].clone()),
                 None => None,
@@ -235,8 +231,9 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             };
             let id = match existing {
                 Some(id) => {
+                    let old_title: String = c.query_row("SELECT title FROM pages WHERE id=?1", [id], |r| r.get(0))?;
                     write_page(c, id, &input)?;
-                    actions.push(json!({"action": "mise à jour", "title": title, "kind": kind, "code": code}));
+                    actions.push(json!({"action": "mise à jour", "title": title, "old_title": old_title, "page_id": id, "kind": kind, "code": code}));
                     id
                 }
                 None => {
@@ -274,7 +271,16 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
 async fn import(State(s): State<AppState>, Query(q): Query<Q>, headers: axum::http::HeaderMap, body: String) -> R<Json<Value>> {
     let data: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| bad(format!("JSON invalide : {e}")))?;
     let c = s.db.lock().unwrap();
-    Ok(Json(run_import(&c, &data, q.dry_run, q.space_id, &format!("{} (import)", user_of(&headers)).trim_start().to_string())?))
+    // Sauvegarde complète de la base avant tout import réel : on peut toujours revenir en arrière
+    let backup = if q.dry_run {
+        String::new()
+    } else {
+        let path: String = c.query_row("SELECT file FROM pragma_database_list WHERE name='main'", [], |r| r.get(0))?;
+        if path.is_empty() { String::new() } else { crate::db::backup(&c, &path, "avant-import").map_err(|e| bad(format!("Sauvegarde avant import impossible, rien n'a été importé : {e}")))? }
+    };
+    let mut r = run_import(&c, &data, q.dry_run, q.space_id, &format!("{} (import)", user_of(&headers)).trim_start().to_string())?;
+    r["backup"] = json!(backup);
+    Ok(Json(r))
 }
 
 #[cfg(test)]
@@ -347,9 +353,17 @@ mod tests {
         // ré-import : mise à jour de la même page
         let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [pg("Description", "Maintenance Produits")]}), false, None, "t").unwrap();
         assert_eq!(r["actions"][0]["action"], "mise à jour", "{r}");
-        // une page seule garde le comportement habituel : retrouvée par son code même si le titre change
+        // même code, titre différent : jamais d'écrasement, une nouvelle page est créée (avec un avertissement)
         run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "A", "type": "menu", "code": "M1", "markdown": "x"}]}), false, None, "t").unwrap();
-        let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "A renommé", "type": "menu", "code": "M1", "markdown": "x"}]}), false, None, "t").unwrap();
+        let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "A renommé", "type": "menu", "code": "M1", "markdown": "x"}]}), true, None, "t").unwrap();
+        assert_eq!(r["actions"][0]["action"], "création", "{r}");
+        assert_eq!(r["warnings"].as_array().unwrap().len(), 1, "{r}");
+        // renommage explicite : "replaces"
+        let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "A renommé", "replaces": "A", "type": "menu", "code": "M1", "markdown": "x"}]}), false, None, "t").unwrap();
         assert_eq!(r["actions"][0]["action"], "mise à jour", "{r}");
+        assert_eq!(r["actions"][0]["old_title"], "A", "{r}");
+        // la page parente qui partage le code n'est jamais touchée
+        let t: String = c.query_row("SELECT title FROM pages WHERE code='wdpram01' AND parent_id IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(t, "Maintenance Produits");
     }
 }

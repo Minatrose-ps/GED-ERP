@@ -80,11 +80,14 @@ pub fn backup(conn: &Connection, db_path: &str, reason: &str) -> anyhow::Result<
     let stamp: String = conn.query_row("SELECT strftime('%Y-%m-%d_%H-%M-%S','now','localtime')", [], |r| r.get(0))?;
     let file = dir.join(format!("silverdoc_{stamp}_{reason}.db"));
     conn.execute("VACUUM INTO ?1", [file.to_string_lossy().to_string()])?;
-    // Rotation : les sauvegardes « démarrage » au-delà de 20 sont supprimées (celles d'avant migration sont gardées).
-    let mut olds: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.path())
-        .filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_demarrage.db"))).collect();
-    olds.sort();
-    while olds.len() > 20 { let _ = std::fs::remove_file(olds.remove(0)); }
+    // Rotation : on garde les 20 dernières sauvegardes « démarrage » et les 20 dernières « avant-import »
+    // (celles d'avant migration ou mise à jour sont toutes gardées).
+    for kind in ["_demarrage.db", "_avant-import.db"] {
+        let mut olds: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.path())
+            .filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(kind))).collect();
+        olds.sort();
+        while olds.len() > 20 { let _ = std::fs::remove_file(olds.remove(0)); }
+    }
     Ok(file.display().to_string())
 }
 

@@ -95,8 +95,10 @@
 
 ## 5. Ce que fait l'import
 
-- Une page est **mise à jour** si une page de même `type` + `code` existe (ou, sans code, même titre dans l'espace) ; sinon elle est **créée**.
-- Plusieurs pages peuvent partager un `code` (ex. les onglets d'un écran : `wdpram01` › « Description », « Poids & Statut »…) : donne-leur le même `parent` et des titres différents. La page à mettre à jour est alors retrouvée par `type` + `code` + `title`.
+- Une page est **mise à jour** seulement si c'est **la même page** : même `type`, même `code` **et même `title`** (sans code : même titre sous le même `parent`). Sinon elle est **créée** : un import n'écrase jamais une autre page.
+- Plusieurs pages peuvent partager un `code` (ex. les onglets d'un écran : `wdpram01` › « Description », « Famille »…) : donne-leur le même `parent` et des titres différents.
+- Pour **renommer** une page par import, ajoute `"replaces": "Titre actuel"` : la page portant ce titre (même type et code) est mise à jour avec le nouveau titre.
+- Toute mise à jour de page existante est signalée dans l'aperçu et demande une confirmation ; une sauvegarde de la base est faite avant chaque import.
 - Lors d'une mise à jour, les **captures d'écran et les zones déjà dessinées sont conservées** : chaque champ retrouve sa zone grâce à son `name`.
 - L'ancienne version reste disponible dans l'historique de la page.
 - Une prévisualisation liste les créations, mises à jour et avertissements avant d'enregistrer.

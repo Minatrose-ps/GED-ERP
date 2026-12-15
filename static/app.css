@@ -816,3 +816,9 @@ body.resizing iframe { pointer-events: none; }
 #sidebar.m-large .tree-item small.code { font-size: 12px; }
 .mp-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 6px; }
 .mp-opt { font-size: 14px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+/* Import : aperçu des actions */
+.act-list li.act-upd { color: #b45309; }
+.act-list li.act-new { color: #166534; }
+.warn-inline { color: #b45309; }
+.report .muted-s { color: var(--muted); font-size: 13px; }
