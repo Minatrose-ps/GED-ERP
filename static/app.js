@@ -347,7 +347,11 @@ function pushNav() {
   const top = nav.stack[nav.stack.length - 1];
   if (top && top.hash.endsWith("/edit") && top.hash.slice(0, -5) === hash) nav.stack.pop();
   if (nav.going) { nav.going = false; } else if (nav.stack[nav.stack.length - 1]?.hash !== hash) { nav.stack.push({ hash, label: "" }); if (nav.stack.length > 50) nav.stack.shift(); }
-  if (/^#\/(page|space)\//.test(hash) && !hash.endsWith("/edit")) { localStorage.setItem("lastDoc", hash); }
+  docLink();
+}
+/** « Documentation » ramène à la dernière page de doc vue (jamais un template, jamais une page supprimée). */
+function docLink(hash) {
+  if (hash !== undefined) { if (hash) localStorage.setItem("lastDoc", hash); else localStorage.removeItem("lastDoc"); }
   $('#topbar nav a[data-nav="doc"]').setAttribute("href", localStorage.getItem("lastDoc") || "#/");
 }
 function renderBack() {
@@ -601,6 +605,7 @@ async function viewSpace(id) {
   if (state.space !== id) { state.space = id; localStorage.setItem("space", id); $("#space-select").value = id; await loadTree(); }
   const sp = state.spaces.find((s) => s.id === id);
   if (!sp) return viewHome();
+  docLink(`#/space/${id}`);
   setLabel(sp.name);
   const counts = {};
   state.tree.filter((p) => p.kind !== "dossier").forEach((p) => (counts[p.kind] = (counts[p.kind] || 0) + 1));
@@ -615,8 +620,8 @@ async function viewSpace(id) {
 async function viewPage(id) {
   setNav("doc"); showSidebar(true);
   const page = await api(`/api/pages/${id}`).catch(() => null);
-  if (!page) { main.innerHTML = `<div class="wrap"><h2>Page introuvable</h2></div>`; return; }
-  if (page.is_template) setNav("templates");
+  if (!page) { if (localStorage.getItem("lastDoc") === `#/page/${id}`) docLink(""); main.innerHTML = `<div class="wrap"><h2>Page introuvable</h2></div>`; return; }
+  if (page.is_template) { setNav("templates"); if (localStorage.getItem("lastDoc") === `#/page/${id}`) docLink(""); } else docLink(`#/page/${id}`);
   setLabel(page.title);
   if (page.space_id && page.space_id !== state.space) { state.space = page.space_id; localStorage.setItem("space", page.space_id); $("#space-select").value = page.space_id; await loadTree(); }
   state.pageId = id; renderTree();
@@ -774,5 +779,12 @@ async function route() {
 window.addEventListener("hashchange", route);
 window.addEventListener("beforeunload", (e) => { if (state.editor?.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
-(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await route(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
+// Ancienne version : « Documentation » pouvait pointer sur un template ou une page supprimée
+async function checkLastDoc() {
+  const m = /^#\/page\/(\d+)$/.exec(localStorage.getItem("lastDoc") || "");
+  if (!m) return;
+  const p = await api(`/api/pages/${m[1]}`).catch(() => null);
+  if (!p || p.is_template) docLink("");
+}
+(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await checkLastDoc(); await route(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
 void download;

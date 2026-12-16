@@ -513,7 +513,9 @@ a.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg), var(--
 /* ---------- Navigation : retour, fil d'Ariane ---------- */
 #topbar .back { border: 0; background: rgba(0, 122, 255, .1); color: var(--accent); font: 500 13.5px var(--font); padding: 6px 12px; border-radius: 10px; cursor: pointer; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #topbar .back:hover { background: rgba(0, 122, 255, .18); }
-#topbar .back.hidden { display: none; }
+/* Le bouton Retour garde toujours sa place : les onglets du haut ne bougent jamais sous la souris */
+#topbar .back { width: 190px; flex: 0 0 190px; text-align: left; }
+#topbar .back.hidden { display: inline-block !important; visibility: hidden; pointer-events: none; }
 .ariane { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13.5px; margin: 0 0 14px; padding: 7px 12px; background: rgba(118, 118, 128, .08); border-radius: 12px; }
 .ariane a { color: var(--accent); text-decoration: none; padding: 1px 4px; border-radius: 6px; }
 .ariane a:hover { background: rgba(0, 122, 255, .1); }
