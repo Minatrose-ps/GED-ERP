@@ -6,13 +6,11 @@ Outil de documentation exhaustive de l'ERP **SilverCS**, écrit en **Rust**. Un 
 
 Téléchargez la dernière version dans l'onglet **Releases** du dépôt (Release « latest ») :
 
-- **Mac** (Apple Silicon et Intel) : `SilverDoc-macos.dmg`. Ouvrez-le et glissez **SilverDoc** dans **Applications**. SilverDoc se lance ensuite depuis le Launchpad, Spotlight ou le dossier Applications.
-  Premier lancement : l'application n'étant pas signée par Apple, macOS la bloque une fois. Faites **clic droit › Ouvrir** sur SilverDoc dans Applications, ou **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
 - **Windows** : `SilverDoc-setup.exe`. L'installeur ne demande pas de droits administrateur, ajoute SilverDoc au menu Démarrer (et au bureau si vous le souhaitez) et se désinstalle depuis *Paramètres › Applications*. Premier lancement : SmartScreen peut afficher « Informations complémentaires › Exécuter quand même ».
 
 SilverDoc s'ouvre dans **sa propre fenêtre**, sans console. Il s’arrête tout seul une vingtaine de secondes après la fermeture de sa dernière fenêtre (ou avec le bouton **⏻** de la barre du haut). Le journal est dans `silverdoc.log`, dans le dossier de données.
 
-Les fichiers `SilverDoc-macos.zip` et `SilverDoc-windows.zip` servent à la mise à jour intégrée.
+Le fichier `SilverDoc-windows.zip` sert à la mise à jour intégrée.
 
 En ligne de commande :
 
@@ -36,7 +34,6 @@ Au lancement, SilverDoc s'ouvre dans **sa propre fenêtre** (mode application d'
 
 Les données ne sont **pas** à côté du programme, mais dans un dossier stable :
 
-- Mac : `~/Library/Application Support/SilverDoc/silverdoc.db`
 - Windows : `%APPDATA%\SilverDoc\silverdoc.db`
 - (ou le dossier donné par la variable `SILVERDOC_DATA`)
 
@@ -94,4 +91,4 @@ cargo run -- --open # lancer en local
 cargo build --release
 ```
 
-Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit les binaires Windows et macOS (universel) à chaque push sur `main`, et les publie dans la Release « latest » (et dans une Release dédiée pour chaque tag `v*`).
+Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit la version Windows (installeur) à chaque push sur `main`, et les publie dans la Release « latest » (et dans une Release dédiée pour chaque tag `v*`).

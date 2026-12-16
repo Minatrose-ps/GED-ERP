@@ -118,7 +118,7 @@ async fn fetch(url: &str, accept: &str, token: &str) -> R<(u16, Vec<u8>)> {
             Err(e) => last = format!("{last} ; {e}"),
         }
     }
-    Err(bad(format!("Impossible de joindre GitHub depuis ce poste (réseau d'entreprise, proxy ou pare-feu ?). Installez la nouvelle version à la main avec SilverDoc-setup.exe (ou SilverDoc-macos.dmg) : vos données sont conservées. Détail : {last}")))
+    Err(bad(format!("Impossible de joindre GitHub depuis ce poste (réseau d'entreprise, proxy ou pare-feu ?). Installez la nouvelle version à la main avec SilverDoc-setup.exe : vos données sont conservées. Détail : {last}")))
 }
 
 #[cfg(windows)]
