@@ -31,6 +31,7 @@ pub fn kind_label(k: &str) -> &'static str {
         "ecran" => "Écran",
         "procedure" => "Procédure",
         "table" => "Table BDD",
+        "db" => "Schéma BDD",
         "page" => "Page",
         _ => "Page",
     }
@@ -44,6 +45,7 @@ fn kind_color(k: &str) -> &'static str {
         "ecran" => "0F766E",
         "procedure" => "A16207",
         "table" => "BE185D",
+        "db" => "4338CA",
         _ => "475569",
     }
 }
@@ -245,7 +247,7 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
     // Dépendances, regroupées par type comme à l'écran
     let deps = deps_of(c, p);
     if !deps.is_empty() {
-        let order = [("ve", "Variables d'environnement"), ("param", "Tables de paramétrage"), ("table", "Tables de la base"), ("menu", "Menus"), ("prog", "Programmes"), ("ecran", "Écrans"), ("procedure", "Procédures"), ("page", "Pages liées")];
+        let order = [("ve", "Variables d'environnement"), ("param", "Tables de paramétrage"), ("table", "Tables de la base"), ("menu", "Menus"), ("prog", "Programmes"), ("ecran", "Écrans"), ("procedure", "Procédures"), ("db", "Schémas de base de données"), ("page", "Pages liées")];
         let mut rows = vec![];
         for (k, label) in order {
             let mut seen: Vec<String> = vec![];
@@ -839,8 +841,24 @@ async fn render_pdf(port: u16, route: &str) -> R<Vec<u8>> {
 // ---------- Routes ----------
 
 fn file_response(data: Vec<u8>, mime: &str, name: &str) -> Response {
-    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
-    ([(header::CONTENT_TYPE, mime.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\""))], data).into_response()
+    // En-tête HTTP : nom ASCII (accents retirés) + nom UTF-8 complet (RFC 5987) ; un « é » brut rendait l'en-tête invalide.
+    let keep = |c: char| c.is_alphanumeric() || c == '-' || c == '_' || c == '.';
+    let ascii: String = name.chars().map(|c| deaccent(c)).map(|c| if c.is_ascii() && keep(c) { c } else { '_' }).collect();
+    let utf8: String = name.chars().map(|c| if keep(c) { c } else { '_' }).collect::<String>()
+        .bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    ([(header::CONTENT_TYPE, mime.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}"))], data).into_response()
+}
+
+fn deaccent(c: char) -> char {
+    match c {
+        'à' | 'â' | 'ä' | 'á' | 'ã' => 'a', 'À' | 'Â' | 'Ä' | 'Á' | 'Ã' => 'A',
+        'é' | 'è' | 'ê' | 'ë' => 'e', 'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'î' | 'ï' | 'í' => 'i', 'Î' | 'Ï' | 'Í' => 'I',
+        'ô' | 'ö' | 'ó' | 'õ' => 'o', 'Ô' | 'Ö' | 'Ó' | 'Õ' => 'O',
+        'ù' | 'û' | 'ü' | 'ú' => 'u', 'Ù' | 'Û' | 'Ü' | 'Ú' => 'U',
+        'ç' => 'c', 'Ç' => 'C', 'ñ' => 'n', 'Ñ' => 'N', 'œ' => 'o', 'Œ' => 'O', 'æ' => 'a', 'Æ' => 'A',
+        _ => c,
+    }
 }
 
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";

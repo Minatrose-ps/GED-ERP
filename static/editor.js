@@ -1,4 +1,5 @@
 // Éditeur de page par blocs.
+import { attachSlash } from "./slash.js";
 import { diagramSvg, diagramPng, openDiagramEditor, emptyDiagram } from "./diagram.js";
 import { KINDS, SHORT, api, esc, h, $, $$, toast, modal, autocomplete, lookup, pickRef, uploadImage, confirmBox, refHtml } from "./util.js";
 
@@ -62,11 +63,12 @@ function richTextarea(value, placeholder, onInput, { rows = 2, toolbar = true } 
     const tb = h(`<div class="mini-tb">
       <button title="Gras (Ctrl+B)" data-a="b"><b>G</b></button><button title="Italique (Ctrl+I)" data-a="i"><i>I</i></button>
       <button title="Code" data-a="c" class="mono">&lt;/&gt;</button><button title="Liste à puces" data-a="ul">• Liste</button>
-      <button title="Liste numérotée" data-a="ol">1. Liste</button><button title="Référence VE / paramétrage / table… (Ctrl+K)" data-a="ref">🔗 Référence</button></div>`);
+      <button title="Liste numérotée" data-a="ol">1. Liste</button><button title="Lier une page, un programme, une VE, une table, un schéma BDD… (tapez / dans le texte, ou Ctrl+K)" data-a="ref">🔗 Lier <kbd>/</kbd></button></div>`);
     wrap.appendChild(tb);
   }
   const t = h(`<textarea class="input" rows="${rows}"></textarea>`);
   t.value = value || ""; t.placeholder = placeholder || "";
+  attachSlash(t);
   t.addEventListener("input", () => { autosize(t); onInput(t.value); });
   t.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey)) return;
@@ -233,7 +235,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
         break;
       }
       case "text":
-        body.appendChild(richTextarea(b.text, b.hint || "Écrivez… (**gras**, *italique*, - liste, 1. liste, [[ve:CODE]])", (v) => { b.text = v; touch(); }));
+        body.appendChild(richTextarea(b.text, b.hint || "Écrivez… (/ pour lier une page, une VE, une table…, **gras**, *italique*, - liste)", (v) => { b.text = v; touch(); }));
         break;
       case "callout": {
         const sel = h(`<select class="input" style="width:200px;margin-bottom:6px"><option value="info">ℹ️ Information</option><option value="warn">⚠️ Attention</option><option value="danger">⛔ Important / danger</option><option value="tip">💡 Astuce</option></select>`);
@@ -269,6 +271,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       t.innerHTML = `<table>${b.rows.map((r, i) => `<tr class="${i === 0 && b.header !== false ? "hdr" : ""}">${r.map((_, j) => `<td><textarea rows="1" data-r="${i}" data-c="${j}"></textarea></td>`).join("")}</tr>`).join("")}</table>`;
       $$("textarea", t).forEach((ta) => {
         ta.value = b.rows[ta.dataset.r][ta.dataset.c] || "";
+        attachSlash(ta);
         ta.oninput = () => { b.rows[ta.dataset.r][ta.dataset.c] = ta.value; autosize(ta); touch(); };
         ta.onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k") { e.preventDefault(); insertRef(ta); } };
         requestAnimationFrame(() => autosize(ta));

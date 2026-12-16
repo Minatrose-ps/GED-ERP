@@ -163,6 +163,7 @@ document.addEventListener("click", (e) => {
   if (!a || a.closest(".editor")) return;
   e.preventDefault();
   if (a.dataset.kind === "table") return toast("Cette table n'est pas dans le schéma importé (menu Bases de données).", true);
+  if (a.dataset.kind === "db") return toast("Cette base ou ce domaine n'existe pas (menu Bases de données).", true);
   newPageDialog({ kind: a.dataset.kind === "page" ? "libre" : a.dataset.kind, code: a.dataset.kind === "page" ? "" : a.dataset.target, title: a.dataset.target });
 });
 

@@ -19,13 +19,13 @@ function fieldInfo(page, b) {
 
 function depsHtml(page) {
   const meta = page.content.meta || {};
-  const groups = { ve: [], param: [], table: [], menu: [], prog: [], ecran: [], procedure: [], page: [] };
+  const groups = { ve: [], param: [], table: [], menu: [], prog: [], ecran: [], procedure: [], db: [], page: [] };
   const seen = new Set();
   const add = (kind, target, extra = "") => {
     const k = `${kind}:${target.toUpperCase()}`;
     if (seen.has(k) || !groups[kind]) return;
     seen.add(k);
-    groups[kind].push(refHtml(kind, target, target, page.resolved) + extra);
+    groups[kind].push(refHtml(kind, target, kind === "db" ? target.replace("/", " › ") : target, page.resolved) + extra);
   };
   (meta.deps || []).forEach((d) => d.code && add(d.kind, d.code, d.note ? `<span class="usage">${esc(d.note)}</span>` : ""));
   (meta.tables || []).forEach((t) => t.table && add("table", t.table, t.usage ? `<span class="usage">${esc(USAGE_LABELS[t.usage] || t.usage)}</span>` : ""));
@@ -36,7 +36,7 @@ function depsHtml(page) {
     (b.rows || []).forEach((r) => r.forEach(scan));
     if (b.type === "field" && b.column) add("table", b.column.split(".")[0]);
   }
-  const labels = { ve: "Variables d'environnement", param: "Tables de paramétrage", table: "Tables de la base", menu: "Menus", prog: "Programmes", ecran: "Écrans", procedure: "Procédures", page: "Pages liées" };
+  const labels = { ve: "Variables d'environnement", param: "Tables de paramétrage", table: "Tables de la base", menu: "Menus", prog: "Programmes", ecran: "Écrans", procedure: "Procédures", db: "Schémas de base de données", page: "Pages liées" };
   const rows = Object.entries(groups).filter(([, v]) => v.length)
     .map(([k, v]) => `<div class="dep-k"><span class="kdot" style="background:var(--k-${k})"></span>${labels[k]}</div><div class="dep-v">${v.join("")}</div>`).join("");
   if (!rows) return "";

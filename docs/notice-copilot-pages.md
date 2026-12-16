@@ -83,6 +83,8 @@
   - `[[ve:CODE]]` variable d'environnement, `[[param:CODE]]` table de paramétrage,
   - `[[menu:CODE]]`, `[[prog:CODE]]`, `[[ecran:CODE]]`, `[[procedure:CODE]]`,
   - `[[table:NOM]]` ou `[[table:NOM.COLONNE]]` pour la base,
+  - `[[db:BASE]]` ou `[[db:BASE/Domaine]]` pour ouvrir le schéma d'une base (ou un domaine d'utilisation, ou un « mon schéma »), ex. `[[db:SILVERCS/Ventes ( Livraison, facturation )]]`,
+  - `[[page:Titre exact]]` pour une page sans code,
   - libellé personnalisé possible : `[[ve:VTE_CTRL_ENCOURS|contrôle d'encours]]`.
 
 ## 4. Structure conseillée selon le type

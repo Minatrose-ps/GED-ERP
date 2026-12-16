@@ -138,6 +138,8 @@ export async function renderSchema(main, dbId, params) {
   S.tables.forEach((t) => { t.gx = t.x; t.gy = t.y; });
   const BIG = S.tables.length > 120 && MODS.length > 1;
   let focus = localStorage.getItem(`focus-${dbId}`);
+  const wantFocus = params.get("focus");
+  if (wantFocus && (wantFocus === "*" || MODS.some((m) => m.name === wantFocus) || CUSTOMS.includes(wantFocus))) focus = wantFocus;
   if (focus == null || (focus !== "#home" && focus !== "*" && !MODS.some((m) => m.name === focus) && !CUSTOMS.includes(focus))) focus = BIG ? "#home" : "*";
   const viewKey = () => `view-${dbId}-${focus}`;
   const loadView = () => JSON.parse(localStorage.getItem(viewKey()) || "null");

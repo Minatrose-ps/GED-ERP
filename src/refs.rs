@@ -1,7 +1,7 @@
 //! Extraction des références `[[type:cible]]` contenues dans une page.
 use serde_json::Value;
 
-pub const REF_KINDS: &[&str] = &["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table"];
+pub const REF_KINDS: &[&str] = &["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ref {

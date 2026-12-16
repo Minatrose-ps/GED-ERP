@@ -4,9 +4,9 @@ export const KINDS = {
   libre: "Page", menu: "Menu", prog: "Programme", ve: "Variable d'environnement",
   param: "Table de paramétrage", ecran: "Écran", procedure: "Procédure",
 };
-export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table" };
-export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d" };
-export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table"];
+export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table", db: "BDD" };
+export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca" };
+export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 /** Utilisateur courant (nom saisi une fois, gardé dans le navigateur) : envoyé à chaque appel pour l'historique. */
 export const currentUser = () => localStorage.getItem("user") || "";
@@ -56,7 +56,14 @@ export function refHtml(kind, target, label, resolved = {}) {
     title = r.info.column ? `${r.info.column.type}${r.info.column.description ? " — " + r.info.column.description : ""}` : r.info.label || r.info.description;
     if (r.info.column_missing) missing = true;
   }
-  if (missing) title = kind === "table" ? "Absente du schéma importé" : "Page pas encore documentée : cliquer pour la créer";
+  if (r && r.type === "db") {
+    const i = r.info;
+    href = `#/db/${i.db_id}${i.module ? "?focus=" + encodeURIComponent(i.module) : ""}`;
+    title = i.module ? `${i.custom ? "Schéma personnalisé" : "Domaine"} « ${i.module} » de la base ${i.db}` : `Schéma complet de la base ${i.db}`;
+    if (i.module_missing) missing = true;
+  }
+  if (missing) title = kind === "table" ? "Absente du schéma importé" : kind === "db" ? "Base ou domaine introuvable" : "Page pas encore documentée : cliquer pour la créer";
+  if (kind === "db") return `<a class="ref r-db ${missing ? "missing" : ""}" href="${href}" data-kind="db" data-target="${esc(target)}" title="${esc(title)}"><span class="rk">🗺</span>${esc(label || target)}</a>`;
   const rk = kind === "table" ? "" : `<span class="rk">${esc(SHORT[kind] || kind)}</span>`;
   return `<a class="ref r-${esc(kind)} ${missing ? "missing" : ""}" href="${href}" data-kind="${esc(kind)}" data-target="${esc(target)}" title="${esc(title)}">${rk}${esc(label || target)}</a>`;
 }

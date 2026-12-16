@@ -172,6 +172,27 @@ pub fn resolve_page(c: &Connection, kind: &str, target: &str) -> Option<(i64, St
 }
 
 /// Trouve une table (et éventuellement une colonne) de la base documentée.
+/// Référence `[[db:BASE]]` ou `[[db:BASE/Domaine]]` (domaine d'utilisation ou schéma personnalisé).
+pub fn resolve_db(c: &Connection, target: &str) -> Option<Value> {
+    let (name, module) = match target.split_once('/') {
+        Some((n, m)) => (n.trim(), Some(m.trim())),
+        None => (target.trim(), None),
+    };
+    let (id, dbname): (i64, String) = c.query_row("SELECT id, name FROM dbs WHERE name=?1 COLLATE NOCASE", [name], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    let mut v = json!({"db_id": id, "db": dbname, "module": null, "custom": false});
+    if let Some(m) = module.filter(|m| !m.is_empty()) {
+        let found: Option<(String, i64)> = c
+            .query_row("SELECT name, custom FROM db_modules WHERE db_id=?1 AND name=?2 COLLATE NOCASE", params![id, m], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()
+            .or_else(|| c.query_row("SELECT module, 0 FROM db_tables WHERE db_id=?1 AND module=?2 COLLATE NOCASE LIMIT 1", params![id, m], |r| Ok((r.get(0)?, r.get(1)?))).ok());
+        match found {
+            Some((n, cu)) => { v["module"] = json!(n); v["custom"] = json!(cu != 0); }
+            None => { v["module"] = json!(m); v["module_missing"] = json!(true); }
+        }
+    }
+    Some(v)
+}
+
 pub fn resolve_table(c: &Connection, target: &str) -> Option<Value> {
     let (table, col) = match target.split_once('.') {
         Some((t, col)) => (t.trim(), Some(col.trim())),
@@ -211,6 +232,8 @@ pub fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
         }
         let v = if r.kind == "table" {
             resolve_table(c, &r.target).map(|t| json!({"type": "table", "info": t})).unwrap_or(json!(null))
+        } else if r.kind == "db" {
+            resolve_db(c, &r.target).map(|t| json!({"type": "db", "info": t})).unwrap_or(json!(null))
         } else {
             resolve_page(c, &r.kind, &r.target).map(|(pid, title)| json!({"type": "page", "id": pid, "title": title})).unwrap_or(json!(null))
         };
@@ -483,8 +506,8 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
     let c = s.db.lock().unwrap();
     let like = format!("%{}%", q.q.trim());
     let mut out = vec![];
-    let want = |k: &str| q.kind.as_deref().map(|w| w == k || (w == "page" && k != "table")).unwrap_or(true);
-    if q.kind.as_deref() != Some("table") {
+    let want = |k: &str| q.kind.as_deref().map(|w| w == k || (w == "page" && k != "table" && k != "db")).unwrap_or(true);
+    if !matches!(q.kind.as_deref(), Some("table") | Some("db")) {
         let mut st = c.prepare(
             "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND (title LIKE ?1 OR code LIKE ?1) ORDER BY (code LIKE ?2) DESC, title LIMIT 30",
         )?;
@@ -496,6 +519,22 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
             if want(&rk) {
                 out.push(json!({"ref_kind": rk, "target": target, "label": title, "kind": kind, "code": code}));
             }
+        }
+    }
+    if want("db") {
+        // Bases, domaines d'utilisation et schémas personnalisés
+        let mut st = c.prepare(
+            "SELECT d.name, NULL, 0 FROM dbs d WHERE d.name LIKE ?1
+             UNION ALL SELECT d.name, m.name, m.custom FROM db_modules m JOIN dbs d ON d.id=m.db_id WHERE m.name LIKE ?1 OR d.name LIKE ?1
+             LIMIT 25",
+        )?;
+        for r in st.query_map(params![like], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
+            let (db, m, custom) = r?;
+            let (target, label) = match &m {
+                Some(m) => (format!("{db}/{m}"), format!("{db} › {m}")),
+                None => (db.clone(), format!("{db} (schéma complet)")),
+            };
+            out.push(json!({"ref_kind": "db", "target": target, "label": label, "custom": custom != 0}));
         }
     }
     if want("table") {
