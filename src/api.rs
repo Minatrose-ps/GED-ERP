@@ -114,10 +114,19 @@ async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<
 
 async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    let mut st = c.prepare("SELECT id, parent_id, title, kind, code FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title")?;
+    // Les dossiers portent leur couleur et leur icône (content.folder)
+    let mut st = c.prepare(
+        "SELECT id, parent_id, title, kind, code,
+                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.color') END,
+                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.icon') END
+         FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title",
+    )?;
     let rows: Vec<Value> = st
         .query_map([id], |r| {
-            Ok(json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "title": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "code": r.get::<_, String>(4)?}))
+            let mut v = json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "title": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "code": r.get::<_, String>(4)?});
+            if let Some(col) = r.get::<_, Option<String>>(5)? { v["color"] = json!(col); }
+            if let Some(ic) = r.get::<_, Option<String>>(6)? { v["icon"] = json!(ic); }
+            Ok(v)
         })?
         .collect::<Result<_, _>>()?;
     Ok(Json(json!(rows)))

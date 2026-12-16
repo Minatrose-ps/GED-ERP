@@ -271,7 +271,8 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
     let kind = p["kind"].as_str().unwrap_or("libre");
     if kind == "dossier" {
         // Dossier de rangement : simple titre de chapitre, sans bandeau ni contenu
-        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or("")).bold().color("1E3A8A").size(if ep.depth == 0 { 48 } else { 36 })).style(title_style).page_break_before(!first))
+        let col = p["content"]["folder"]["color"].as_str().map(|c| c.trim_start_matches('#').to_uppercase()).filter(|c| c.len() == 6 && c.chars().all(|x| x.is_ascii_hexdigit())).unwrap_or_else(|| "1E3A8A".into());
+        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or("")).bold().color(col).size(if ep.depth == 0 { 48 } else { 36 })).style(title_style).page_break_before(!first))
             .add_paragraph(Paragraph::new().add_run(Run::new().add_text(" ")).style("Normal"));
     }
     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or(""))).style(title_style).page_break_before(!first && ep.depth == 0));

@@ -9,7 +9,7 @@
   body { background: #fff !important; font-size: 13.5px; }
   .folder-sep { padding-top: 30vh; }
   .folder-sep .folder-kicker { text-transform: uppercase; letter-spacing: .12em; color: #64748b; font-size: 12px; }
-  .folder-sep h1 { font-size: 34px; color: #1e3a8a; border-bottom: 3px solid #1e3a8a; padding-bottom: 8px; margin: 6px 0 18px; }
+  .folder-sep h1 { font-size: 34px; color: var(--fc); border-bottom: 3px solid var(--fc); padding-bottom: 8px; margin: 6px 0 18px; }
   .folder-sep li { margin: 4px 0; color: #334155; } .folder-sep .mono { color: #64748b; font-size: 12px; }
   .doc { border: 0 !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important; background: #fff !important; }
   .doc { max-width: none; margin: 0; padding: 0; }
@@ -106,7 +106,8 @@ async function sections(ordered) {
   for (const t of ordered) {
     if (t.kind === "dossier") {
       const kids = ordered.filter((x) => x.parent_id === t.id);
-      html += `<section class="print-page folder-sep"><div class="folder-kicker">Chapitre</div><h1>${esc(t.title)}</h1>${kids.length ? `<ul>${kids.map((k) => `<li>${esc(k.title)}${k.code ? ` <span class="mono">${esc(k.code)}</span>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
+      const fc = /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#1e3a8a";
+      html += `<section class="print-page folder-sep" style="--fc:${fc}"><div class="folder-kicker">Chapitre</div><h1>${esc(t.title)}</h1>${kids.length ? `<ul>${kids.map((k) => `<li>${esc(k.title)}${k.code ? ` <span class="mono">${esc(k.code)}</span>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
       continue;
     }
     const p = await api(`/api/pages/${t.id}`);
@@ -137,7 +138,7 @@ async function run() {
     walk(0, 0);
     document.title = sp?.name || "Documentation";
     let html = `<section class="print-page cover"><h1>${esc(sp?.name || "")}</h1><p style="font-size:18px;color:var(--muted)">${esc(sp?.description || "")}</p><p style="color:var(--muted)">Édité le ${new Date().toLocaleDateString("fr-FR")}</p></section>
-      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px;${t.kind === "dossier" ? "font-weight:700;margin-top:8px;color:#1e3a8a" : ""}">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
+      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px;${t.kind === "dossier" ? `font-weight:700;margin-top:8px;color:${/^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#1e3a8a"}` : ""}">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
     out.innerHTML = card + html + await sections(ordered);
   }
   await waitImages();

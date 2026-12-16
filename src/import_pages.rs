@@ -231,7 +231,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 let id = match existing {
                     Some(id) => id,
                     None => {
-                        let id = insert_page(c, &PageIn { title: title.into(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: Some(st(p, "summary").into()), content: None, is_template: false, template_id: None, module: None, author: author.to_string() })?;
+                        let id = insert_page(c, &PageIn { title: title.into(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: Some(st(p, "summary").into()), content: Some(json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": {"color": if st(p, "color").is_empty() { "#1e3a8a" } else { st(p, "color") }, "icon": st(p, "icon")}})), is_template: false, template_id: None, module: None, author: author.to_string() })?;
                         actions.push(json!({"action": "création", "title": title, "kind": "dossier", "code": ""}));
                         id
                     }

@@ -1,6 +1,7 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
 import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage, verreCard } from "./util.js";
 import { renderPage } from "./viewer.js";
+import { ICONS, ICON_CATS, iconById, iconSvg } from "./diagram-icons.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
 
@@ -79,11 +80,52 @@ function renderTree() {
 
 // ---------- Dossiers de rangement (libellés du menu, pas des pages) ----------
 const countIn = (id) => state.tree.filter((x) => x.parent_id === id).reduce((n, x) => n + (x.kind === "dossier" ? countIn(x.id) : 1 + countIn(x.id)), 0);
+const FOLDER_COLORS = ["#1e3a8a", "#2563eb", "#0891b2", "#0f766e", "#15803d", "#65a30d", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#7c3aed", "#475569"];
+const folderColor = (p) => (/^#[0-9a-f]{6}$/i.test(p?.color || "") ? p.color : "#1e3a8a");
+/** Icône d'un dossier : une icône ERP choisie, sinon un dossier (ouvert/fermé), dans la couleur du dossier. */
+function folderIcon(p, open = false, size = 16) {
+  const c = folderColor(p);
+  if (p?.icon && iconById(p.icon)) return `<svg class="fsvg" viewBox="0 0 24 24" width="${size}" height="${size}">${iconSvg(p.icon, 0, 0, 24, c, 2)}</svg>`;
+  return `<svg class="fsvg" viewBox="0 0 24 24" width="${size}" height="${size}"><path d="${open ? "M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1H7.5a2 2 0 0 0-1.9 1.4L3 19z M3 19l2.6-7.6A2 2 0 0 1 7.5 10H21l-2.5 7.6A2 2 0 0 1 16.6 19z" : "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"}" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+}
+async function customizeFolder(p) {
+  let color = folderColor(p), icon = p.icon && iconById(p.icon) ? p.icon : "";
+  const tile = (id, label) => `<button class="fo-ic" data-icon="${id}" title="${esc(label)}" data-kw="${esc((label + " " + (iconById(id)?.[4] || "")).toLowerCase())}"></button>`;
+  const m = modal({
+    title: "Personnaliser le dossier", wide: true,
+    body: `<div class="fo-prev"><span>Aperçu dans le menu :</span><div class="tree-item folder" data-prev></div></div>
+      <label class="lbl">Couleur</label><div class="fo-colors">${FOLDER_COLORS.map((c) => `<button class="fo-col" data-col="${c}" style="background:${c}" title="${c}"></button>`).join("")}<label class="fo-custom" title="Autre couleur"><input type="color" data-cc value="${color}"> Autre…</label></div>
+      <label class="lbl">Icône</label><input class="input" data-q placeholder="🔍 Rechercher une icône (achat, stock, étiquette, batch…)" style="margin-bottom:8px">
+      <div class="fo-icons"><div class="fo-cat"><h5>Dossier</h5><div class="fo-grid">${tile("", "Dossier (par défaut)")}</div></div>
+      ${ICON_CATS.map(([c, l]) => `<div class="fo-cat"><h5>${esc(l)}</h5><div class="fo-grid">${ICONS.filter((i) => i[2] === c).map((i) => tile(i[0], i[1])).join("")}</div></div>`).join("")}</div>`,
+    footer: `<button class="btn" data-reset>Par défaut</button><button class="btn primary" data-ok>Enregistrer</button>`,
+  });
+  const paint = () => {
+    $("[data-prev]", m.el).style.setProperty("--fc", color);
+    $("[data-prev]", m.el).innerHTML = `<span class="tw">▼</span><span class="fico">${folderIcon({ color, icon }, true)}</span><span class="t"><span class="tt">${esc(p.title)}</span></span><small class="cnt">${countIn(p.id)}</small>`;
+    $$(".fo-ic", m.el).forEach((b) => { b.innerHTML = folderIcon({ color, icon: b.dataset.icon }, false, 22); b.classList.toggle("on", b.dataset.icon === icon); });
+    $$(".fo-col", m.el).forEach((b) => b.classList.toggle("on", b.dataset.col.toLowerCase() === color.toLowerCase()));
+    $("[data-cc]", m.el).value = color;
+  };
+  $$(".fo-col", m.el).forEach((b) => (b.onclick = () => { color = b.dataset.col; paint(); }));
+  $("[data-cc]", m.el).oninput = (e) => { color = e.target.value; paint(); };
+  $$(".fo-ic", m.el).forEach((b) => (b.onclick = () => { icon = b.dataset.icon; paint(); }));
+  const q = $("[data-q]", m.el);
+  q.oninput = () => { const v = q.value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); $$(".fo-ic", m.el).forEach((t) => (t.style.display = !v || t.dataset.kw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(v) ? "" : "none")); $$(".fo-cat", m.el).forEach((c) => (c.style.display = $$(".fo-ic", c).some((t) => t.style.display !== "none") ? "" : "none")); };
+  $("[data-reset]", m.el).onclick = () => { color = "#1e3a8a"; icon = ""; paint(); };
+  $("[data-ok]", m.el).onclick = async () => {
+    const full = await api(`/api/pages/${p.id}`);
+    const content = { ...(full.content || {}), folder: { color, ...(icon ? { icon } : {}) } };
+    await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content, module: full.module || "" } });
+    m.close(); await loadTree(); if (state.pageId === p.id) route();
+  };
+  paint();
+}
 const toggleFolder = (id) => { state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
 function folderItem(p, kids, open) {
   const n = countIn(p.id);
-  const it = h(`<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
-    <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${open && kids.length ? "📂" : "📁"}</span>
+  const it = h(`<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" style="--fc:${folderColor(p)}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
+    <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${folderIcon(p, open && kids.length)}</span>
     <span class="t"><span class="tt">${esc(p.title)}</span></span>${n ? `<small class="cnt">${n}</small>` : ""}
     <button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`);
   it.onclick = () => toggleFolder(p.id);
@@ -98,7 +140,7 @@ function folderMenu(p, anchor, ev) {
   document.querySelector(".ctx-menu")?.remove();
   const m = h(`<div class="ctx-menu">
     <button data-a="page">＋ Nouvelle page dans ce dossier</button><button data-a="sub">📁 Nouveau sous-dossier</button>
-    <button data-a="ren">✎ Renommer</button><button data-a="open">📄 Voir le contenu / exporter</button>
+    <button data-a="ren">✎ Renommer</button><button data-a="look">🎨 Couleur et icône</button><button data-a="open">📄 Voir le contenu / exporter</button>
     <hr><button data-a="del" class="danger">🗑 Supprimer le dossier</button></div>`);
   document.body.appendChild(m);
   const r = anchor.getBoundingClientRect();
@@ -113,6 +155,7 @@ function folderMenu(p, anchor, ev) {
     if (a === "page") newPageDialog({ parent_id: p.id });
     else if (a === "sub") newFolderDialog(p.id);
     else if (a === "ren") renameFolder(p);
+    else if (a === "look") customizeFolder(p);
     else if (a === "open") location.hash = `#/page/${p.id}`;
     else if (a === "del") deleteFolder(p);
   };
@@ -158,14 +201,15 @@ async function deleteFolder(p) {
 }
 async function viewFolder(page) {
   const kids = state.tree.filter((x) => x.parent_id === page.id);
+  const tp = state.tree.find((x) => x.id === page.id) || page;
   main.innerHTML = `<div class="wrap"><div class="doc folder-view">${crumbsHtml(page)}
-    <div class="page-head"><h1>📁 ${esc(page.title)}</h1><div class="meta"><span class="kind k-dossier">Dossier</span><span class="stamp">${countIn(page.id)} page(s) rangée(s)</span></div>
-    <div class="page-actions"><button class="btn primary" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button>
+    <div class="page-head"><h1 style="color:${folderColor(tp)}">${folderIcon(tp, true, 34)} ${esc(page.title)}</h1><div class="meta"><span class="kind k-dossier" style="background:${folderColor(tp)}">Dossier</span><span class="stamp">${countIn(page.id)} page(s) rangée(s)</span></div>
+    <div class="page-actions"><button class="btn primary" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button><button class="btn" data-a="look">🎨 Couleur et icône</button>
       <button class="btn" data-x="docx" title="Le dossier et toutes ses pages">⬇ Word</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button>
       <button class="btn ghost danger" data-a="del">🗑 Supprimer le dossier</button></div></div>
-    ${kids.length ? `<div class="folder-list">${kids.map((k) => `<a class="folder-row" href="#/page/${k.id}">${k.kind === "dossier" ? `<span class="fico">📁</span>` : `<span class="kdot" style="background:${KIND_COLORS[k.kind] || "#94a3b8"}"></span>`}<b>${esc(k.title)}</b>${k.code ? `<span class="mono">${esc(k.code)}</span>` : ""}<span class="kind k-${esc(k.kind)}">${esc(k.kind === "dossier" ? `Dossier · ${countIn(k.id)}` : KINDS[k.kind] || k.kind)}</span></a>`).join("")}</div>`
+    ${kids.length ? `<div class="folder-list">${kids.map((k) => `<a class="folder-row" href="#/page/${k.id}">${k.kind === "dossier" ? `<span class="fico">${folderIcon(k)}</span>` : `<span class="kdot" style="background:${KIND_COLORS[k.kind] || "#94a3b8"}"></span>`}<b>${esc(k.title)}</b>${k.code ? `<span class="mono">${esc(k.code)}</span>` : ""}<span class="kind k-${esc(k.kind)}">${esc(k.kind === "dossier" ? `Dossier · ${countIn(k.id)}` : KINDS[k.kind] || k.kind)}</span></a>`).join("")}</div>`
       : `<p class="empty-hint">Dossier vide. Glissez des pages dessus dans le menu, ou créez-en une avec « ＋ Page ici ».</p>`}</div></div>`;
-  const act = { page: () => newPageDialog({ parent_id: page.id }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), del: () => deleteFolder(page) };
+  const act = { page: () => newPageDialog({ parent_id: page.id }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), look: () => customizeFolder(tp), del: () => deleteFolder(page) };
   $$("[data-a]", main).forEach((b) => (b.onclick = act[b.dataset.a]));
   $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("page", page.id, b.dataset.x)));
 }

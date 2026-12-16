@@ -100,7 +100,7 @@
 ## 5. Ce que fait l'import
 
 - Une page est **mise à jour** seulement si c'est **la même page** : même `type`, même `code` **et même `title`** (sans code : même titre sous le même `parent`). Sinon elle est **créée** : un import n'écrase jamais une autre page.
-- `"type": "dossier"` crée un **dossier de rangement** (libellé du menu, sans contenu). Un dossier déjà présent (même titre, même parent) est réutilisé tel quel, jamais modifié.
+- `"type": "dossier"` crée un **dossier de rangement** (libellé du menu, sans contenu) ; options `"color": "#15803d"` et `"icon"` (identifiant d'une icône des schémas, ex. `"etiquette"`, `"batch"`, `"stock"`). Un dossier déjà présent (même titre, même parent) est réutilisé tel quel, jamais modifié.
 - Plusieurs pages peuvent partager un `code` (ex. les onglets d'un écran : `wdpram01` › « Description », « Famille »…) : donne-leur le même `parent` et des titres différents.
 - Pour **renommer** une page par import, ajoute `"replaces": "Titre actuel"` : la page portant ce titre (même type et code) est mise à jour avec le nouveau titre.
 - Toute mise à jour de page existante est signalée dans l'aperçu et demande une confirmation ; une sauvegarde de la base est faite avant chaque import.
