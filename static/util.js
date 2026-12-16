@@ -4,8 +4,8 @@ export const KINDS = {
   libre: "Page", menu: "Menu", prog: "Programme", ve: "Variable d'environnement",
   param: "Table de paramétrage", ecran: "Écran", procedure: "Procédure",
 };
-export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table", db: "BDD" };
-export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca" };
+export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table", db: "BDD", dossier: "Dossier" };
+export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca", dossier: "#1e3a8a" };
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 /** Utilisateur courant (nom saisi une fois, gardé dans le navigateur) : envoyé à chaque appel pour l'historique. */

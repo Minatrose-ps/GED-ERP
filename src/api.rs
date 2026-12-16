@@ -420,6 +420,12 @@ async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: He
 
 async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
+    // Supprimer un dossier ne supprime jamais les pages rangées dedans : elles remontent d'un niveau
+    let folder: Option<(String, Option<i64>, Option<i64>)> = c.query_row("SELECT kind, parent_id, space_id FROM pages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    if let Some(("dossier", parent, space)) = folder.as_ref().map(|(k, p, s)| (k.as_str(), *p, *s)) {
+        let base: i64 = c.query_row("SELECT COALESCE(MAX(position),0) FROM pages WHERE space_id IS ?1 AND parent_id IS ?2", params![space, parent], |r| r.get(0))?;
+        c.execute("UPDATE pages SET parent_id=?1, position=?3+position WHERE parent_id=?2", params![parent, id, base])?;
+    }
     c.execute("DELETE FROM pages WHERE id=?1", [id])?;
     Ok(Json(json!({"ok": true})))
 }
@@ -509,7 +515,7 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
     let want = |k: &str| q.kind.as_deref().map(|w| w == k || (w == "page" && k != "table" && k != "db")).unwrap_or(true);
     if !matches!(q.kind.as_deref(), Some("table") | Some("db")) {
         let mut st = c.prepare(
-            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND (title LIKE ?1 OR code LIKE ?1) ORDER BY (code LIKE ?2) DESC, title LIMIT 30",
+            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND kind<>'dossier' AND (title LIKE ?1 OR code LIKE ?1) ORDER BY (code LIKE ?2) DESC, title LIMIT 30",
         )?;
         for r in st.query_map(params![like, format!("{}%", q.q.trim())], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
@@ -572,7 +578,7 @@ async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> R<Json<V
     let like = format!("%{needle}%");
     let mut st = c.prepare(
         "SELECT p.id, p.title, p.kind, p.code, p.content, s.name FROM pages p LEFT JOIN spaces s ON s.id=p.space_id
-         WHERE p.is_template=0 AND (lower(p.title) LIKE ?1 OR lower(p.code) LIKE ?1 OR lower(p.content) LIKE ?1)
+         WHERE p.is_template=0 AND p.kind<>'dossier' AND (lower(p.title) LIKE ?1 OR lower(p.code) LIKE ?1 OR lower(p.content) LIKE ?1)
          ORDER BY (lower(p.title) LIKE ?1) DESC, p.updated_at DESC LIMIT 50",
     )?;
     let mut out = vec![];
@@ -679,5 +685,6 @@ pub fn kinds_map() -> HashMap<&'static str, &'static str> {
         ("param", "Table de paramétrage"),
         ("ecran", "Écran"),
         ("procedure", "Procédure"),
+        ("dossier", "Dossier"),
     ])
 }

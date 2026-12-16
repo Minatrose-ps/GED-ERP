@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const KINDS: &[&str] = &["libre", "menu", "prog", "ve", "param", "ecran", "procedure"];
+const KINDS: &[&str] = &["libre", "menu", "prog", "ve", "param", "ecran", "procedure", "dossier"];
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/import/pages", post(import))
@@ -33,6 +33,7 @@ fn normalize_kind(k: &str) -> Option<&'static str> {
         "parametrage" | "paramétrage" | "table_parametrage" => "param",
         "screen" => "ecran",
         "procédure" | "mode_operatoire" => "procedure",
+        "folder" | "rubrique" | "libelle" | "libellé" => "dossier",
         other => other,
     };
     KINDS.iter().find(|x| **x == k).copied()
@@ -225,6 +226,19 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                     warnings.push(format!("« {title} » : page à remplacer « {} » introuvable ; une nouvelle page est créée", st(p, "replaces")));
                 }
             }
+            if kind == "dossier" {
+                // Un dossier n'a pas de contenu : s'il existe déjà, il est simplement réutilisé
+                let id = match existing {
+                    Some(id) => id,
+                    None => {
+                        let id = insert_page(c, &PageIn { title: title.into(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: Some(st(p, "summary").into()), content: None, is_template: false, template_id: None, module: None, author: author.to_string() })?;
+                        actions.push(json!({"action": "création", "title": title, "kind": "dossier", "code": ""}));
+                        id
+                    }
+                };
+                created.push((id, st(p, "parent").to_string()));
+                continue;
+            }
             let old_content = match existing {
                 Some(id) => page_row(c, id)?.map(|v| v["content"].clone()),
                 None => None,
@@ -287,10 +301,17 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             if parent.is_empty() {
                 continue;
             }
-            let pid = resolve_parent(c, space, &parent)?;
+            let mut pid = resolve_parent(c, space, &parent)?;
+            if pid.is_none() && !parent.contains(':') {
+                // Parent inconnu : un dossier de rangement à ce nom est créé (jamais une page)
+                let fid = insert_page(c, &PageIn { title: parent.clone(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: None, content: None, is_template: false, template_id: None, module: None, author: author.to_string() })?;
+                actions.push(json!({"action": "création", "title": parent, "kind": "dossier", "code": ""}));
+                pid = Some(fid);
+            }
             match pid {
                 Some(pid) if pid != id => {
-                    c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", params![pid, id])?;
+                    let pos: i64 = c.query_row("SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE parent_id=?1", [pid], |r| r.get(0))?;
+                    c.execute("UPDATE pages SET parent_id=?1, position=?3 WHERE id=?2 AND parent_id IS NOT ?1", params![pid, id, pos])?;
                 }
                 _ => warnings.push(format!("Page parente « {parent} » introuvable : page laissée à la racine")),
             }
@@ -442,5 +463,21 @@ mod tests {
         // la page parente qui partage le code n'est jamais touchée
         let t: String = c.query_row("SELECT title FROM pages WHERE code='wdpram01' AND parent_id IS NULL", [], |r| r.get(0)).unwrap();
         assert_eq!(t, "Maintenance Produits");
+    }
+
+    #[test]
+    fn folders_are_created_and_never_rewritten() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        // parent inconnu : un dossier de rangement est créé
+        let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "MOP Articles", "type": "procedure", "parent": "Articles", "markdown": "x"}]}), false, None, "t").unwrap();
+        assert_eq!(r["actions"].as_array().unwrap().len(), 3, "{r}");
+        let (k, n): (String, i64) = c.query_row("SELECT p.kind, (SELECT COUNT(*) FROM pages x WHERE x.parent_id=p.id) FROM pages p WHERE title='Articles'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((k.as_str(), n), ("dossier", 1));
+        // dossier déclaré dans le fichier : réutilisé tel quel, pas de nouvelle révision
+        let r = run_import(&c, &json!({"format": "silverdoc-pages/1", "pages": [{"title": "Articles", "type": "dossier"}, {"title": "Autre", "parent": "Articles", "markdown": "y"}]}), false, None, "t").unwrap();
+        assert_eq!(r["actions"].as_array().unwrap().len(), 1, "{r}");
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM pages WHERE kind='dossier'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
     }
 }

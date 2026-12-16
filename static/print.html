@@ -7,6 +7,10 @@
 <style>
   @page { size: A4; margin: 14mm 14mm 16mm; }
   body { background: #fff !important; font-size: 13.5px; }
+  .folder-sep { padding-top: 30vh; }
+  .folder-sep .folder-kicker { text-transform: uppercase; letter-spacing: .12em; color: #64748b; font-size: 12px; }
+  .folder-sep h1 { font-size: 34px; color: #1e3a8a; border-bottom: 3px solid #1e3a8a; padding-bottom: 8px; margin: 6px 0 18px; }
+  .folder-sep li { margin: 4px 0; color: #334155; } .folder-sep .mono { color: #64748b; font-size: 12px; }
   .doc { border: 0 !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important; background: #fff !important; }
   .doc { max-width: none; margin: 0; padding: 0; }
   .print-page + .print-page { break-before: page; }
@@ -96,27 +100,45 @@ function cartoucheCss(c) {
     ${box("bottom-right", f3, `${t.foot} ${t.pageNo} text-align: right; width: 30%;`)} }${c.theme === "verre" ? `
     @page :first { margin-top: 14mm; @top-left { content: none; } @top-center { content: none; } @top-right { content: none; } }` : ""}`;
 }
+/** Pages dans l'ordre de l'arborescence ; un dossier devient un intercalaire de chapitre. */
+async function sections(ordered) {
+  let html = "";
+  for (const t of ordered) {
+    if (t.kind === "dossier") {
+      const kids = ordered.filter((x) => x.parent_id === t.id);
+      html += `<section class="print-page folder-sep"><div class="folder-kicker">Chapitre</div><h1>${esc(t.title)}</h1>${kids.length ? `<ul>${kids.map((k) => `<li>${esc(k.title)}${k.code ? ` <span class="mono">${esc(k.code)}</span>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
+      continue;
+    }
+    const p = await api(`/api/pages/${t.id}`);
+    html += `<section class="print-page ${t.depth > 0 ? "sub" : ""}">${pageHtml(p, "print")}</section>`;
+  }
+  return html;
+}
 async function run() {
   await cartouche(scope === "page" ? `page=${id}` : `space=${id}`);
   if (scope === "page") {
     const p = await api(`/api/pages/${id}`);
     document.title = p.title;
-    out.innerHTML = `${card}<section class="print-page">${pageHtml(p, "print")}</section>`;
+    if (p.kind !== "dossier") { out.innerHTML = `${card}<section class="print-page">${pageHtml(p, "print")}</section>`; }
+    else {
+      // Export d'un dossier : le dossier puis tout ce qui est rangé dedans
+      const tree = await api(`/api/spaces/${p.space_id}/tree`);
+      const ordered = [{ ...tree.find((t) => t.id === p.id), depth: 0 }];
+      const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, t.kind === "dossier" ? depth : depth + 1); });
+      walk(p.id, 0);
+      out.innerHTML = card + await sections(ordered);
+    }
   } else if (scope === "space") {
     const spaces = await api("/api/spaces");
     const sp = spaces.find((s) => s.id === +id);
     const tree = await api(`/api/spaces/${id}/tree`);
     const ordered = [];
-    const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, depth + 1); });
+    const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, t.kind === "dossier" ? depth : depth + 1); });
     walk(0, 0);
     document.title = sp?.name || "Documentation";
     let html = `<section class="print-page cover"><h1>${esc(sp?.name || "")}</h1><p style="font-size:18px;color:var(--muted)">${esc(sp?.description || "")}</p><p style="color:var(--muted)">Édité le ${new Date().toLocaleDateString("fr-FR")}</p></section>
-      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
-    for (const t of ordered) {
-      const p = await api(`/api/pages/${t.id}`);
-      html += `<section class="print-page ${t.depth > 0 ? "sub" : ""}">${pageHtml(p, "print")}</section>`;
-    }
-    out.innerHTML = card + html;
+      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px;${t.kind === "dossier" ? "font-weight:700;margin-top:8px;color:#1e3a8a" : ""}">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
+    out.innerHTML = card + html + await sections(ordered);
   }
   await waitImages();
   document.body.dataset.ready = "1";

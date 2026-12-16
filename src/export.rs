@@ -30,6 +30,7 @@ pub fn kind_label(k: &str) -> &'static str {
         "param" => "Table de paramétrage",
         "ecran" => "Écran",
         "procedure" => "Procédure",
+        "dossier" => "Dossier",
         "table" => "Table BDD",
         "db" => "Schéma BDD",
         "page" => "Page",
@@ -66,15 +67,48 @@ fn space_pages(c: &Connection, space: i64) -> R<Vec<ExportPage>> {
     fn walk(c: &Connection, rows: &[(i64, Option<i64>)], parent: Option<i64>, depth: usize, out: &mut Vec<ExportPage>) -> R<()> {
         for (id, p) in rows.iter().filter(|(_, p)| *p == parent) {
             let _ = p;
+            let mut sub = depth + 1;
             if let Some(page) = page_row(c, *id)? {
+                // Les pages rangées dans un dossier gardent le niveau du dossier (chapitres)
+                if page["kind"] == "dossier" {
+                    sub = depth;
+                }
                 out.push(ExportPage { page, depth });
             }
-            walk(c, rows, Some(*id), depth + 1, out)?;
+            walk(c, rows, Some(*id), sub, out)?;
         }
         Ok(())
     }
     walk(c, &rows, None, 0, &mut out)?;
     Ok(out)
+}
+
+/// Un dossier et tout ce qui est rangé dedans (export d'un dossier).
+fn folder_pages(c: &Connection, folder: Value) -> R<Vec<ExportPage>> {
+    let id = folder["id"].as_i64().unwrap_or(0);
+    let space = folder["space_id"].as_i64().unwrap_or(0);
+    let all = space_pages(c, space)?;
+    let start = all.iter().position(|e| e.page["id"].as_i64() == Some(id));
+    let mut out = vec![];
+    if let Some(i) = start {
+        let d0 = all[i].depth;
+        out.push(ExportPage { page: folder, depth: 0 });
+        for e in all.into_iter().skip(i + 1).take_while(|e| is_inside(c, e.page["id"].as_i64().unwrap_or(0), id)) {
+            let depth = e.depth - d0;
+            out.push(ExportPage { page: e.page, depth });
+        }
+    }
+    Ok(out)
+}
+
+fn is_inside(c: &Connection, mut id: i64, folder: i64) -> bool {
+    while let Ok(Some(p)) = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get::<_, Option<i64>>(0)) {
+        if p == folder {
+            return true;
+        }
+        id = p;
+    }
+    false
 }
 
 /// Liste des dépendances d'une page : (type, code, libellé résolu, usage).
@@ -235,6 +269,11 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
     let lvl = ep.depth.min(2);
     let title_style = ["Title", "Heading1", "Heading2"][lvl];
     let kind = p["kind"].as_str().unwrap_or("libre");
+    if kind == "dossier" {
+        // Dossier de rangement : simple titre de chapitre, sans bandeau ni contenu
+        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or("")).bold().color("1E3A8A").size(if ep.depth == 0 { 48 } else { 36 })).style(title_style).page_break_before(!first))
+            .add_paragraph(Paragraph::new().add_run(Run::new().add_text(" ")).style("Normal"));
+    }
     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or(""))).style(title_style).page_break_before(!first && ep.depth == 0));
     // Bandeau type / code
     let mut meta = Paragraph::new().add_run(Run::new().add_text(format!(" {} ", kind_label(kind))).bold().color("FFFFFF").shading(Shading::new().fill(kind_color(kind))).size(18));
@@ -870,7 +909,7 @@ async fn export_page(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Stri
         let c = s.db.lock().unwrap();
         let page = page_row(&c, id)?.ok_or_else(not_found)?;
         let title = page["title"].as_str().unwrap_or("page").to_string();
-        let pages = vec![ExportPage { page, depth: 0 }];
+        let pages = if page["kind"] == "dossier" { folder_pages(&c, page)? } else { vec![ExportPage { page, depth: 0 }] };
         match fmt.as_str() {
             "docx" => (title.clone(), Some(build_docx(&c, &pages, &title, &crate::cartouche::resolve(&c, Some(id), None)?)?)),
             "xlsx" => (title, Some(build_xlsx(&c, &pages)?)),

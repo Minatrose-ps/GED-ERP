@@ -57,6 +57,7 @@ Variable d'environnement `SILVERDOC_BROWSER` : chemin d'Edge ou de Chrome pour l
 ## Fonctionnalités
 
 - **Pages** façon BookStack / Confluence, rangées en espaces et arborescence (glisser-déposer), recherche globale (Ctrl+K), historique des versions avec restauration.
+- **Dossiers de rangement** dans le menu (bouton 📁＋) : simples libellés, pas des pages. Clic = ouvrir/fermer, double-clic = renommer, menu ⋯ ou clic droit (page ou sous-dossier dedans, renommer, supprimer). On y range les pages par glisser-déposer ; supprimer un dossier ne supprime jamais ses pages (elles remontent d'un niveau). Un dossier s'exporte avec tout son contenu (Word, PDF, Excel) et devient un intercalaire de chapitre dans l'export d'un espace. Import : `"type": "dossier"`, ou un `parent` inconnu crée le dossier.
 - **Éditeur par blocs** : titres, texte (gras, italique, listes, code), encadrés (info, attention, danger, astuce), tableaux, code/SQL, images, **captures annotées**, **champs**. « Coller du Markdown » convertit un texte Markdown en blocs.
 - **Types de pages** : menu, programme, variable d'environnement (VE), table de paramétrage, écran, procédure, page libre ; chaque page peut avoir un **code** (ex. `VTE010`).
 - **Templates** : une page type par sorte d'objet (6 fournis, modifiables, et autant que vous voulez en plus).

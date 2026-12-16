@@ -48,7 +48,7 @@
 | `pages[].title` | oui | Titre lisible par un utilisateur (ex. « Saisie des commandes »), pas un nom technique. |
 | `pages[].type` | oui | Un de : `menu`, `prog` (programme / traitement), `ve` (variable d'environnement), `param` (table de paramétrage), `ecran`, `procedure` (mode opératoire), `libre`. |
 | `pages[].code` | recommandé | Identifiant unique dans SilverCS : code du menu, nom du programme, nom de la VE, nom de la table de paramétrage. **Sert à retrouver la page lors d'un ré-import** : garde exactement le même code. |
-| `pages[].parent` | non | Page sous laquelle ranger celle-ci : soit son titre exact, soit `type:CODE` (ex. `"menu:VTE000"`). La page parente peut être dans le même fichier. |
+| `pages[].parent` | non | Page sous laquelle ranger celle-ci : soit son titre exact, soit `type:CODE` (ex. `"menu:VTE000"`). La page parente peut être dans le même fichier. Si aucun titre ne correspond, un **dossier de rangement** à ce nom est créé dans le menu. |
 | `pages[].module` | non | Module fonctionnel (ex. « Ventes »). Repris dans le cartouche des exports. Sans valeur, il est déduit de l'arborescence. |
 | `pages[].summary` | recommandé | Une phrase : à quoi sert cet élément. |
 | `pages[].markdown` | oui | Corps de la page en Markdown (voir § 3). Dans le JSON, les retours à la ligne s'écrivent `\n` et les guillemets `\"`. |
@@ -100,6 +100,7 @@
 ## 5. Ce que fait l'import
 
 - Une page est **mise à jour** seulement si c'est **la même page** : même `type`, même `code` **et même `title`** (sans code : même titre sous le même `parent`). Sinon elle est **créée** : un import n'écrase jamais une autre page.
+- `"type": "dossier"` crée un **dossier de rangement** (libellé du menu, sans contenu). Un dossier déjà présent (même titre, même parent) est réutilisé tel quel, jamais modifié.
 - Plusieurs pages peuvent partager un `code` (ex. les onglets d'un écran : `wdpram01` › « Description », « Famille »…) : donne-leur le même `parent` et des titres différents.
 - Pour **renommer** une page par import, ajoute `"replaces": "Titre actuel"` : la page portant ce titre (même type et code) est mise à jour avec le nouveau titre.
 - Toute mise à jour de page existante est signalée dans l'aperçu et demande une confirmation ; une sauvegarde de la base est faite avant chaque import.

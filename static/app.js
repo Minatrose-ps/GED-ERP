@@ -57,6 +57,7 @@ function renderTree() {
     for (const p of (byParent[parent] || []).filter(matches)) {
       const kids = byParent[p.id] || [];
       const open = filter || !state.collapsed.has(p.id);
+      if (p.kind === "dossier") { frag.appendChild(folderItem(p, kids, open)); if (kids.length && open) { const c = h(`<div class="tree-children"></div>`); c.appendChild(build(p.id)); frag.appendChild(c); } continue; }
       const it = h(`<div class="tree-item ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="${esc(KINDS[p.kind] || "")}${p.code ? " " + esc(p.code) : ""}">
         <span class="tw">${kids.length ? (open ? "▼" : "▶") : ""}</span><span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>
         <span class="t ${p.code && mp.code === "below" ? "two" : ""}"><span class="tt">${esc(p.title)}</span>${p.code && mp.code === "below" ? `<small class="code mono">${esc(p.code)}</small>` : ""}</span>${p.code && mp.code === "side" ? `<small class="code mono">${esc(p.code)}</small>` : ""}
@@ -75,6 +76,100 @@ function renderTree() {
   tree.appendChild(build(0));
   if (!state.tree.length) tree.innerHTML = `<p class="empty-hint" style="padding:10px">Aucune page. Créez-en une avec « + Page » ou importez un fichier Copilot.</p>`;
 }
+
+// ---------- Dossiers de rangement (libellés du menu, pas des pages) ----------
+const countIn = (id) => state.tree.filter((x) => x.parent_id === id).reduce((n, x) => n + (x.kind === "dossier" ? countIn(x.id) : 1 + countIn(x.id)), 0);
+const toggleFolder = (id) => { state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
+function folderItem(p, kids, open) {
+  const n = countIn(p.id);
+  const it = h(`<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
+    <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${open && kids.length ? "📂" : "📁"}</span>
+    <span class="t"><span class="tt">${esc(p.title)}</span></span>${n ? `<small class="cnt">${n}</small>` : ""}
+    <button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`);
+  it.onclick = () => toggleFolder(p.id);
+  it.ondblclick = (e) => { e.preventDefault(); renameFolder(p); };
+  $(".add", it).onclick = (e) => { e.stopPropagation(); newPageDialog({ parent_id: p.id }); };
+  $(".more", it).onclick = (e) => { e.stopPropagation(); folderMenu(p, e.currentTarget); };
+  it.oncontextmenu = (e) => { e.preventDefault(); folderMenu(p, it, e); };
+  dragAndDrop(it, p);
+  return it;
+}
+function folderMenu(p, anchor, ev) {
+  document.querySelector(".ctx-menu")?.remove();
+  const m = h(`<div class="ctx-menu">
+    <button data-a="page">＋ Nouvelle page dans ce dossier</button><button data-a="sub">📁 Nouveau sous-dossier</button>
+    <button data-a="ren">✎ Renommer</button><button data-a="open">📄 Voir le contenu / exporter</button>
+    <hr><button data-a="del" class="danger">🗑 Supprimer le dossier</button></div>`);
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = `${Math.min(ev ? ev.clientX : r.right - 10, innerWidth - m.offsetWidth - 8)}px`;
+  m.style.top = `${Math.min(ev ? ev.clientY : r.bottom, innerHeight - m.offsetHeight - 8)}px`;
+  const close = () => { m.remove(); document.removeEventListener("mousedown", out, true); };
+  const out = (e) => { if (!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener("mousedown", out, true));
+  m.onclick = async (e) => {
+    const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
+    close();
+    if (a === "page") newPageDialog({ parent_id: p.id });
+    else if (a === "sub") newFolderDialog(p.id);
+    else if (a === "ren") renameFolder(p);
+    else if (a === "open") location.hash = `#/page/${p.id}`;
+    else if (a === "del") deleteFolder(p);
+  };
+}
+function newFolderDialog(parent_id = null) {
+  if (!state.space) return toast("Créez d'abord un espace", true);
+  const folders = state.tree.filter((x) => x.kind === "dossier");
+  const m = modal({
+    title: "Nouveau dossier",
+    body: `<p style="margin-top:0;color:var(--muted)">Un dossier est un simple libellé dans le menu pour ranger les pages (ce n'est pas une page). Glissez ensuite vos pages dessus.</p>
+      <label class="lbl">Nom du dossier</label><input class="input" data-t placeholder="ex. Articles, Achats, Procédures logistique…">
+      <label class="lbl">Placer dans</label><select class="input" data-p><option value="">(racine de l'espace)</option>${folders.map((f) => `<option value="${f.id}" ${f.id === parent_id ? "selected" : ""}>📁 ${esc(f.title)}</option>`).join("")}</select>`,
+    footer: `<button class="btn primary" data-ok>Créer</button>`,
+  });
+  setTimeout(() => $("[data-t]", m.el).focus(), 50);
+  const ok = async () => {
+    const t = $("[data-t]", m.el).value.trim(); if (!t) return toast("Nom obligatoire", true);
+    const pid = +$("[data-p]", m.el).value || null;
+    await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] } } } });
+    if (pid) state.collapsed.delete(pid);
+    m.close(); await loadTree(); toast(`Dossier « ${t} » créé : glissez-y vos pages`);
+  };
+  $("[data-ok]", m.el).onclick = ok;
+  $("[data-t]", m.el).onkeydown = (e) => { if (e.key === "Enter") ok(); };
+}
+async function renameFolder(p) {
+  const m = modal({ title: "Renommer le dossier", body: `<label class="lbl">Nom</label><input class="input" data-t value="${esc(p.title)}">`, footer: `<button class="btn primary" data-ok>Renommer</button>` });
+  const inp = $("[data-t]", m.el); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  const ok = async () => {
+    const t = inp.value.trim(); if (!t) return;
+    const full = await api(`/api/pages/${p.id}`);
+    await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: t, kind: "dossier", code: "", summary: full.summary || "", content: full.content, module: full.module || "" } });
+    m.close(); await loadTree(); if (state.pageId === p.id) route();
+  };
+  $("[data-ok]", m.el).onclick = ok;
+  inp.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+}
+async function deleteFolder(p) {
+  const n = countIn(p.id);
+  if (!(await confirmBox(`Supprimer le dossier « ${p.title} » ?${n ? ` Les ${n} page(s) rangée(s) dedans ne sont pas supprimées : elles remontent d'un niveau.` : ""}`, "Supprimer le dossier"))) return;
+  await api(`/api/pages/${p.id}`, { method: "DELETE" }); await loadTree();
+  if (state.pageId === p.id) location.hash = p.parent_id ? `#/page/${p.parent_id}` : `#/space/${state.space}`;
+}
+async function viewFolder(page) {
+  const kids = state.tree.filter((x) => x.parent_id === page.id);
+  main.innerHTML = `<div class="wrap"><div class="doc folder-view">${crumbsHtml(page)}
+    <div class="page-head"><h1>📁 ${esc(page.title)}</h1><div class="meta"><span class="kind k-dossier">Dossier</span><span class="stamp">${countIn(page.id)} page(s) rangée(s)</span></div>
+    <div class="page-actions"><button class="btn primary" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button>
+      <button class="btn" data-x="docx" title="Le dossier et toutes ses pages">⬇ Word</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button>
+      <button class="btn ghost danger" data-a="del">🗑 Supprimer le dossier</button></div></div>
+    ${kids.length ? `<div class="folder-list">${kids.map((k) => `<a class="folder-row" href="#/page/${k.id}">${k.kind === "dossier" ? `<span class="fico">📁</span>` : `<span class="kdot" style="background:${KIND_COLORS[k.kind] || "#94a3b8"}"></span>`}<b>${esc(k.title)}</b>${k.code ? `<span class="mono">${esc(k.code)}</span>` : ""}<span class="kind k-${esc(k.kind)}">${esc(k.kind === "dossier" ? `Dossier · ${countIn(k.id)}` : KINDS[k.kind] || k.kind)}</span></a>`).join("")}</div>`
+      : `<p class="empty-hint">Dossier vide. Glissez des pages dessus dans le menu, ou créez-en une avec « ＋ Page ici ».</p>`}</div></div>`;
+  const act = { page: () => newPageDialog({ parent_id: page.id }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), del: () => deleteFolder(page) };
+  $$("[data-a]", main).forEach((b) => (b.onclick = act[b.dataset.a]));
+  $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("page", page.id, b.dataset.x)));
+}
+$("#new-folder").onclick = () => { const cur = state.tree.find((x) => x.id === state.pageId && x.kind === "dossier"); newFolderDialog(cur ? cur.id : null); };
 
 // Glisser-déposer : au-dessus / dedans / en dessous
 let dragId = null;
@@ -103,7 +198,7 @@ function dragAndDrop(el, p) {
 
 $("#space-select").onchange = async (e) => { state.space = +e.target.value; localStorage.setItem("space", state.space); await loadTree(); location.hash = `#/space/${state.space}`; };
 $("#tree-filter").oninput = renderTree;
-$("#new-page").onclick = () => newPageDialog({ parent_id: state.pageId && state.tree.some((p) => p.id === state.pageId) ? null : null });
+$("#new-page").onclick = () => newPageDialog({ parent_id: state.tree.some((p) => p.id === state.pageId && p.kind === "dossier") ? state.pageId : null });
 $("#space-menu").onclick = () => spaceDialog();
 
 function spaceDialog() {
@@ -132,7 +227,7 @@ function spaceDialog() {
 async function newPageDialog({ parent_id = null, kind = "", code = "", title = "" } = {}) {
   if (!state.space) return toast("Créez d'abord un espace", true);
   const templates = await api("/api/templates");
-  const parents = state.tree.map((p) => `<option value="${p.id}" ${p.id === parent_id ? "selected" : ""}>${esc(p.title)}</option>`).join("");
+  const parents = state.tree.slice().sort((a, b) => (b.kind === "dossier") - (a.kind === "dossier")).map((p) => `<option value="${p.id}" ${p.id === parent_id ? "selected" : ""}>${p.kind === "dossier" ? "📁 " : ""}${esc(p.title)}</option>`).join("");
   const m = modal({
     title: "Nouvelle page",
     body: `<label class="lbl">Titre</label><input class="input" data-t value="${esc(title)}" placeholder="ex. Saisie des commandes">
@@ -464,7 +559,7 @@ async function viewSpace(id) {
   if (!sp) return viewHome();
   setLabel(sp.name);
   const counts = {};
-  state.tree.forEach((p) => (counts[p.kind] = (counts[p.kind] || 0) + 1));
+  state.tree.filter((p) => p.kind !== "dossier").forEach((p) => (counts[p.kind] = (counts[p.kind] || 0) + 1));
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>${esc(sp.name)}</h1><p style="color:var(--muted)">${esc(sp.description || "")}</p></div>
     <div class="page-actions"><button class="btn primary" data-new>+ Nouvelle page</button>
       <button class="btn" data-x="docx">⬇ Word (tout l'espace)</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button></div>
@@ -484,6 +579,7 @@ async function viewPage(id) {
   // Déplie les parents dans l'arbre
   (page.breadcrumb || []).forEach((c) => state.collapsed.delete(c.id));
   main.scrollTop = 0;
+  if (page.kind === "dossier") return viewFolder(page);
   state.cleanup = renderPage(main, page, { scroller: main });
   const doc = $(".doc", main);
   if (!page.is_template) doc.prepend(h(crumbsHtml(page)));
@@ -506,6 +602,7 @@ async function viewPage(id) {
 
 async function viewEdit(id) {
   const page = await api(`/api/pages/${id}`);
+  if (page.kind === "dossier") return viewPage(id);
   setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template); setLabel(`${page.title} (édition)`);
   state.pageId = id; renderTree();
   main.scrollTop = 0;
