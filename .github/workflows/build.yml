@@ -53,3 +53,12 @@ jobs:
             SilverDoc-windows.zip
             SilverDoc-windows.json
 
+      - name: Retirer les anciens fichiers Mac de la Release « latest »
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in SilverDoc-macos.dmg SilverDoc-macos.zip SilverDoc-macos.json; do
+            gh release delete-asset latest "$f" -y --repo "${{ github.repository }}" || true
+          done
