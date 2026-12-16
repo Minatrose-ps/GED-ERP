@@ -67,7 +67,7 @@ function blockHtml(page, b, mode) {
     case "screenshot":
       if (!b.image_id) return mode === "print" ? "" : `<p class="empty-hint">📷 Capture d'écran à ajouter (mode Modifier).</p>`;
       if (mode === "print") return `<figure><img src="/api/pages/${page.id}/shot/${encodeURIComponent(b.id)}?v=${encodeURIComponent(page.updated_at)}" alt="">${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ""}</figure>`;
-      return `<div class="shot-marker" data-shot="${esc(b.id)}"><img src="/api/images/${b.image_id}" alt=""><div><b>📷 ${esc(b.caption || "Capture d'écran")}</b><small>${(b.zones || []).length} zone(s) — affichée à droite, suit votre lecture</small></div></div>`;
+      return `<div class="shot-marker" data-shot="${esc(b.id)}"><img src="/api/images/${b.image_id}" alt=""><div><b>📷 ${esc(b.caption || "Capture d'écran")}</b><small>${(b.zones || []).length ? (b.zones || []).length + " zone(s) — " : ""}affichée à droite, suit votre lecture</small></div></div>`;
     case "field": {
       const shot = blocks.find((x) => x.id === b.shot && x.type === "screenshot") || blocks.find((x) => x.type === "screenshot" && (x.zones || []).some((z) => z.id === b.zone));
       const n = b.zone && shot ? zoneNumber(shot, b.zone) : null;
@@ -129,12 +129,13 @@ export function stageHtml(shot, fieldsByZone = {}) {
 
 /**
  * Affiche une page dans `root`. Si la page contient des captures, un panneau à droite
- * affiche la capture de la section en cours et surligne la zone du champ en cours de lecture.
+ * affiche la capture du passage en cours de lecture et surligne les zones dont il parle
+ * (champ lié à une zone, ou renvois [[zone:N]] dans le texte).
  */
 export function renderPage(root, page, { scroller } = {}) {
   const blocks = page.content.blocks || [];
   const shots = blocks.filter((b) => b.type === "screenshot" && b.image_id);
-  root.innerHTML = `<div class="page-wrap ${shots.length ? "with-shot" : ""}"><div class="doc">${pageHtml(page)}${backlinksHtml(page)}</div>${shots.length ? `<aside class="shot-panel"><div class="sp-head"><b></b>
+  root.innerHTML = `<div class="page-wrap ${shots.length ? "with-shot" : ""}"><div class="doc">${pageHtml(page)}${backlinksHtml(page)}</div>${shots.length ? `<aside class="shot-panel"><div class="sp-head"><b></b><span class="sp-count"></span>
       <select class="input" style="width:auto;padding:2px 6px;font-size:12px" data-mode title="Affichage des zones">
         <option value="all">Toutes les zones</option><option value="dim">Estomper les autres</option><option value="only">Zone active seule</option></select>
       <button class="btn sm ghost" data-zoom title="Agrandir">⤢</button></div><div class="sp-body"></div></aside>` : ""}</div>`;
@@ -144,94 +145,135 @@ export function renderPage(root, page, { scroller } = {}) {
   modeSel.value = localStorage.getItem("zoneMode") || "dim";
   const fieldsByZone = {};
   blocks.filter((b) => b.type === "field" && b.zone).forEach((b) => (fieldsByZone[b.zone] = b));
-  let currentShot = null, activeZone = null, hoverLock = null;
+
+  // Pour chaque bloc : la capture qui l'accompagne (la dernière rencontrée, ou celle du champ) et ses zones
+  const zoneByN = (shot, n) => (shot?.zones || []).find((z, i) => String(z.n ?? i + 1) === String(n))?.id;
+  const owner = {}, zonesOf = {};
+  let cur = null;
+  for (const b of blocks) {
+    if (b.type === "screenshot" && b.image_id) cur = b;
+    const sh = (b.shot && shots.find((s) => s.id === b.shot)) || cur || shots[0];
+    owner[b.id] = sh;
+    const z = new Set();
+    if (b.type === "field" && b.zone) z.add(b.zone);
+    const scan = (t) => String(t || "").replace(/\[\[zone:\s*([^\]|]+)/gi, (_, n) => { const id = zoneByN(sh, n.trim()); if (id) z.add(id); return ""; });
+    scan(b.text); scan(b.caption); (b.rows || []).forEach((r) => r.forEach(scan));
+    zonesOf[b.id] = z;
+  }
+  // Zone → premier passage qui en parle (pour le clic sur la zone)
+  const zoneTarget = (shot, zid) => blocks.find((b) => owner[b.id] === shot && zonesOf[b.id].has(zid) && b.type !== "screenshot");
+  let currentShot = null, active = new Set(), hoverLock = null, readingId = null;
 
   const applyMode = () => {
     const st = $(".shot-stage", body);
     if (!st) return;
-    st.classList.toggle("dim-others", modeSel.value === "dim" && !!activeZone);
-    st.classList.toggle("only-active", modeSel.value === "only" && !!activeZone);
+    st.classList.toggle("dim-others", modeSel.value === "dim" && active.size > 0);
+    st.classList.toggle("only-active", modeSel.value === "only" && active.size > 0);
   };
   modeSel.onchange = () => { localStorage.setItem("zoneMode", modeSel.value); applyMode(); };
 
+  const zoneTip = (shot, zid, num) => {
+    const f = fieldsByZone[zid];
+    if (f) return fieldTip(page, f);
+    const z = (shot.zones || []).find((x) => x.id === zid), t = zoneTarget(shot, zid);
+    const desc = z?.label || (t ? plain(t.text || t.caption || "") : "");
+    return `<b>Zone ${esc(num)}</b>${desc ? `<div class="tt-desc">${esc(desc.length > 240 ? desc.slice(0, 240) + "…" : desc)}</div>` : ""}${t ? `<div class="tt-col">Clic : aller au paragraphe</div>` : ""}`;
+  };
   const showShot = (shot) => {
     if (currentShot === shot) return;
     currentShot = shot;
     headTitle.textContent = `📷 ${shot.caption || "Capture d'écran"}`;
+    $(".sp-count", panel).textContent = shots.length > 1 ? `${shots.indexOf(shot) + 1} / ${shots.length}` : "";
     body.innerHTML = stageHtml(shot, fieldsByZone);
+    body.classList.remove("sp-swap"); void body.offsetWidth; body.classList.add("sp-swap");
     $$(".shot-marker", root).forEach((m) => m.classList.toggle("active", m.dataset.shot === shot.id));
     $$(".zone", body).forEach((z) => {
-      const f = fieldsByZone[z.dataset.zone];
-      z.onmousemove = (e) => showTip(f ? fieldTip(page, f) : `<b>Zone ${esc($(".zn", z).textContent)}</b><div class="tt-desc">Aucun champ lié</div>`, e.clientX, e.clientY);
+      const zid = z.dataset.zone, f = fieldsByZone[zid];
+      z.onmousemove = (e) => showTip(zoneTip(shot, zid, $(".zn", z).textContent), e.clientX, e.clientY);
       z.onmouseenter = () => { if (f) highlightField(f.id, true); };
       z.onmouseleave = () => { hideTip(); if (f) highlightField(f.id, false); };
       z.onclick = () => {
-        const el = f && $(`.field[data-field="${CSS.escape(f.id)}"]`, root);
-        if (el) { hoverLock = f.zone; setActive(f.zone); el.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => (hoverLock = null), 900); }
+        const t = f || zoneTarget(shot, zid);
+        const el = t && $(`.blk[data-bid="${CSS.escape(t.id)}"]`, root);
+        if (el) { hoverLock = true; setActive(new Set([zid])); setReading(t.id); el.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => (hoverLock = null), 900); }
       };
     });
-    activeZone = null;
+    active = new Set();
     applyMode();
   };
 
-  const highlightField = (fid, on) => { const el = $(`.field[data-field="${CSS.escape(fid)}"]`, root); el && el.classList.toggle("active", on || el.dataset.zone === activeZone); };
-
-  const setActive = (zoneId) => {
-    activeZone = zoneId;
-    $$(".zone", body).forEach((z) => z.classList.toggle("active", z.dataset.zone === zoneId));
-    $$(".field", root).forEach((f) => f.classList.toggle("active", !!zoneId && f.dataset.zone === zoneId));
+  const highlightField = (fid, on) => { const el = $(`.field[data-field="${CSS.escape(fid)}"]`, root); el && el.classList.toggle("active", on || active.has(el.dataset.zone)); };
+  const setReading = (bid) => {
+    if (readingId === bid) return;
+    readingId = bid;
+    $$(".blk.reading", root).forEach((x) => x.classList.remove("reading"));
+    const el = bid && $(`.blk[data-bid="${CSS.escape(bid)}"]`, root);
+    if (el && zonesOf[bid]?.size) el.classList.add("reading");
+  };
+  const setActive = (set) => {
+    active = set;
+    $$(".zone", body).forEach((z) => z.classList.toggle("active", active.has(z.dataset.zone)));
+    $(".shot-stage", body)?.classList.toggle("multi", active.size > 1);
+    $$(".field", root).forEach((f) => f.classList.toggle("active", active.has(f.dataset.zone) && f.dataset.shot === currentShot?.id));
     applyMode();
-    // Fait défiler le panneau pour garder la zone visible si l'image est haute
-    const z = zoneId && $(`.zone[data-zone="${CSS.escape(zoneId)}"]`, body);
+    // Garde la première zone active visible si l'image est haute
+    const z = [...active].map((id) => $(`.zone[data-zone="${CSS.escape(id)}"]`, body)).find(Boolean);
     if (z) {
       const zr = z.getBoundingClientRect(), br = body.getBoundingClientRect();
       if (zr.top < br.top + 20 || zr.bottom > br.bottom - 20) body.scrollTop += zr.top - br.top - br.height / 3;
     }
   };
+  const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
-  // Élément de référence : celui qui croise la ligne à 40 % de la hauteur visible
+  // Passage de référence : le bloc qui croise la ligne à 40 % de la hauteur visible
   const sc = scroller || root.closest("#main") || document.scrollingElement;
-  const markers = $$(".shot-marker, .field", root);
+  const els = $$(".doc > .blk", root);
   const onScroll = () => {
     if (hoverLock) return;
-    const line = sc.getBoundingClientRect().top + sc.clientHeight * 0.4;
-    let cur = null;
-    for (const m of markers) { if (m.getBoundingClientRect().top <= line) cur = m; else break; }
-    // Bas de page atteint : le dernier élément devient actif
+    const top = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top;
+    const line = top + sc.clientHeight * 0.4;
+    let el = null;
+    for (const m of els) { if (m.getBoundingClientRect().top <= line) el = m; else break; }
     if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) {
-      const vis = markers.filter((m) => m.getBoundingClientRect().top < sc.getBoundingClientRect().bottom);
-      if (vis.length) cur = vis[vis.length - 1];
+      const vis = els.filter((m) => m.getBoundingClientRect().top < top + sc.clientHeight);
+      if (vis.length) el = vis[vis.length - 1];
     }
-    cur = cur || markers[0];
-    if (!cur) return;
-    const shotId = cur.dataset.shot;
-    const shot = shots.find((s) => s.id === shotId) || currentShot || shots[0];
+    el = el || els[0];
+    if (!el) return;
+    const bid = el.dataset.bid, shot = owner[bid] || currentShot || shots[0];
     showShot(shot);
-    const zone = cur.classList.contains("field") && cur.dataset.shot === shot.id ? cur.dataset.zone : null;
-    if (zone !== activeZone) setActive(zone || null);
+    setReading(bid);
+    const z = zonesOf[bid] || new Set();
+    if (!sameSet(z, active)) setActive(new Set(z));
   };
   let raf = 0;
   const handler = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(onScroll); };
   sc.addEventListener("scroll", handler, { passive: true });
   window.addEventListener("resize", handler);
 
-  // Survol d'un champ dans le texte → zone surlignée
+  // Survol d'un champ ou d'un renvoi [[zone:N]] dans le texte → zone surlignée sur sa capture
   $$(".field", root).forEach((f) => {
     f.addEventListener("mouseenter", () => {
       if (!f.dataset.zone) return;
       const shot = shots.find((s) => s.id === f.dataset.shot);
-      if (shot) { showShot(shot); setActive(f.dataset.zone); }
+      if (shot) { showShot(shot); setActive(new Set([f.dataset.zone])); }
     });
+  });
+  $$(".zref", root).forEach((r) => {
+    const bid = r.closest(".blk")?.dataset.bid, shot = bid && owner[bid], zid = shot && zoneByN(shot, r.dataset.zn);
+    if (!zid) { r.classList.add("zref-missing"); return; }
+    r.addEventListener("mouseenter", () => { hoverLock = true; showShot(shot); setActive(new Set([zid])); });
+    r.addEventListener("mouseleave", () => { hoverLock = null; onScroll(); });
   });
   $$(".shot-marker", root).forEach((m) => (m.onclick = () => { const s = shots.find((x) => x.id === m.dataset.shot); s && showShot(s); }));
   $("[data-zoom]", panel).onclick = () => {
     if (!currentShot) return;
-    const m = modal({ title: currentShot.caption || "Capture d'écran", body: stageHtml(currentShot), wide: true });
+    const shot = currentShot;
+    const m = modal({ title: shot.caption || "Capture d'écran", body: stageHtml(shot), wide: true });
     $$(".zone", m.el).forEach((z) => {
-      const f = fieldsByZone[z.dataset.zone];
-      z.onmousemove = (e) => showTip(f ? fieldTip(page, f) : "Aucun champ lié", e.clientX, e.clientY);
+      z.onmousemove = (e) => showTip(zoneTip(shot, z.dataset.zone, $(".zn", z).textContent), e.clientX, e.clientY);
       z.onmouseleave = hideTip;
-      z.classList.toggle("active", z.dataset.zone === activeZone);
+      z.classList.toggle("active", active.has(z.dataset.zone));
     });
   };
   showShot(shots[0]);

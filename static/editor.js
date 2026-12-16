@@ -353,7 +353,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
       b.zones.forEach((z, i) => {
         const fs = fieldsOf(z);
         const row = h(`<div class="zl ${selZone === z.id ? "sel" : ""}"><span class="n">${z.n || i + 1}</span>
-          <span class="grow">${fs.length ? fs.map((f) => `<b>${esc(f.name || "(champ sans nom)")}</b>`).join(", ") : `<span class="empty-hint">aucun champ lié</span>`}</span>
+          <span class="grow">${fs.length ? fs.map((f) => `<b>${esc(f.name || "(champ sans nom)")}</b>`).join(", ") : `<input class="input zl-lab" data-lab placeholder="Libellé de la zone (infobulle) — citez-la dans le texte avec /zone ${z.n || i + 1}" value="${esc(z.label || "")}">`}</span>
           ${fs.length ? "" : `<button class="btn sm" data-mk>+ Créer le champ</button>`}
           <button class="btn sm ghost" data-up title="Monter (renuméroter)">↑</button><button class="btn sm ghost" data-down title="Descendre">↓</button>
           <button class="btn sm ghost danger" data-rm title="Supprimer la zone">✕</button></div>`);
@@ -361,6 +361,8 @@ export function openEditor(root, original, { onSaved, onCancel }) {
         $("[data-rm]", row).onclick = (e) => { e.stopPropagation(); removeZone(z.id); };
         $("[data-up]", row).onclick = (e) => { e.stopPropagation(); if (i > 0) { [b.zones[i - 1], b.zones[i]] = [b.zones[i], b.zones[i - 1]]; renumber(); touch(); renderBlocks(b.id); } };
         $("[data-down]", row).onclick = (e) => { e.stopPropagation(); if (i < b.zones.length - 1) { [b.zones[i + 1], b.zones[i]] = [b.zones[i], b.zones[i + 1]]; renumber(); touch(); renderBlocks(b.id); } };
+        const lab = $("[data-lab]", row);
+        if (lab) { lab.onclick = (e) => e.stopPropagation(); lab.oninput = () => { z.label = lab.value; touch(); }; }
         const mk = $("[data-mk]", row);
         if (mk) mk.onclick = (e) => { e.stopPropagation(); createFieldFor(z); };
         list.appendChild(row);

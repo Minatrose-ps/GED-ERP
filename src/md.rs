@@ -74,6 +74,14 @@ pub fn to_blocks(md: &str, ids: &mut IdGen) -> Vec<Value> {
                 continue;
             }
         }
+        // Capture d'écran placée dans le fil du texte : ligne seule « [[capture:ID]] » ou « [[capture:ID|légende]] »
+        if let Some(inner) = trimmed.strip_prefix("[[capture:").and_then(|r| r.strip_suffix("]]")) {
+            flush(&mut para, &mut blocks, ids);
+            let (id, caption) = inner.split_once('|').map(|(a, b)| (a.trim(), b.trim())).unwrap_or((inner.trim(), ""));
+            blocks.push(json!({"id": ids.next(), "type": "screenshot", "ref": id, "image_id": null, "caption": caption, "zones": []}));
+            i += 1;
+            continue;
+        }
         if trimmed == "---" || trimmed == "***" {
             flush(&mut para, &mut blocks, ids);
             blocks.push(json!({"id": ids.next(), "type": "divider"}));

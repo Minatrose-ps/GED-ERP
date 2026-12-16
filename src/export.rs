@@ -46,6 +46,7 @@ fn kind_color(k: &str) -> &'static str {
         "procedure" => "A16207",
         "table" => "BE185D",
         "db" => "4338CA",
+        "zone" => "E11D48",
         _ => "475569",
     }
 }

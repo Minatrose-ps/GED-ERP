@@ -14,12 +14,13 @@ const TYPES = [
   ["table", "table", "Table ou champ BDD", "▦", "TABLE ou TABLE.CHAMP"],
   ["bdd", "db", "Schéma BDD", "🗺", "base, domaine ou « mon schéma »"],
   ["web", "web", "Lien web", "🌐", "adresse http(s)"],
+  ["zone", "zone", "Zone de la capture", "①", "renvoi numéroté vers une zone de la capture en cours"],
 ];
 const CODE_KINDS = ["prog", "menu", "ecran", "ve", "param", "procedure"];
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const RECENT_KEY = "slashRecent";
 const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch { return []; } };
-const remember = (it) => localStorage.setItem(RECENT_KEY, JSON.stringify([it, ...recent().filter((x) => x.ref !== it.ref)].slice(0, 6)));
+const remember = (it) => it.kind !== "zone" && localStorage.setItem(RECENT_KEY, JSON.stringify([it, ...recent().filter((x) => x.ref !== it.ref)].slice(0, 6)));
 
 /** Position écran du caractère `pos` d'un textarea (technique du « miroir »). */
 function caretXY(t, pos) {
@@ -86,6 +87,11 @@ export function attachSlash(t) {
     const { type, q } = parse(), my = ++token;
     // Saisie d'une adresse web directe
     if (!type && /^https?:\/\/\S+$/i.test(q)) { items = [{ html: `<span class="sl-ic">🌐</span><span class="sl-l">Lien vers <b>${esc(q)}</b></span>`, run: () => { const a = start; close(); replaceWith(`[${q}](${q}) `, null, null, a); } }]; sel = 0; return draw("Lien web"); }
+    if (type && type[1] === "zone") {
+      const n = (q.match(/\d+/) || [""])[0];
+      items = n ? [{ html: `<span class="zref">${esc(n)}</span><span class="sl-l"><b>Zone ${esc(n)}</b><small>surlignée sur la capture quand on lit ce paragraphe</small></span>`, run: () => insertRef(`[[zone:${n}]]`, "Zone " + n, "zone") }] : [];
+      sel = 0; return draw("① Zone de la capture <small>tapez son numéro</small>");
+    }
     if (type && type[1] === "web") {
       const url = /^https?:\/\//i.test(q) ? q : "https://";
       items = [{ html: `<span class="sl-ic">🌐</span><span class="sl-l"><b>Insérer un lien web</b><small>${q ? esc(q) : "le texte du lien sera sélectionné pour être remplacé"}</small></span>`, run: () => { const a = start; close(); const txt = "texte du lien"; replaceWith(`[${txt}](${url}) `, 1, 1 + txt.length, a); } }];

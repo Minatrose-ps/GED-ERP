@@ -82,6 +82,11 @@ export function inline(src, resolved = {}) {
         const kind = inner.slice(0, colon).trim().toLowerCase();
         let [target, label] = inner.slice(colon + 1).split("|");
         target = (target || "").trim();
+        if (kind === "zone" && target) {
+          // Renvoi vers une zone numérotée de la capture affichée à droite
+          out += `<span class="zref" data-zn="${esc(target)}" title="${esc(label ? label.trim() : "Zone " + target + " de la capture")}">${esc(target)}</span>`;
+          i = end + 2; continue;
+        }
         if (REF_KINDS.includes(kind) && target) {
           out += refHtml(kind, target, (label || target).trim(), resolved);
           i = end + 2; continue;
@@ -122,7 +127,7 @@ export function mdText(src, resolved = {}) {
     if (b || n) {
       flushP();
       const want = b ? "ul" : "ol";
-      if (list !== want) { closeL(); out += `<${want}>`; list = want; }
+      if (list !== want) { closeL(); out += want === "ol" && +n[0].trim().split(".")[0] > 1 ? `<ol start="${+n[0].trim().split(".")[0]}">` : `<${want}>`; list = want; }
       out += `<li>${inline((b || n)[1], resolved)}</li>`;
     } else if (!line.trim()) { flushP(); closeL(); }
     else { closeL(); para.push(line); }

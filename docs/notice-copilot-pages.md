@@ -61,6 +61,7 @@
 | `fields[].zone` | non | Position du champ sur la capture, en fractions de l'image : `{ "x": 0.19, "y": 0.18, "w": 0.16, "h": 0.07 }` (0 = bord gauche/haut, 1 = bord droit/bas). Utilisé seulement avec `screenshot`. |
 | `pages[].screenshot` | non | Capture d'écran intégrée : `"data:image/png;base64,…"` (PNG ou JPEG). **Copilot ne sait pas produire d'image : laisse ce champ de côté**, il sert aux scripts. Une capture déjà posée dans SilverDoc n'est jamais remplacée. |
 | `pages[].screen_caption` | non | Légende de la capture. |
+| `pages[].screenshots` | non | **Plusieurs captures dans le fil du texte** (modes opératoires) : `[{ "id": "menu", "image": "data:image/png;base64,…", "caption": "…", "zones": [{ "x", "y", "w", "h", "label": "infobulle" }] }]`. Chaque capture est placée dans `markdown` par une ligne seule `[[capture:menu]]` (ou `[[capture:menu|légende]]`). Les zones sont numérotées 1, 2, 3… dans l'ordre. Comme `screenshot`, réservé aux scripts. Ré-import sans image : la capture déjà posée est gardée. |
 | `uses.ve` | non | Variables d'environnement lues : chaînes `"CODE"` ou objets `{ "code", "note" }`. |
 | `uses.param` | non | Tables de paramétrage utilisées (même forme). |
 | `uses.menus`, `uses.programs`, `uses.screens`, `uses.procedures` | non | Autres éléments SilverCS liés (même forme). |
@@ -86,6 +87,7 @@
   - `[[db:BASE]]` ou `[[db:BASE/Domaine]]` pour ouvrir le schéma d'une base (ou un domaine d'utilisation, ou un « mon schéma »), ex. `[[db:SILVERCS/Ventes ( Livraison, facturation )]]`,
   - `[[page:Titre exact]]` pour une page sans code,
   - libellé personnalisé possible : `[[ve:VTE_CTRL_ENCOURS|contrôle d'encours]]`.
+- **Renvoi vers une zone** de la capture qui précède : `[[zone:2]]` (pastille numérotée). En lecture, la capture du paragraphe s'affiche à droite et ses zones citées sont surlignées. Pour une synchronisation fine, mettez une étape par paragraphe (ligne vide entre les étapes).
 
 ## 4. Structure conseillée selon le type
 

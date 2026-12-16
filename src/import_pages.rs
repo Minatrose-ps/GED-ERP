@@ -40,12 +40,38 @@ fn normalize_kind(k: &str) -> Option<&'static str> {
 
 /// Construit le contenu d'une page à partir de la description Copilot,
 /// en conservant les captures et zones déjà dessinées si la page existe.
-fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i64>) -> Value {
+fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i64>, caps: &std::collections::HashMap<String, i64>) -> Value {
     let mut ids = IdGen(0, format!("i{idx}_"));
     let mut blocks = to_blocks(st(p, "markdown"), &mut ids);
+    // Captures placées dans le texte ([[capture:ID]]) : image et zones fournies dans pages[].screenshots
+    let shots_def = p.get("screenshots").and_then(Value::as_array).cloned().unwrap_or_default();
+    for b in blocks.iter_mut() {
+        let Some(r) = b.get("ref").and_then(Value::as_str).map(String::from) else { continue };
+        if b["type"] != "screenshot" { continue; }
+        let def = shots_def.iter().find(|d| st(d, "id") == r);
+        b["id"] = json!(format!("cap_{}", r.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>()));
+        b["image_id"] = caps.get(&r).map(|v| json!(v)).unwrap_or(json!(null));
+        // Sans image dans le fichier : on garde celle (et les zones) déjà posées sur la page
+        if b["image_id"].is_null() {
+            let bid = b["id"].clone();
+            let prev = old.and_then(|o| o["blocks"].as_array()).and_then(|ob| ob.iter().find(|x| x["id"] == bid && x["image_id"].is_i64()).cloned());
+            if let Some(prev) = prev { *b = prev; continue; }
+        }
+        if let Some(d) = def {
+            if b["caption"].as_str().unwrap_or("").is_empty() { b["caption"] = json!(st(d, "caption")); }
+            let zones: Vec<Value> = d.get("zones").and_then(Value::as_array).into_iter().flatten().enumerate().filter_map(|(k, z)| {
+                let g = |key: &str| z.get(key).and_then(Value::as_f64).map(|v| v.clamp(0.0, 1.0));
+                let n = z.get("n").and_then(Value::as_i64).unwrap_or(k as i64 + 1);
+                Some(json!({"id": format!("z{n}"), "n": n, "x": g("x")?, "y": g("y")?, "w": g("w")?, "h": g("h")?, "label": st(z, "label")}))
+            }).collect();
+            b["zones"] = json!(zones);
+        }
+        b.as_object_mut().map(|o| o.remove("ref"));
+    }
     let fields = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
     let old_blocks = old.and_then(|o| o["blocks"].as_array()).cloned().unwrap_or_default();
-    let mut old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot").cloned().collect();
+    // Les captures placées dans le texte (cap_…) sont gérées avec le texte, pas dans « Écran et champs »
+    let mut old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot" && !b["id"].as_str().unwrap_or("").starts_with("cap_")).cloned().collect();
     // Une capture fournie dans le fichier ne remplace qu'une capture vide (jamais une capture déjà posée).
     let has_old_image = old_shots.iter().any(|s| s["image_id"].is_i64());
     if new_image.is_some() && !has_old_image { old_shots.clear(); }
@@ -215,7 +241,19 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                     Err(e) => { warnings.push(format!("« {title} » : capture ignorée ({e})")); None }
                 },
             };
-            let content = build_content(p, i, old_content.as_ref(), new_image);
+            let mut caps = std::collections::HashMap::new();
+            for d in p.get("screenshots").and_then(Value::as_array).into_iter().flatten() {
+                let (cid, src) = (st(d, "id"), st(d, "image"));
+                if cid.is_empty() || src.is_empty() { continue; }
+                match decode_image(src) {
+                    Ok((mime, data, w, h)) => {
+                        c.execute("INSERT INTO images(mime, data, width, height) VALUES (?1, ?2, ?3, ?4)", params![mime, data, w, h])?;
+                        caps.insert(cid.to_string(), c.last_insert_rowid());
+                    }
+                    Err(e) => warnings.push(format!("« {title} » : capture « {cid} » ignorée ({e})")),
+                }
+            }
+            let content = build_content(p, i, old_content.as_ref(), new_image, &caps);
             let input = PageIn {
                 title: title.into(),
                 space_id: Some(space),
@@ -311,6 +349,45 @@ mod tests {
         assert!(blocks.iter().any(|b| b["name"] == "Code client" && b["zone"] == "z1"));
         let parent: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get(0)).unwrap();
         assert!(parent.is_some());
+    }
+
+    #[test]
+    fn procedure_with_several_captures_in_text() {
+        use base64::Engine;
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()));
+        let md = "## Accès\n\n[[capture:menu]]\n\nCliquer [[zone:1]].\n\n[[capture:ecran|Écran]]\n\nCocher [[zone:2]].";
+        let data = json!({"format": "silverdoc-pages/1", "pages": [{"title": "MOP", "type": "procedure", "code": "MOP1", "markdown": md,
+            "screenshots": [{"id": "menu", "image": url, "caption": "Menu", "zones": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "label": "Tuile"}]},
+                            {"id": "ecran", "image": url, "zones": [{"x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1}, {"x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}]}]}]});
+        run_import(&c, &data, false, None, "test").unwrap();
+        let id: i64 = c.query_row("SELECT id FROM pages WHERE code='MOP1'", [], |r| r.get(0)).unwrap();
+        let blocks = page_row(&c, id).unwrap().unwrap()["content"]["blocks"].as_array().unwrap().clone();
+        let shots: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "screenshot").collect();
+        assert_eq!(shots.len(), 2);
+        assert_eq!(shots[0]["id"], "cap_menu");
+        assert_eq!(shots[0]["caption"], "Menu");
+        assert_eq!(shots[0]["zones"][0]["label"], "Tuile");
+        assert_eq!(shots[1]["caption"], "Écran");
+        assert_eq!(shots[1]["zones"][1]["id"], "z2");
+        assert!(shots.iter().all(|s| s["image_id"].is_i64()));
+        // Les captures restent dans le fil du texte (pas de section « Écran et champs »)
+        assert!(!blocks.iter().any(|b| b["text"] == "Écran et champs"));
+        let pos = |t: &str| blocks.iter().position(|b| b["text"].as_str().is_some_and(|x| x.contains(t))).unwrap();
+        let pos_id = |i: &str| blocks.iter().position(|b| b["id"] == i).unwrap();
+        assert!(pos_id("cap_menu") < pos("Cliquer") && pos("Cliquer") < pos_id("cap_ecran") && pos_id("cap_ecran") < pos("Cocher"));
+        // Ré-import sans images : celles déjà posées sont gardées, sans doublon
+        let mut d2 = data.clone();
+        d2["pages"][0]["screenshots"] = json!([]);
+        run_import(&c, &d2, false, None, "test").unwrap();
+        let blocks = page_row(&c, id).unwrap().unwrap()["content"]["blocks"].as_array().unwrap().clone();
+        let shots: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "screenshot").collect();
+        assert_eq!(shots.len(), 2);
+        assert!(shots.iter().all(|s| s["image_id"].is_i64()));
     }
 
     #[test]
