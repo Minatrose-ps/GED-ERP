@@ -730,6 +730,7 @@ async function viewImport(kind) {
     <div class="page-actions"><a class="btn" href="/docs/notice-copilot-pages.md" download>📄 Télécharger la notice Copilot (pages)</a><a class="btn ghost" href="/docs/exemple-pages.json" download>Exemple de fichier</a></div>
     <div class="ed-section">
       <div class="step"><i>1</i>Choisissez le fichier JSON produit par Copilot</div><div data-drop></div>
+      <div class="step"><i>1b</i>Images des captures (facultatif) : les fichiers PNG ou JPG cités dans le JSON (<span class="mono">"image": "01-menu.png"</span>)</div><div data-imgs></div><div data-imgcheck class="muted-s"></div>
       <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">…ou coller le contenu JSON à la main</summary><textarea class="input mono" rows="10" data-json placeholder='{"format": "silverdoc-pages/1", "pages": [...]}' style="margin-top:6px"></textarea></details>
       <div class="step"><i>2</i>Espace de destination</div>
       <select class="input" style="width:auto" data-space><option value="">Celui indiqué dans le fichier</option>${state.spaces.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
@@ -737,10 +738,57 @@ async function viewImport(kind) {
       <div class="row"><button class="btn" data-preview style="font-size:15px;padding:8px 16px">👁 Prévisualiser</button><button class="btn primary" data-run style="font-size:15px;padding:8px 18px">⬆ Importer les pages</button></div>
       <div data-report class="report" style="margin-top:12px"></div></div>`;
   const ta = $("[data-json]", box);
-  $("[data-drop]", box).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; run(true); }));
+  $("[data-drop]", box).appendChild(fileDrop(".json,application/json", "Fichier de pages (.json)", (text) => { ta.value = text; checkImages(); run(true); }));
+  // Images jointes : associées aux captures du JSON par leur nom de fichier
+  const imgs = new Map();
+  const keyOf = (n) => String(n).split(/[\\/]/).pop().trim().toLowerCase();
+  const stem = (n) => keyOf(n).replace(/\.[a-z0-9]+$/, "");
+  const findImg = (name) => imgs.get(keyOf(name)) || [...imgs.values()].find((f) => stem(f.name) === stem(name));
+  const imageRefs = () => {
+    let d; try { d = JSON.parse(ta.value.replace(/^\uFEFF/, "")); } catch { return null; }
+    const refs = [];
+    for (const p of d.pages || []) {
+      if (typeof p.screenshot === "string" && p.screenshot && !p.screenshot.startsWith("data:")) refs.push({ o: p, k: "screenshot", name: p.screenshot, page: p.title });
+      for (const sc of p.screenshots || []) if (typeof sc.image === "string" && sc.image && !sc.image.startsWith("data:")) refs.push({ o: sc, k: "image", name: sc.image, page: p.title, id: sc.id });
+    }
+    return { d, refs };
+  };
+  const checkImages = () => {
+    const r = imageRefs(), out = $("[data-imgcheck]", box);
+    if (!r || !r.refs.length) { out.innerHTML = imgs.size ? `${imgs.size} image(s) choisie(s), mais le JSON ne cite aucun nom de fichier d'image.` : ""; return; }
+    const ok = r.refs.filter((x) => findImg(x.name)), miss = r.refs.filter((x) => !findImg(x.name));
+    const used = new Set(ok.map((x) => findImg(x.name).name));
+    const unused = [...imgs.values()].filter((f) => !used.has(f.name));
+    out.innerHTML = `🖼 ${r.refs.length} image(s) citée(s) dans le JSON : <b>${ok.length} trouvée(s)</b>${miss.length ? `, <b class="warn-inline">${miss.length} manquante(s)</b> : ${miss.map((x) => `<span class="mono">${esc(x.name)}</span>`).join(", ")} (la capture sera créée vide, à coller ensuite)` : ""}${unused.length ? `<br>Non utilisée(s) : ${unused.map((f) => `<span class="mono">${esc(f.name)}</span>`).join(", ")}` : ""}`;
+  };
+  const imgDrop = h(`<div class="file-drop" tabindex="0"><div class="fd-icon">🖼</div><div class="fd-main"><b>Images des captures (.png, .jpg)</b><span>Glissez-les ici (plusieurs à la fois) ou <u>cliquez pour les choisir</u></span></div><div class="fd-file hidden"></div><input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden></div>`);
+  const addImgs = (files) => {
+    for (const f of files) if (/\.(png|jpe?g)$/i.test(f.name)) imgs.set(keyOf(f.name), f);
+    const info = $(".fd-file", imgDrop);
+    info.classList.toggle("hidden", !imgs.size); imgDrop.classList.toggle("has-file", imgs.size > 0);
+    info.innerHTML = `✅ <b>${imgs.size} image(s)</b> <a href="#" data-clear>vider</a>`;
+    const clr = $("[data-clear]", info); if (clr) clr.onclick = (e) => { e.preventDefault(); e.stopPropagation(); imgs.clear(); addImgs([]); };
+    checkImages();
+  };
+  const imgInput = $("input", imgDrop);
+  imgDrop.onclick = (e) => { if (!e.target.closest("[data-clear]")) imgInput.click(); };
+  imgInput.onchange = () => { addImgs(imgInput.files); imgInput.value = ""; };
+  imgDrop.ondragover = (e) => { e.preventDefault(); imgDrop.classList.add("over"); };
+  imgDrop.ondragleave = () => imgDrop.classList.remove("over");
+  imgDrop.ondrop = (e) => { e.preventDefault(); imgDrop.classList.remove("over"); addImgs(e.dataTransfer.files); };
+  $("[data-imgs]", box).appendChild(imgDrop);
+  ta.addEventListener("input", checkImages);
+  const asDataUrl = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+  /** Corps envoyé : le JSON où chaque nom d'image joint est remplacé par l'image elle-même. */
+  const body = async () => {
+    const r = imageRefs();
+    if (!r || !r.refs.some((x) => findImg(x.name))) return ta.value;
+    for (const x of r.refs) { const f = findImg(x.name); if (f) x.o[x.k] = await asDataUrl(f); }
+    return JSON.stringify(r.d);
+  };
   const actionLi = (a) => {
     const upd = a.action === "mise à jour";
-    return `<li class="${upd ? "act-upd" : a.action === "création" ? "act-new" : ""}">${upd ? "✏️ <b>Mise à jour de la page existante</b>" : a.action === "création" ? "➕ Nouvelle page" : esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}${upd && a.old_title && a.old_title !== a.title ? ` <span class="warn-inline">(renommée, titre actuel : « ${esc(a.old_title)} »)</span>` : ""}${upd && a.page_id ? ` <a href="#/page/${a.page_id}" target="_blank">voir</a>` : ""}</li>`;
+    return `<li class="${upd ? "act-upd" : a.action === "création" ? "act-new" : ""}">${upd ? "✏️ <b>Mise à jour de la page existante</b>" : a.action === "création" ? (a.kind === "dossier" ? "📁 Nouveau dossier" : "➕ Nouvelle page") : esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}${upd && a.old_title && a.old_title !== a.title ? ` <span class="warn-inline">(renommée, titre actuel : « ${esc(a.old_title)} »)</span>` : ""}${upd && a.page_id ? ` <a href="#/page/${a.page_id}" target="_blank">voir</a>` : ""}</li>`;
   };
   const report = (r, dry) => {
     const upd = r.actions.filter((a) => a.action === "mise à jour").length;
@@ -749,9 +797,9 @@ async function viewImport(kind) {
       ${r.warnings.length ? `<ul class="warn-list">${r.warnings.map((w) => `<li>⚠ ${esc(w)}</li>`).join("")}</ul>` : ""}
       ${!dry && r.backup ? `<p class="muted-s">Sauvegarde de la base faite juste avant l'import : <span class="mono">${esc(r.backup)}</span>. L'ancienne version de chaque page mise à jour est aussi dans son historique.</p>` : ""}`;
   };
-  const call = (dry) => {
+  const call = async (dry) => {
     const sp = $("[data-space]", box).value;
-    return api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: ta.value, headers: { "Content-Type": "application/json" } });
+    return api(`/api/import/pages?dry_run=${dry}${sp ? "&space_id=" + sp : ""}`, { method: "POST", body: await body(), headers: { "Content-Type": "application/json" } });
   };
   const run = async (dry) => {
     if (!ta.value.trim()) return toast("Choisissez d'abord un fichier", true);

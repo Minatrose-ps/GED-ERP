@@ -138,8 +138,16 @@ fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i
 }
 
 /// Décode une capture fournie en `data:image/png;base64,...` (ou base64 brut).
+/// Une image citée par son nom de fichier (« 03-validation.png ») et non jointe à l'import.
+fn is_file_name(src: &str) -> bool {
+    !src.starts_with("data:") && src.len() < 260 && src.contains('.') && !src.contains(char::is_whitespace)
+}
+
 fn decode_image(src: &str) -> Result<(String, Vec<u8>, u32, u32), String> {
     use base64::Engine;
+    if is_file_name(src) {
+        return Err(format!("image « {src} » non jointe : ajoutez-la avec les images de l'import, ou collez-la ensuite dans la page (Ctrl+V)"));
+    }
     let b64 = src.split_once("base64,").map(|(_, b)| b).unwrap_or(src);
     let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
     let data = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| format!("base64 invalide : {e}"))?;
@@ -256,16 +264,26 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 },
             };
             let mut caps = std::collections::HashMap::new();
+            let md = st(p, "markdown");
+            let mut no_image = 0;
             for d in p.get("screenshots").and_then(Value::as_array).into_iter().flatten() {
                 let (cid, src) = (st(d, "id"), st(d, "image"));
+                if !cid.is_empty() && !md.contains(&format!("[[capture:{cid}]]")) && !md.contains(&format!("[[capture:{cid}|")) {
+                    warnings.push(format!("« {title} » : la capture « {cid} » n'est placée nulle part dans le texte (ligne [[capture:{cid}]] manquante) : ignorée"));
+                    continue;
+                }
+                if !cid.is_empty() && src.is_empty() { no_image += 1; }
                 if cid.is_empty() || src.is_empty() { continue; }
                 match decode_image(src) {
                     Ok((mime, data, w, h)) => {
                         c.execute("INSERT INTO images(mime, data, width, height) VALUES (?1, ?2, ?3, ?4)", params![mime, data, w, h])?;
                         caps.insert(cid.to_string(), c.last_insert_rowid());
                     }
-                    Err(e) => warnings.push(format!("« {title} » : capture « {cid} » ignorée ({e})")),
+                    Err(e) => warnings.push(format!("« {title} » : capture « {cid} » sans image ({e})")),
                 }
+            }
+            if no_image > 0 {
+                warnings.push(format!("« {title} » : {no_image} capture(s) sans image, à coller ensuite dans la page (bloc « Capture » vide, Ctrl+V)"));
             }
             let content = build_content(p, i, old_content.as_ref(), new_image, &caps);
             let input = PageIn {
@@ -479,5 +497,25 @@ mod tests {
         assert_eq!(r["actions"].as_array().unwrap().len(), 1, "{r}");
         let n: i64 = c.query_row("SELECT COUNT(*) FROM pages WHERE kind='dossier'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn procedure_written_by_copilot_without_images() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        let md = "## Étapes\n\n[[capture:menu]]\n\n1. Cliquer [[zone:1]].\n\n[[capture:ecran|Écran de saisie]]\n\n2. Saisir [[zone:1]].";
+        let data = json!({"format": "silverdoc-pages/1", "pages": [{"title": "MOP test", "type": "procedure", "code": "MOPT", "markdown": md,
+            "screenshots": [{"id": "menu", "image": "01-menu.png", "zones": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "label": "Menu"}]},
+                            {"id": "ecran"}, {"id": "oubliee", "image": "03.png"}]}]});
+        let r = run_import(&c, &data, false, None, "test").unwrap();
+        let w = r["warnings"].to_string();
+        assert!(w.contains("01-menu.png") && w.contains("oubliee") && w.contains("sans image"), "{w}");
+        let id: i64 = c.query_row("SELECT id FROM pages WHERE code='MOPT'", [], |r| r.get(0)).unwrap();
+        let blocks = page_row(&c, id).unwrap().unwrap()["content"]["blocks"].as_array().unwrap().clone();
+        let shots: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "screenshot").collect();
+        assert_eq!(shots.len(), 2);
+        assert!(shots.iter().all(|s| s["image_id"].is_null()));
+        assert_eq!(shots[0]["zones"][0]["label"], "Menu");
+        assert_eq!(shots[1]["caption"], "Écran de saisie");
     }
 }
