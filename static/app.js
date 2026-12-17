@@ -88,21 +88,29 @@ function folderIcon(p, open = false, size = 16) {
   if (p?.icon && iconById(p.icon)) return `<svg class="fsvg" viewBox="0 0 24 24" width="${size}" height="${size}">${iconSvg(p.icon, 0, 0, 24, c, 2)}</svg>`;
   return `<svg class="fsvg" viewBox="0 0 24 24" width="${size}" height="${size}"><path d="${open ? "M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1H7.5a2 2 0 0 0-1.9 1.4L3 19z M3 19l2.6-7.6A2 2 0 0 1 7.5 10H21l-2.5 7.6A2 2 0 0 1 16.6 19z" : "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"}" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 }
-async function customizeFolder(p) {
-  let color = folderColor(p), icon = p.icon && iconById(p.icon) ? p.icon : "";
+/** Fenêtre commune « Nouveau dossier » / « Couleur et icône » : nom, emplacement, couleur et icône avec aperçu. */
+function folderDialog({ p = null, parent_id = null } = {}) {
+  if (!p && !state.space) return toast("Créez d'abord un espace", true);
+  const parent = state.tree.find((x) => x.id === parent_id);
+  let color = p ? folderColor(p) : parent ? folderColor(parent) : "#1e3a8a", icon = p?.icon && iconById(p.icon) ? p.icon : "";
+  const folders = state.tree.filter((x) => x.kind === "dossier");
   const tile = (id, label) => `<button class="fo-ic" data-icon="${id}" title="${esc(label)}" data-kw="${esc((label + " " + (iconById(id)?.[4] || "")).toLowerCase())}"></button>`;
   const m = modal({
-    title: "Personnaliser le dossier", wide: true,
-    body: `<div class="fo-prev"><span>Aperçu dans le menu :</span><div class="tree-item folder" data-prev></div></div>
+    title: p ? "Couleur et icône du dossier" : parent ? `Nouveau sous-dossier dans « ${parent.title} »` : "Nouveau dossier", wide: true,
+    body: `${p ? "" : `<div class="row"><div class="grow"><label class="lbl">Nom du dossier</label><input class="input" data-t placeholder="ex. Articles, Achats, Procédures logistique…"></div>
+        <div class="grow"><label class="lbl">Placer dans</label><select class="input" data-p><option value="">(racine de l'espace)</option>${folders.map((f) => `<option value="${f.id}" ${f.id === parent_id ? "selected" : ""}>📁 ${esc(f.title)}</option>`).join("")}</select></div></div>`}
+      <div class="fo-prev"><span>Aperçu dans le menu :</span><div class="tree-item folder" data-prev></div></div>
       <label class="lbl">Couleur</label><div class="fo-colors">${FOLDER_COLORS.map((c) => `<button class="fo-col" data-col="${c}" style="background:${c}" title="${c}"></button>`).join("")}<label class="fo-custom" title="Autre couleur"><input type="color" data-cc value="${color}"> Autre…</label></div>
       <label class="lbl">Icône</label><input class="input" data-q placeholder="🔍 Rechercher une icône (achat, stock, étiquette, batch…)" style="margin-bottom:8px">
       <div class="fo-icons"><div class="fo-cat"><h5>Dossier</h5><div class="fo-grid">${tile("", "Dossier (par défaut)")}</div></div>
       ${ICON_CATS.map(([c, l]) => `<div class="fo-cat"><h5>${esc(l)}</h5><div class="fo-grid">${ICONS.filter((i) => i[2] === c).map((i) => tile(i[0], i[1])).join("")}</div></div>`).join("")}</div>`,
-    footer: `<button class="btn" data-reset>Par défaut</button><button class="btn primary" data-ok>Enregistrer</button>`,
+    footer: `<button class="btn" data-reset>Couleur et icône par défaut</button><button class="btn primary" data-ok>${p ? "Enregistrer" : "Créer le dossier"}</button>`,
   });
+  const nameInp = $("[data-t]", m.el);
   const paint = () => {
+    const title = p ? p.title : nameInp.value.trim() || "Nouveau dossier";
     $("[data-prev]", m.el).style.setProperty("--fc", color);
-    $("[data-prev]", m.el).innerHTML = `<span class="tw">▼</span><span class="fico">${folderIcon({ color, icon }, true)}</span><span class="t"><span class="tt">${esc(p.title)}</span></span><small class="cnt">${countIn(p.id)}</small>`;
+    $("[data-prev]", m.el).innerHTML = `<span class="tw">▼</span><span class="fico">${folderIcon({ color, icon }, true)}</span><span class="t"><span class="tt">${esc(title)}</span></span>${p ? `<small class="cnt">${countIn(p.id)}</small>` : ""}`;
     $$(".fo-ic", m.el).forEach((b) => { b.innerHTML = folderIcon({ color, icon: b.dataset.icon }, false, 22); b.classList.toggle("on", b.dataset.icon === icon); });
     $$(".fo-col", m.el).forEach((b) => b.classList.toggle("on", b.dataset.col.toLowerCase() === color.toLowerCase()));
     $("[data-cc]", m.el).value = color;
@@ -113,24 +121,38 @@ async function customizeFolder(p) {
   const q = $("[data-q]", m.el);
   q.oninput = () => { const v = q.value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); $$(".fo-ic", m.el).forEach((t) => (t.style.display = !v || t.dataset.kw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(v) ? "" : "none")); $$(".fo-cat", m.el).forEach((c) => (c.style.display = $$(".fo-ic", c).some((t) => t.style.display !== "none") ? "" : "none")); };
   $("[data-reset]", m.el).onclick = () => { color = "#1e3a8a"; icon = ""; paint(); };
-  $("[data-ok]", m.el).onclick = async () => {
-    const full = await api(`/api/pages/${p.id}`);
-    const content = { ...(full.content || {}), folder: { color, ...(icon ? { icon } : {}) } };
-    await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content, module: full.module || "" } });
-    m.close(); await loadTree(); if (state.pageId === p.id) route();
+  const ok = async () => {
+    const look = { color, ...(icon ? { icon } : {}) };
+    if (p) {
+      const full = await api(`/api/pages/${p.id}`);
+      await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content: { ...(full.content || {}), folder: look }, module: full.module || "" } });
+      m.close(); await loadTree(); if (state.pageId === p.id) route();
+      return;
+    }
+    const t = nameInp.value.trim(); if (!t) { nameInp.focus(); return toast("Nom obligatoire", true); }
+    const pid = +$("[data-p]", m.el).value || null;
+    await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] }, folder: look } } });
+    if (pid) state.collapsed.delete(pid);
+    localStorage.setItem("collapsed", JSON.stringify([...state.collapsed]));
+    m.close(); await loadTree(); toast(`Dossier « ${t} » créé : glissez-y vos pages`);
   };
+  $("[data-ok]", m.el).onclick = ok;
+  if (nameInp) { nameInp.oninput = paint; nameInp.onkeydown = (e) => { if (e.key === "Enter") ok(); }; setTimeout(() => nameInp.focus(), 50); }
   paint();
 }
+const customizeFolder = (p) => folderDialog({ p });
+const newFolderDialog = (parent_id = null) => folderDialog({ parent_id });
 const toggleFolder = (id) => { state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
 function folderItem(p, kids, open) {
   const n = countIn(p.id);
   const it = h(`<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" style="--fc:${folderColor(p)}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
     <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${folderIcon(p, open && kids.length)}</span>
     <span class="t"><span class="tt">${esc(p.title)}</span></span>${n ? `<small class="cnt">${n}</small>` : ""}
-    <button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`);
+    <button class="btn sm ghost addf" title="Nouveau sous-dossier ici">📁+</button><button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`);
   it.onclick = () => toggleFolder(p.id);
   it.ondblclick = (e) => { e.preventDefault(); renameFolder(p); };
   $(".add", it).onclick = (e) => { e.stopPropagation(); newPageDialog({ parent_id: p.id }); };
+  $(".addf", it).onclick = (e) => { e.stopPropagation(); newFolderDialog(p.id); };
   $(".more", it).onclick = (e) => { e.stopPropagation(); folderMenu(p, e.currentTarget); };
   it.oncontextmenu = (e) => { e.preventDefault(); folderMenu(p, it, e); };
   dragAndDrop(it, p);
@@ -159,27 +181,6 @@ function folderMenu(p, anchor, ev) {
     else if (a === "open") location.hash = `#/page/${p.id}`;
     else if (a === "del") deleteFolder(p);
   };
-}
-function newFolderDialog(parent_id = null) {
-  if (!state.space) return toast("Créez d'abord un espace", true);
-  const folders = state.tree.filter((x) => x.kind === "dossier");
-  const m = modal({
-    title: "Nouveau dossier",
-    body: `<p style="margin-top:0;color:var(--muted)">Un dossier est un simple libellé dans le menu pour ranger les pages (ce n'est pas une page). Glissez ensuite vos pages dessus.</p>
-      <label class="lbl">Nom du dossier</label><input class="input" data-t placeholder="ex. Articles, Achats, Procédures logistique…">
-      <label class="lbl">Placer dans</label><select class="input" data-p><option value="">(racine de l'espace)</option>${folders.map((f) => `<option value="${f.id}" ${f.id === parent_id ? "selected" : ""}>📁 ${esc(f.title)}</option>`).join("")}</select>`,
-    footer: `<button class="btn primary" data-ok>Créer</button>`,
-  });
-  setTimeout(() => $("[data-t]", m.el).focus(), 50);
-  const ok = async () => {
-    const t = $("[data-t]", m.el).value.trim(); if (!t) return toast("Nom obligatoire", true);
-    const pid = +$("[data-p]", m.el).value || null;
-    await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] } } } });
-    if (pid) state.collapsed.delete(pid);
-    m.close(); await loadTree(); toast(`Dossier « ${t} » créé : glissez-y vos pages`);
-  };
-  $("[data-ok]", m.el).onclick = ok;
-  $("[data-t]", m.el).onkeydown = (e) => { if (e.key === "Enter") ok(); };
 }
 async function renameFolder(p) {
   const m = modal({ title: "Renommer le dossier", body: `<label class="lbl">Nom</label><input class="input" data-t value="${esc(p.title)}">`, footer: `<button class="btn primary" data-ok>Renommer</button>` });
@@ -217,6 +218,26 @@ $("#new-folder").onclick = () => { const cur = state.tree.find((x) => x.id === s
 
 // Glisser-déposer : au-dessus / dedans / en dessous
 let dragId = null;
+// Pendant un glisser, le menu défile tout seul quand la souris approche de son bord haut ou bas
+(function treeAutoScroll() {
+  const tree = $("#tree");
+  let speed = 0, raf = 0;
+  const step = () => { if (!speed) { raf = 0; return; } tree.scrollTop += speed; raf = requestAnimationFrame(step); };
+  const onOver = (e) => {
+    if (!dragId) return;
+    const r = tree.getBoundingClientRect(), zone = Math.min(48, r.height / 5);
+    const inside = e.clientX >= r.left - 40 && e.clientX <= r.right + 40;
+    let v = 0;
+    if (inside && e.clientY < r.top + zone) v = -Math.ceil(((r.top + zone - e.clientY) / zone) * 16);
+    else if (inside && e.clientY > r.bottom - zone) v = Math.ceil(((e.clientY - (r.bottom - zone)) / zone) * 16);
+    if (v) e.preventDefault();
+    speed = Math.max(-24, Math.min(24, v));
+    if (speed && !raf) raf = requestAnimationFrame(step);
+  };
+  document.addEventListener("dragover", onOver);
+  document.addEventListener("dragend", () => { speed = 0; dragId = null; });
+  document.addEventListener("drop", () => { speed = 0; });
+})();
 function dragAndDrop(el, p) {
   el.addEventListener("dragstart", (e) => { dragId = p.id; e.dataTransfer.effectAllowed = "move"; });
   el.addEventListener("dragover", (e) => {

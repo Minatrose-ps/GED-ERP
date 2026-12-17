@@ -930,3 +930,9 @@ body.resizing iframe { pointer-events: none; }
 .fo-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .fo-ic { width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .fo-ic:hover { border-color: var(--accent); } .fo-ic.on { border-color: var(--fc, var(--accent)); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.tree-item .addf { opacity: 0; font-size: 11px; padding: 2px 5px; } .tree-item:hover .addf { opacity: 1; }
+.tree-item.folder.active .addf, .tree-item.folder.active .add, .tree-item.folder.active .more { color: #fff; }
+/* Les boutons d'un élément du menu n'apparaissent qu'au survol : le nom garde toute la largeur */
+.tree-item .add, .tree-item .addf, .tree-item .more { display: none; opacity: 1; }
+.tree-item:hover .add, .tree-item:hover .addf, .tree-item:hover .more { display: inline-flex; }
+.modal .fo-prev { margin-top: 12px; }
