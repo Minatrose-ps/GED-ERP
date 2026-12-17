@@ -41,9 +41,42 @@ ALTER TABLE db_modules ADD COLUMN custom INTEGER NOT NULL DEFAULT 0;
 
 /// Ouvre (ou crée) la base. Avant toute migration d'une base existante, une copie
 /// complète est faite dans `backups/` à côté du fichier.
+/// Forme de recherche d'un texte : minuscules, sans accents (« Désignation » → « designation »).
+/// Un caractère donne toujours un caractère : les positions restent alignées sur le texte d'origine.
+pub fn fold(s: &str) -> String {
+    s.chars().map(fold_char).collect()
+}
+
+pub fn fold_char(c: char) -> char {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    match c {
+        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' | 'æ' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' | 'í' | 'ì' => 'i',
+        'ô' | 'ö' | 'ó' | 'ò' | 'õ' | 'œ' => 'o',
+        'ù' | 'û' | 'ü' | 'ú' => 'u',
+        'ç' => 'c', 'ñ' => 'n', 'ÿ' | 'ý' => 'y',
+        '\u{2019}' => '\'',
+        _ => c,
+    }
+}
+
+/// Fonction SQL fold(texte) : recherches insensibles à la casse et aux accents.
+fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+        Ok(match ctx.get_raw(0) {
+            rusqlite::types::ValueRef::Text(t) => fold(&String::from_utf8_lossy(t)),
+            rusqlite::types::ValueRef::Null => String::new(),
+            v => fold(&format!("{v:?}")),
+        })
+    })
+}
+
 pub fn open(path: &str) -> anyhow::Result<Db> {
     let existed = std::path::Path::new(path).exists();
     let conn = Connection::open(path)?;
+    register_functions(&conn)?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
     let mut v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     // Bases créées avant le versionnage : elles ont déjà le schéma 1.
@@ -104,6 +137,7 @@ fn migrate_from(conn: &Connection, from: i64) -> anyhow::Result<()> {
 #[allow(dead_code)]
 pub fn open_memory() -> anyhow::Result<Db> {
     let conn = Connection::open_in_memory()?;
+    register_functions(&conn)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     migrate_from(&conn, 0)?;
     Ok(Arc::new(Mutex::new(conn)))

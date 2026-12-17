@@ -936,3 +936,8 @@ body.resizing iframe { pointer-events: none; }
 .tree-item .add, .tree-item .addf, .tree-item .more { display: none; opacity: 1; }
 .tree-item:hover .add, .tree-item:hover .addf, .tree-item:hover .more { display: inline-flex; }
 .modal .fo-prev { margin-top: 12px; }
+
+/* Mot recherché encadré dans la page */
+mark.hl { background: #fef08a; color: inherit; border-radius: 3px; box-shadow: 0 0 0 2px #f59e0b; padding: 0 1px; }
+mark.hl.cur { background: #fb923c; box-shadow: 0 0 0 3px #ea580c; }
+.hl-bar { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 900; display: flex; align-items: center; gap: 8px; background: #fff; border: 2px solid #f59e0b; border-radius: 12px; padding: 6px 8px 6px 14px; box-shadow: 0 10px 30px rgba(15,23,42,.18); font-size: 14px; }

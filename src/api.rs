@@ -519,14 +519,15 @@ struct LookupQ {
 /// Autocomplétion pour l'insertion de références : pages typées, tables et colonnes.
 async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    let like = format!("%{}%", q.q.trim());
+    let fq = crate::db::fold(q.q.trim());
+    let like = format!("%{fq}%");
     let mut out = vec![];
     let want = |k: &str| q.kind.as_deref().map(|w| w == k || (w == "page" && k != "table" && k != "db")).unwrap_or(true);
     if !matches!(q.kind.as_deref(), Some("table") | Some("db")) {
         let mut st = c.prepare(
-            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND kind<>'dossier' AND (title LIKE ?1 OR code LIKE ?1) ORDER BY (code LIKE ?2) DESC, title LIMIT 30",
+            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND kind<>'dossier' AND (fold(title) LIKE ?1 OR fold(code) LIKE ?1) ORDER BY (fold(code) LIKE ?2) DESC, (fold(title) LIKE ?2) DESC, title LIMIT 30",
         )?;
-        for r in st.query_map(params![like, format!("{}%", q.q.trim())], |r| {
+        for r in st.query_map(params![like, format!("{fq}%")], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
         })? {
             let (id, title, kind, code) = r?;
@@ -539,8 +540,8 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
     if want("db") {
         // Bases, domaines d'utilisation et schémas personnalisés
         let mut st = c.prepare(
-            "SELECT d.name, NULL, 0 FROM dbs d WHERE d.name LIKE ?1
-             UNION ALL SELECT d.name, m.name, m.custom FROM db_modules m JOIN dbs d ON d.id=m.db_id WHERE m.name LIKE ?1 OR d.name LIKE ?1
+            "SELECT d.name, NULL, 0 FROM dbs d WHERE fold(d.name) LIKE ?1
+             UNION ALL SELECT d.name, m.name, m.custom FROM db_modules m JOIN dbs d ON d.id=m.db_id WHERE fold(m.name) LIKE ?1 OR fold(d.name) LIKE ?1
              LIMIT 25",
         )?;
         for r in st.query_map(params![like], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
@@ -553,17 +554,17 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
         }
     }
     if want("table") {
-        let mut st = c.prepare("SELECT name, label FROM db_tables WHERE name LIKE ?1 OR label LIKE ?1 ORDER BY (name LIKE ?2) DESC, name LIMIT 20")?;
-        for r in st.query_map(params![like, format!("{}%", q.q.trim())], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let mut st = c.prepare("SELECT name, label FROM db_tables WHERE fold(name) LIKE ?1 OR fold(label) LIKE ?1 ORDER BY (fold(name) LIKE ?2) DESC, name LIMIT 20")?;
+        for r in st.query_map(params![like, format!("{fq}%")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (name, label) = r?;
             out.push(json!({"ref_kind": "table", "target": name, "label": if label.is_empty() { name.clone() } else { format!("{name} — {label}") }}));
         }
-        let (tq, cq) = match q.q.split_once('.') {
+        let (tq, cq) = match fq.split_once('.') {
             Some((a, b)) => (format!("%{}%", a.trim()), format!("%{}%", b.trim())),
             None => ("%".to_string(), like.clone()),
         };
         let mut st = c.prepare(
-            "SELECT t.name, c.name, c.data_type, c.label FROM db_columns c JOIN db_tables t ON t.id=c.table_id WHERE t.name LIKE ?1 AND (c.name LIKE ?2 OR c.label LIKE ?2) ORDER BY t.name, c.position LIMIT 30",
+            "SELECT t.name, c.name, c.data_type, c.label FROM db_columns c JOIN db_tables t ON t.id=c.table_id WHERE fold(t.name) LIKE ?1 AND (fold(c.name) LIKE ?2 OR fold(c.label) LIKE ?2) ORDER BY t.name, c.position LIMIT 30",
         )?;
         for r in st.query_map(params![tq, cq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
             let (t, col, ty, label) = r?;
@@ -580,15 +581,15 @@ struct SearchQ {
 
 async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    let needle = q.q.trim().to_lowercase();
+    let needle = crate::db::fold(q.q.trim());
     if needle.len() < 2 {
         return Ok(Json(json!([])));
     }
     let like = format!("%{needle}%");
     let mut st = c.prepare(
         "SELECT p.id, p.title, p.kind, p.code, p.content, s.name FROM pages p LEFT JOIN spaces s ON s.id=p.space_id
-         WHERE p.is_template=0 AND p.kind<>'dossier' AND (lower(p.title) LIKE ?1 OR lower(p.code) LIKE ?1 OR lower(p.content) LIKE ?1)
-         ORDER BY (lower(p.title) LIKE ?1) DESC, p.updated_at DESC LIMIT 50",
+         WHERE p.is_template=0 AND p.kind<>'dossier' AND (fold(p.title) LIKE ?1 OR fold(p.code) LIKE ?1 OR fold(p.content) LIKE ?1)
+         ORDER BY (fold(p.title) LIKE ?1) DESC, p.updated_at DESC LIMIT 50",
     )?;
     let mut out = vec![];
     for r in st.query_map([&like], |r| {
@@ -596,11 +597,15 @@ async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> R<Json<V
     })? {
         let (id, title, kind, code, content, space) = r?;
         let text = page_plain_text(&serde_json::from_str(&content).unwrap_or(json!({})));
+        // Le mot n'est que dans des données techniques (id, image…) : pas un vrai résultat
+        if !crate::db::fold(&title).contains(&needle) && !crate::db::fold(&code).contains(&needle) && !crate::db::fold(&visible_strings(&serde_json::from_str(&content).unwrap_or(json!({})))).contains(&needle) {
+            continue;
+        }
         let snippet = snippet_of(&text, &needle);
         out.push(json!({"type": "page", "id": id, "title": title, "kind": kind, "code": code, "space": space, "snippet": snippet}));
     }
     let mut st = c.prepare(
-        "SELECT t.db_id, t.id, t.name, t.label, t.description FROM db_tables t WHERE lower(t.name) LIKE ?1 OR lower(t.label) LIKE ?1 OR lower(t.description) LIKE ?1 LIMIT 20",
+        "SELECT t.db_id, t.id, t.name, t.label, t.description FROM db_tables t WHERE fold(t.name) LIKE ?1 OR fold(t.label) LIKE ?1 OR fold(t.description) LIKE ?1 LIMIT 20",
     )?;
     for r in st.query_map([&like], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
         let (db, id, name, label, descr) = r?;
@@ -610,7 +615,7 @@ async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> R<Json<V
 }
 
 fn snippet_of(text: &str, needle: &str) -> String {
-    let lower = text.to_lowercase();
+    let lower = crate::db::fold(text);
     match lower.find(needle) {
         Some(pos) => {
             let chars: Vec<char> = text.chars().collect();
@@ -624,6 +629,21 @@ fn snippet_of(text: &str, needle: &str) -> String {
 }
 
 /// Texte brut d'une page (titres, paragraphes, champs, tableaux).
+/// Tous les textes d'une page (valeurs, pas les clés ni les identifiants techniques).
+fn visible_strings(v: &Value) -> String {
+    let mut out = String::new();
+    fn walk(v: &Value, key: &str, out: &mut String) {
+        match v {
+            Value::String(s) if !matches!(key, "id" | "type" | "shot" | "ref" | "shape" | "icon" | "kind" | "layout") => { out.push_str(s); out.push(' '); }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, key, out)),
+            Value::Object(o) => o.iter().for_each(|(k, x)| walk(x, k, out)),
+            _ => {}
+        }
+    }
+    walk(v, "", &mut out);
+    out
+}
+
 pub fn page_plain_text(content: &Value) -> String {
     let mut out = String::new();
     for b in content["blocks"].as_array().into_iter().flatten() {

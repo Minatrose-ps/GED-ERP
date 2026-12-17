@@ -8,6 +8,35 @@ export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.",
 export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca", dossier: "#1e3a8a" };
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
+/** Forme de recherche : minuscules sans accents, même longueur que le texte d'origine (« Désignation » → « designation »). */
+export const fold = (s) => Array.from(String(s ?? ""), (c) => { const d = c.normalize("NFD")[0].toLowerCase(); return d === "œ" ? "o" : d === "æ" ? "a" : d === "’" ? "'" : d.length === 1 ? d : c; }).join("");
+
+/** Encadre chaque occurrence de `q` (sans tenir compte des accents ni des majuscules) dans `root`. Renvoie les marques posées. */
+export function highlightText(root, q) {
+  const needle = fold(q.trim());
+  if (needle.length < 2) return [];
+  const skip = (n) => n.parentElement?.closest("script, style, textarea, input, select, button, .page-actions, .ariane, mark.hl, svg");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.trim() && !skip(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+  const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+  const marks = [];
+  for (const node of nodes) {
+    const text = node.nodeValue, f = fold(text);
+    if (f.length !== text.length) continue;
+    let i = f.indexOf(needle), last = 0;
+    if (i < 0) continue;
+    const frag = document.createDocumentFragment();
+    while (i >= 0) {
+      frag.appendChild(document.createTextNode(text.slice(last, i)));
+      const m = document.createElement("mark"); m.className = "hl"; m.textContent = text.slice(i, i + needle.length);
+      frag.appendChild(m); marks.push(m);
+      last = i + needle.length; i = f.indexOf(needle, last);
+    }
+    frag.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode.replaceChild(frag, node);
+  }
+  return marks;
+}
+
 /** Utilisateur courant (nom saisi une fois, gardé dans le navigateur) : envoyé à chaque appel pour l'historique. */
 export const currentUser = () => localStorage.getItem("user") || "";
 export const setCurrentUser = (n) => localStorage.setItem("user", n.trim());

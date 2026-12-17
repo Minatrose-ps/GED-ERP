@@ -1,4 +1,5 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
+import { fold, highlightText } from "./util.js";
 import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage, verreCard } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { ICONS, ICON_CATS, iconById, iconSvg } from "./diagram-icons.js";
@@ -49,10 +50,10 @@ applyMenuPrefs();
 
 function renderTree() {
   const mp = menuPrefs();
-  const filter = $("#tree-filter").value.trim().toLowerCase();
+  const filter = fold($("#tree-filter").value.trim());
   const byParent = {};
   state.tree.forEach((p) => (byParent[p.parent_id ?? 0] ||= []).push(p));
-  const matches = (p) => !filter || p.title.toLowerCase().includes(filter) || p.code.toLowerCase().includes(filter) || (byParent[p.id] || []).some(matches);
+  const matches = (p) => !filter || fold(p.title).includes(filter) || fold(p.code).includes(filter) || (byParent[p.id] || []).some(matches);
   const build = (parent) => {
     const frag = document.createDocumentFragment();
     for (const p of (byParent[parent] || []).filter(matches)) {
@@ -347,10 +348,41 @@ search.oninput = () => {
 search.onkeydown = (e) => {
   const links = $$("a", results);
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); sSel = Math.max(0, Math.min(links.length - 1, sSel + (e.key === "ArrowDown" ? 1 : -1))); links.forEach((l, i) => l.classList.toggle("sel", i === sSel)); }
-  if (e.key === "Enter" && links[sSel]) { location.hash = links[sSel].getAttribute("href"); results.classList.add("hidden"); search.blur(); }
+  if (e.key === "Enter" && links[sSel]) { rememberSearch(links[sSel]); location.hash = links[sSel].getAttribute("href"); results.classList.add("hidden"); search.blur(); }
   if (e.key === "Escape") { results.classList.add("hidden"); search.blur(); }
 };
 search.onblur = () => setTimeout(() => results.classList.add("hidden"), 200);
+// Page ouverte depuis la recherche : le mot cherché y sera encadré
+function rememberSearch(a) {
+  const m = /^#\/page\/(\d+)/.exec(a?.getAttribute("href") || "");
+  state.hl = m ? { id: +m[1], q: search.value.trim() } : null;
+}
+results.addEventListener("mousedown", (e) => { const a = e.target.closest("a"); if (a) rememberSearch(a); });
+/** Encadre le mot cherché dans la page et affiche une barre pour passer d'une occurrence à l'autre. */
+function showSearchHits(id) {
+  $("#hl-bar")?.remove();
+  if (!state.hl || state.hl.id !== id) { state.hl = null; return; }
+  const q = state.hl.q, doc = $(".doc", main);
+  if (!doc) return;
+  const marks = highlightText(doc, q);
+  let cur = -1;
+  const bar = h(`<div id="hl-bar" class="hl-bar"><span>🔍 « <b>${esc(q)}</b> » : <b data-n>${marks.length ? `${marks.length} occurrence(s)` : "aucune occurrence visible"}</b></span>
+    ${marks.length > 1 ? `<button class="btn sm" data-p title="Précédente (Maj+Entrée)">▲</button><button class="btn sm" data-nx title="Suivante (Entrée)">▼</button>` : ""}<button class="btn sm ghost" data-x title="Ne plus encadrer">✕</button></div>`);
+  document.body.appendChild(bar);
+  const go = (d) => {
+    if (!marks.length) return;
+    marks[cur]?.classList.remove("cur");
+    cur = (cur + d + marks.length) % marks.length;
+    marks[cur].classList.add("cur");
+    marks[cur].scrollIntoView({ block: "center", behavior: "smooth" });
+    $("[data-n]", bar).textContent = `${cur + 1} / ${marks.length}`;
+  };
+  const clear = () => { marks.forEach((m) => m.replaceWith(document.createTextNode(m.textContent))); doc.normalize(); bar.remove(); state.hl = null; };
+  $("[data-p]", bar)?.addEventListener("click", () => go(-1));
+  $("[data-nx]", bar)?.addEventListener("click", () => go(1));
+  $("[data-x]", bar).onclick = clear;
+  setTimeout(() => go(1), 150);
+}
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.target.closest("textarea, .editor input")) { e.preventDefault(); search.focus(); search.select(); } });
 
 // ---------- Vues ----------
@@ -651,6 +683,7 @@ async function viewPage(id) {
   main.scrollTop = 0;
   if (page.kind === "dossier") return viewFolder(page);
   state.cleanup = renderPage(main, page, { scroller: main });
+  setTimeout(() => showSearchHits(id), 0);
   const doc = $(".doc", main);
   if (!page.is_template) doc.prepend(h(crumbsHtml(page)));
   const actions = h(`<div class="page-actions">
@@ -671,6 +704,7 @@ async function viewPage(id) {
 }
 
 async function viewEdit(id) {
+  $("#hl-bar")?.remove(); state.hl = null;
   const page = await api(`/api/pages/${id}`);
   if (page.kind === "dossier") return viewPage(id);
   setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template); setLabel(`${page.title} (édition)`);
@@ -828,6 +862,7 @@ async function route() {
   if (state.editor) { state.editor.cleanup(); state.editor = null; }
   lastHash = location.hash;
   state.cleanup && state.cleanup(); state.cleanup = null;
+  $("#hl-bar")?.remove(); if (!/^#\/page\/\d+$/.test(location.hash)) state.hl = null;
   const [path, qs] = location.hash.replace(/^#/, "").split("?");
   const params = new URLSearchParams(qs || "");
   const parts = path.split("/").filter(Boolean);
