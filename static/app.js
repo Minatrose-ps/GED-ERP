@@ -1,10 +1,11 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
 import { fold, highlightText } from "./util.js";
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage, verreCard } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { ICONS, ICON_CATS, iconById, iconSvg } from "./diagram-icons.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
+import { renderTemplateEditor } from "./tpleditor.js";
 
 const main = $("#main");
 const state = { spaces: [], space: null, tree: [], pageId: null, editor: null, cleanup: null, collapsed: new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")) };
@@ -81,6 +82,8 @@ function renderTree() {
 
 // ---------- Dossiers de rangement (libellés du menu, pas des pages) ----------
 const countIn = (id) => state.tree.filter((x) => x.parent_id === id).reduce((n, x) => n + (x.kind === "dossier" ? countIn(x.id) : 1 + countIn(x.id)), 0);
+/** Processus projet : clé, libellé, couleur (cartographie Hutchinson). */
+const PROCS = [["lancement", "Lancement", "#f6610e"], ["suivi", "Suivi", "#faba00"], ["execution", "Exécution", "#00863d"], ["surveillance", "Surveillance", "#2980b9"]];
 const FOLDER_COLORS = ["#1e3a8a", "#2563eb", "#0891b2", "#0f766e", "#15803d", "#65a30d", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#7c3aed", "#475569"];
 const folderColor = (p) => (/^#[0-9a-f]{6}$/i.test(p?.color || "") ? p.color : "#1e3a8a");
 /** Icône d'un dossier : une icône ERP choisie, sinon un dossier (ouvert/fermé), dans la couleur du dossier. */
@@ -94,6 +97,7 @@ function folderDialog({ p = null, parent_id = null } = {}) {
   if (!p && !state.space) return toast("Créez d'abord un espace", true);
   const parent = state.tree.find((x) => x.id === parent_id);
   let color = p ? folderColor(p) : parent ? folderColor(parent) : "#1e3a8a", icon = p?.icon && iconById(p.icon) ? p.icon : "";
+  let proc = p ? p.processus || "" : parent?.processus || "";
   const folders = state.tree.filter((x) => x.kind === "dossier");
   const tile = (id, label) => `<button class="fo-ic" data-icon="${id}" title="${esc(label)}" data-kw="${esc((label + " " + (iconById(id)?.[4] || "")).toLowerCase())}"></button>`;
   const m = modal({
@@ -101,6 +105,8 @@ function folderDialog({ p = null, parent_id = null } = {}) {
     body: `${p ? "" : `<div class="row"><div class="grow"><label class="lbl">Nom du dossier</label><input class="input" data-t placeholder="ex. Articles, Achats, Procédures logistique…"></div>
         <div class="grow"><label class="lbl">Placer dans</label><select class="input" data-p><option value="">(racine de l'espace)</option>${folders.map((f) => `<option value="${f.id}" ${f.id === parent_id ? "selected" : ""}>📁 ${esc(f.title)}</option>`).join("")}</select></div></div>`}
       <div class="fo-prev"><span>Aperçu dans le menu :</span><div class="tree-item folder" data-prev></div></div>
+      <label class="lbl">Processus projet <small style="font-weight:400;color:var(--muted)">(case active du cartouche des exports pour les pages rangées dedans)</small></label>
+      <div class="fo-procs"><button class="fo-proc" data-proc="">Aucun</button>${PROCS.map(([k, l, c]) => `<button class="fo-proc" data-proc="${k}" style="--pc:${c}">${l}</button>`).join("")}</div>
       <label class="lbl">Couleur</label><div class="fo-colors">${FOLDER_COLORS.map((c) => `<button class="fo-col" data-col="${c}" style="background:${c}" title="${c}"></button>`).join("")}<label class="fo-custom" title="Autre couleur"><input type="color" data-cc value="${color}"> Autre…</label></div>
       <label class="lbl">Icône</label><input class="input" data-q placeholder="🔍 Rechercher une icône (achat, stock, étiquette, batch…)" style="margin-bottom:8px">
       <div class="fo-icons"><div class="fo-cat"><h5>Dossier</h5><div class="fo-grid">${tile("", "Dossier (par défaut)")}</div></div>
@@ -115,7 +121,9 @@ function folderDialog({ p = null, parent_id = null } = {}) {
     $$(".fo-ic", m.el).forEach((b) => { b.innerHTML = folderIcon({ color, icon: b.dataset.icon }, false, 22); b.classList.toggle("on", b.dataset.icon === icon); });
     $$(".fo-col", m.el).forEach((b) => b.classList.toggle("on", b.dataset.col.toLowerCase() === color.toLowerCase()));
     $("[data-cc]", m.el).value = color;
+    $$(".fo-proc", m.el).forEach((b) => b.classList.toggle("on", b.dataset.proc === proc));
   };
+  $$(".fo-proc", m.el).forEach((b) => (b.onclick = () => { proc = b.dataset.proc; const pc = PROCS.find((x) => x[0] === proc); if (pc) color = pc[2]; paint(); }));
   $$(".fo-col", m.el).forEach((b) => (b.onclick = () => { color = b.dataset.col; paint(); }));
   $("[data-cc]", m.el).oninput = (e) => { color = e.target.value; paint(); };
   $$(".fo-ic", m.el).forEach((b) => (b.onclick = () => { icon = b.dataset.icon; paint(); }));
@@ -123,7 +131,7 @@ function folderDialog({ p = null, parent_id = null } = {}) {
   q.oninput = () => { const v = q.value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); $$(".fo-ic", m.el).forEach((t) => (t.style.display = !v || t.dataset.kw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(v) ? "" : "none")); $$(".fo-cat", m.el).forEach((c) => (c.style.display = $$(".fo-ic", c).some((t) => t.style.display !== "none") ? "" : "none")); };
   $("[data-reset]", m.el).onclick = () => { color = "#1e3a8a"; icon = ""; paint(); };
   const ok = async () => {
-    const look = { color, ...(icon ? { icon } : {}) };
+    const look = { color, ...(icon ? { icon } : {}), ...(proc ? { processus: proc } : {}) };
     if (p) {
       const full = await api(`/api/pages/${p.id}`);
       await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content: { ...(full.content || {}), folder: look }, module: full.module || "" } });
@@ -208,12 +216,13 @@ async function viewFolder(page) {
     <div class="page-head"><h1 style="color:${folderColor(tp)}">${folderIcon(tp, true, 34)} ${esc(page.title)}</h1><div class="meta"><span class="kind k-dossier" style="background:${folderColor(tp)}">Dossier</span><span class="stamp">${countIn(page.id)} page(s) rangée(s)</span></div>
     <div class="page-actions"><button class="btn primary" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button><button class="btn" data-a="look">🎨 Couleur et icône</button>
       <button class="btn" data-x="docx" title="Le dossier et toutes ses pages">⬇ Word</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button>
-      <button class="btn ghost danger" data-a="del">🗑 Supprimer le dossier</button></div></div>
+      <button class="btn ghost danger" data-a="del">🗑 Supprimer le dossier</button></div><div data-strip></div></div>
     ${kids.length ? `<div class="folder-list">${kids.map((k) => `<a class="folder-row" href="#/page/${k.id}">${k.kind === "dossier" ? `<span class="fico">${folderIcon(k)}</span>` : `<span class="kdot" style="background:${KIND_COLORS[k.kind] || "#94a3b8"}"></span>`}<b>${esc(k.title)}</b>${k.code ? `<span class="mono">${esc(k.code)}</span>` : ""}<span class="kind k-${esc(k.kind)}">${esc(k.kind === "dossier" ? `Dossier · ${countIn(k.id)}` : KINDS[k.kind] || k.kind)}</span></a>`).join("")}</div>`
       : `<p class="empty-hint">Dossier vide. Glissez des pages dessus dans le menu, ou créez-en une avec « ＋ Page ici ».</p>`}</div></div>`;
   const act = { page: () => newPageDialog({ parent_id: page.id }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), look: () => customizeFolder(tp), del: () => deleteFolder(page) };
   $$("[data-a]", main).forEach((b) => (b.onclick = act[b.dataset.a]));
   $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("page", page.id, b.dataset.x)));
+  docStrip(page, $("[data-strip]", main));
 }
 $("#new-folder").onclick = () => { const cur = state.tree.find((x) => x.id === state.pageId && x.kind === "dossier"); newFolderDialog(cur ? cur.id : null); };
 
@@ -269,19 +278,36 @@ $("#space-menu").onclick = () => spaceDialog();
 
 function spaceDialog() {
   const sp = state.spaces.find((s) => s.id === state.space);
+  const meta = sp?.meta || {};
   const m = modal({
-    title: "Espaces de documentation",
-    body: `<p style="margin-top:0;color:var(--muted)">Un espace regroupe une arborescence de pages (ex. « SilverCS — Ventes », « Procédures internes »).</p>
-      ${sp ? `<label class="lbl">Espace actuel</label><div class="row"><input class="input" data-n value="${esc(sp.name)}"><input type="color" data-c value="${esc(sp.color)}" style="width:44px;height:36px;border:0"><button class="btn" data-ren>Renommer</button><button class="btn danger" data-del>Supprimer</button></div>` : ""}
-      <label class="lbl">Nouvel espace</label><div class="row"><input class="input" data-new placeholder="Nom"><button class="btn primary" data-add>Créer</button></div>`,
+    title: "Espaces de documentation", wide: true,
+    body: `<p style="margin-top:0;color:var(--muted)">Un espace regroupe une arborescence de pages : la <b>documentation Silver</b> (fonctionnement du logiciel) ou un <b>projet</b> d'un site (ex. « Migration ERP département CYCLING »), rangé selon le processus projet.</p>
+      ${sp ? `<div class="sp-box"><label class="lbl">Espace actuel</label><div class="row"><input class="input" data-n value="${esc(sp.name)}"><input type="color" data-c value="${esc(sp.color)}" style="width:44px;height:36px;border:0"></div>
+        <div class="row" style="margin-top:8px">
+          <div><label class="lbl">Type</label><select class="input" data-ty><option value="doc">Documentation Silver</option><option value="projet" ${meta.type === "projet" ? "selected" : ""}>Projet</option></select></div>
+          <div class="grow"><label class="lbl">Site (cartouche)</label><input class="input" data-site value="${esc(meta.site || "")}" placeholder="ex. DCI / BRI"></div>
+          <div class="grow"><label class="lbl">Nature</label><input class="input" data-nat value="${esc(meta.nature || "")}" placeholder="Silver"></div>
+          <div class="grow"><label class="lbl">Destination</label><input class="input" data-dest value="${esc(meta.destination || "")}" placeholder="${meta.type === "projet" ? "Gestion de projet" : "Documentation Silver"}"></div></div>
+        <div class="row" style="margin-top:10px"><button class="btn primary" data-ren>Enregistrer</button><button class="btn" data-tree title="Ajoute les dossiers Lancement, Suivi, Exécution, Surveillance et leurs sous-processus (les dossiers existants sont gardés)">🗂 Ajouter l'arborescence du processus</button><span class="grow"></span><button class="btn danger" data-del>Supprimer l'espace</button></div></div>` : ""}
+      <div class="sp-box"><label class="lbl">Nouvel espace</label>
+        <div class="row"><input class="input grow" data-new placeholder="Nom (ex. Migration ERP CYCLING)">
+          <select class="input" data-nty style="width:auto"><option value="projet">Projet (arborescence du processus)</option><option value="doc">Documentation Silver</option></select></div>
+        <div class="row" style="margin-top:8px"><input class="input" data-nsite placeholder="Site (ex. DCI / BRI)"><input class="input" data-nnat placeholder="Nature (Silver)"><button class="btn primary" data-add>Créer</button></div></div>`,
   });
   $("[data-add]", m.el).onclick = async () => {
-    const name = $("[data-new]", m.el).value.trim(); if (!name) return;
-    const r = await api("/api/spaces", { method: "POST", json: { name } });
+    const name = $("[data-new]", m.el).value.trim(); if (!name) return $("[data-new]", m.el).focus();
+    const type = $("[data-nty]", m.el).value;
+    const r = await api("/api/spaces", { method: "POST", json: { name, color: type === "projet" ? "#00863d" : "#2563eb", meta: { type, site: $("[data-nsite]", m.el).value, nature: $("[data-nnat]", m.el).value }, process_tree: type === "projet" } });
     state.space = r.id; localStorage.setItem("space", r.id); m.close(); await loadSpaces(); await loadTree(); location.hash = `#/space/${r.id}`;
+    if (type === "projet") toast("Projet créé avec l'arborescence du processus");
   };
   if (sp) {
-    $("[data-ren]", m.el).onclick = async () => { await api(`/api/spaces/${sp.id}`, { method: "PUT", json: { name: $("[data-n]", m.el).value, description: sp.description, color: $("[data-c]", m.el).value } }); m.close(); await loadSpaces(); };
+    const metaNow = () => ({ ...meta, type: $("[data-ty]", m.el).value, site: $("[data-site]", m.el).value, nature: $("[data-nat]", m.el).value, destination: $("[data-dest]", m.el).value });
+    $("[data-ren]", m.el).onclick = async () => { await api(`/api/spaces/${sp.id}`, { method: "PUT", json: { name: $("[data-n]", m.el).value, description: sp.description, color: $("[data-c]", m.el).value, meta: metaNow() } }); m.close(); await loadSpaces(); toast("Espace enregistré"); };
+    $("[data-tree]", m.el).onclick = async () => {
+      const r = await api(`/api/spaces/${sp.id}/process-tree`, { method: "POST" });
+      await loadTree(); toast(r.created ? `${r.created} dossier(s) du processus ajoutés` : "L'arborescence du processus est déjà complète");
+    };
     $("[data-del]", m.el).onclick = async () => {
       if (!(await confirmBox(`Supprimer l'espace « ${sp.name} » et toutes ses pages (${sp.pages}) ?`, "Supprimer"))) return;
       await api(`/api/spaces/${sp.id}`, { method: "DELETE" }); state.space = null; m.close(); await loadSpaces(); await loadTree(); location.hash = "#/";
@@ -448,69 +474,32 @@ async function renderBrand(conf) {
   logo.innerHTML = conf?.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><span>SilverDoc</span>` : `📘 <span>SilverDoc</span>`;
 }
 
-const THEMES = [
-  ["moderne", "Moderne", "Épuré : logo, titre en gras, filet de couleur"],
-  ["bandeau", "Bandeau couleur", "En-tête plein dans la couleur d'accent"],
-  ["classique", "Classique encadré", "Cases encadrées, façon cartouche technique"],
-  ["verre", "Verre", "Grand cartouche en première page : module, titre, version, auteur et dates"],
-];
 async function settingsDialog() {
-  const { conf, variables } = await api("/api/settings/cartouche");
-  const cell = (k, i, label) => `<div><small>${label}</small><textarea class="input" rows="2" data-c="${k}" data-i="${i}">${esc(conf[k][i])}</textarea></div>`;
+  const { conf } = await api("/api/settings/cartouche");
   let logoId = conf.logo_id || null;
   const m = modal({
-    title: "Réglages : logo et cartouche des exports", wide: true,
-    body: `<p style="margin-top:0">Le cartouche est imprimé en <b>en-tête</b> et en <b>pied</b> de chaque page exportée.</p>
-      <div class="row"><label style="font-size:14px"><input type="checkbox" data-en ${conf.enabled ? "checked" : ""}> Ajouter le cartouche aux exports</label></div>
-      <div class="set-grid">
-        <div><label class="lbl">Thème</label><div class="theme-pick">${THEMES.map(([k, l, d]) => `<label class="theme-opt ${conf.theme === k ? "on" : ""}"><input type="radio" name="theme" value="${k}" ${conf.theme === k ? "checked" : ""}><span class="theme-mini tm-${k}"><i></i><b></b><em></em></span><b>${l}</b><small>${d}</small></label>`).join("")}</div></div>
-        <div><label class="lbl">Logo de la société</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
-          <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div>
-          <div class="row" style="margin-top:12px"><div class="grow"><label class="lbl">Société</label><input class="input" data-soc value="${esc(conf.societe || "")}" placeholder="Nom affiché par {societe}"></div>
-          <div><label class="lbl">Couleur</label><input type="color" data-acc value="${esc(conf.accent || "#2563eb")}" style="width:52px;height:38px;border:0;background:none"></div></div></div>
-      </div>
-      <label class="lbl">Aperçu (avec des valeurs d'exemple)</label><div class="cart-preview" data-prev></div>
-      <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Contenu des cases (texte et variables)</summary>
-      <div class="cart-grid"><h4>En-tête</h4>${cell("header", 0, "Gauche (à côté du logo)")}${cell("header", 1, "Centre")}${cell("header", 2, "Droite")}
-        <h4>Pied de page</h4>${cell("footer", 0, "Gauche")}${cell("footer", 1, "Centre")}${cell("footer", 2, "Droite")}</div>
-      <label class="lbl">Variables (cliquez pour l'insérer dans la case active)</label>
-      <div class="chips">${variables.map((v) => `<button class="btn sm" data-v="${v.key}" title="${esc(v.label)}"><code>{${v.key}}</code> ${esc(v.label)}</button>`).join("")}</div></details>`,
-    footer: `<button class="btn ghost" data-reset>Textes par défaut</button><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+    title: "Réglages", wide: true,
+    body: `<div class="set-grid">
+        <div><label class="lbl">Template des exports Word et PDF</label>
+          <p style="margin:0 0 10px;color:var(--muted)">Un seul modèle à la charte « Cahier des charges » : couverture, historique, sommaire, cartouche processus et pied de page. Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
+          <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button></div>
+        <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
+          <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>
+      </div>`,
+    footer: `<button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
-  let active = $("[data-c]", m.el);
-  $$("[data-c]", m.el).forEach((t) => (t.onfocus = () => (active = t)));
-  const theme = () => $("input[name=theme]:checked", m.el)?.value || "moderne";
-  const collect = () => ({ enabled: $("[data-en]", m.el).checked, theme: theme(), accent: $("[data-acc]", m.el).value, logo_id: logoId, societe: $("[data-soc]", m.el).value, header: [0, 1, 2].map((i) => $(`[data-c=header][data-i="${i}"]`, m.el).value), footer: [0, 1, 2].map((i) => $(`[data-c=footer][data-i="${i}"]`, m.el).value) });
-  const sample = { version: "V1.0", titre: "Saisie des commandes", code: "VTE010", type: "Menu", module: "Gestion commerciale", espace: "SilverCS", auteur: currentUser() || "N. Dupont", cree_le: "02/12/2026", modifie_par: currentUser() || "N. Dupont", modifie_le: new Date().toLocaleDateString("fr-FR"), date_export: new Date().toLocaleDateString("fr-FR"), page: "1", pages: "3" };
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
   $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
-  const preview = () => {
-    const c = collect(); sample.societe = c.societe || "";
-    $$(".theme-opt", m.el).forEach((o) => o.classList.toggle("on", $("input", o).checked));
-    const fill = (t) => esc(t.split("\n").map((l) => l.replace(/\{(\w+)\}/g, (x, k) => sample[k] ?? x)).filter((l) => l.trim()).join("\n")).replace(/\n/g, "<br>");
-    const head = `<div class="cp-row cp-head"><div class="cp-l">${c.logo_id ? `<img src="/api/images/${c.logo_id}" alt="">` : ""}<span>${fill(c.header[0])}</span></div><div class="cp-c">${fill(c.header[1])}</div><div class="cp-r">${fill(c.header[2])}</div></div>`;
-    const foot = `<div class="cp-row cp-foot"><div class="cp-l">${fill(c.footer[0])}</div><div class="cp-c">${fill(c.footer[1])}</div><div class="cp-r">${fill(c.footer[2])}</div></div>`;
-    const prev = $("[data-prev]", m.el);
-    prev.className = `cart-preview cp-${c.theme}`; prev.style.setProperty("--acc", c.accent);
-    const first = c.theme === "verre" ? `<div class="cp-pg">Première page</div>${verreCard(sample, c.logo_id, c.societe)}<div class="cp-body"><span></span><span></span><span style="width:70%"></span></div>${foot}<div class="cp-pg">Pages suivantes</div>` : "";
-    prev.innerHTML = c.enabled ? `<div class="cp-sheet">${first}${head}<div class="cp-body"><b>Saisie des commandes</b><span></span><span></span><span style="width:70%"></span></div>${foot}</div>` : `<p class="empty-hint">Cartouche désactivé : pied de page simple avec le numéro de page.</p>`;
-  };
-  $$("textarea, input", m.el).forEach((x) => x.addEventListener("input", preview));
-  $$("input[type=radio], [data-en]", m.el).forEach((x) => (x.onchange = preview));
-  $$("[data-v]", m.el).forEach((b) => (b.onclick = () => {
-    const t = active, tok = `{${b.dataset.v}}`, a = t.selectionStart ?? t.value.length;
-    t.value = t.value.slice(0, a) + tok + t.value.slice(t.selectionEnd ?? a); t.focus(); t.selectionStart = t.selectionEnd = a + tok.length; preview();
-  }));
   $("[data-lf]", m.el).onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { logoId = (await uploadImage(f)).id; renderLogo(); preview(); } catch (err) { toast(err.message, true); }
+    try { logoId = (await uploadImage(f)).id; renderLogo(); } catch (err) { toast(err.message, true); }
   };
-  $("[data-lrm]", m.el).onclick = () => { logoId = null; renderLogo(); preview(); };
-  $("[data-reset]", m.el).onclick = async () => { const d = (await api("/api/settings/cartouche")).default; $$("[data-c]", m.el).forEach((t) => (t.value = d[t.dataset.c][+t.dataset.i])); preview(); };
-  $("[data-ok]", m.el).onclick = async () => { const c = collect(); await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Cartouche enregistré"); };
+  $("[data-lrm]", m.el).onclick = () => { logoId = null; renderLogo(); };
+  $("[data-ok]", m.el).onclick = async () => { const c = { ...conf, logo_id: logoId }; await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Réglages enregistrés"); };
+  $("[data-tpl]", m.el).onclick = () => { m.close(); location.hash = "#/modele"; };
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
   $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
-  renderLogo(); preview();
+  renderLogo();
 }
 $("#settings").onclick = settingsDialog;
 
@@ -670,6 +659,85 @@ async function viewSpace(id) {
   $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("space", id, b.dataset.x)));
 }
 
+// ---------- Fiche document (cartouche des exports) ----------
+
+/** Bandeau résumé de la fiche, sous le titre de la page. */
+async function docStrip(page, host) {
+  const r = await api(`/api/pages/${page.id}/doc`).catch(() => null);
+  if (!r) return;
+  const d = r.resolved, pc = PROCS.find((x) => x[0] === d.processus);
+  const el = h(`<div class="doc-strip" title="Fiche document : alimente la couverture et le cartouche des exports Word / PDF">
+    <span class="ds-type">${esc(d.type_doc)}</span><span class="ds-ver">V${esc(d.version)}</span>
+    <span class="ds-cls ds-${esc(d.classification)}">${esc(d.classification)}</span>
+    ${pc ? `<span class="ds-proc" style="--pc:${pc[2]}">${esc(pc[1])}${d.sous_processus ? ` › ${esc(d.sous_processus)}` : ""}</span>` : ""}
+    <span class="ds-val">${d.valideur ? `Validé par <b>${esc(d.valideur)}</b>` : `<i>Valideur à renseigner</i>`}</span>
+    <span class="grow"></span><button class="btn sm" data-sheet>📋 Fiche document</button><button class="btn sm" data-ver>🔖 Nouvelle version</button></div>`);
+  host.after(el);
+  $("[data-sheet]", el).onclick = () => docSheetDialog(page, r);
+  $("[data-ver]", el).onclick = () => newVersionDialog(page, d);
+}
+
+function docSheetDialog(page, r) {
+  const d = r.doc || {}, R = r.resolved;
+  const f = (k, label, ph = "", list = "") => `<div><label class="lbl">${label}</label><input class="input" data-k="${k}" value="${esc(d[k] || "")}" placeholder="${esc(ph)}" ${list ? `list="${list}"` : ""}></div>`;
+  const m = modal({
+    title: `Fiche document — ${page.title}`, wide: true,
+    body: `<p style="margin-top:0;color:var(--muted)">Ces informations remplissent la couverture, l'historique et le cartouche des exports. Un champ laissé vide prend la valeur grisée (héritée de l'espace ou du dossier).</p>
+      <datalist id="dl-types">${r.types.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+      <div class="sheet-grid">
+        ${f("type_doc", "Type de document", R.type_doc, "dl-types")}
+        ${f("destination", "Destination (haut du cartouche)", R.destination)}
+        ${f("valideur", "Validé par", "Nom du valideur")}
+        <div><label class="lbl">Classification</label><select class="input" data-k="classification">${r.classifications.map((c) => `<option value="${c.code}" ${R.classification === c.code ? "selected" : ""}>${c.code} - ${esc(c.label)}</option>`).join("")}</select></div>
+        ${f("nature", "Nature", R.nature)}
+        ${f("sous_nature", "Sous-nature", R.sous_nature || "ex. Facturation")}
+        <div><label class="lbl">Processus</label><select class="input" data-k="processus"><option value="">Automatique (dossier) : ${esc(PROCS.find((x) => x[0] === R.processus)?.[1] || "aucun")}</option>${r.processus.map((p) => `<option value="${p.key}" ${d.processus === p.key ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+        ${f("sous_processus", "Sous-processus", R.sous_processus || "ex. Analyse")}
+        ${f("site", "Site", R.site || "ex. DCI / BRI")}
+        ${f("redacteur", "Rédacteur", R.redacteur)}
+      </div>
+      <div class="sheet-ro"><span>Version actuelle <b>V${esc(R.version)}</b></span><span>Créée le <b>${esc(R.created)}</b></span><span>Modifiée le <b>${esc(R.updated)}</b> par <b>${esc(R.last_author || "—")}</b></span></div>
+      <label class="lbl">Historique des modifications</label>
+      <table class="t sheet-hist"><tr><th>Date</th><th>Version</th><th>Auteur</th><th>Description</th><th>Pages</th></tr>${R.history.map((x) => `<tr><td>${esc(x.date)}</td><td>${esc(x.version)}</td><td>${esc(x.auteur || "")}</td><td>${esc(x.description || "")}</td><td>${esc(x.pages || "")}</td></tr>`).join("")}</table>`,
+    footer: `<button class="btn" data-ver>🔖 Nouvelle version…</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+  });
+  $("[data-ok]", m.el).onclick = async () => {
+    const body = {};
+    $$("[data-k]", m.el).forEach((x) => (body[x.dataset.k] = x.value));
+    if (body.classification === "C2" && !d.classification) body.classification = ""; // reste « par défaut »
+    await api(`/api/pages/${page.id}/doc`, { method: "PUT", json: body });
+    m.close(); toast("Fiche document enregistrée"); route();
+  };
+  $("[data-ver]", m.el).onclick = () => { m.close(); newVersionDialog(page, R); };
+}
+
+function nextVersions(v) {
+  const [a, b] = String(v || "1.0").split(".").map((x) => parseInt(x, 10) || 0);
+  return [`${a}.${b + 1}`, `${a + 1}.0`];
+}
+
+function newVersionDialog(page, d) {
+  const [minor, major] = nextVersions(d.version);
+  const m = modal({
+    title: `Nouvelle version — ${page.title}`,
+    body: `<p style="margin-top:0">Version actuelle : <b>V${esc(d.version)}</b>. La nouvelle version est ajoutée à l'historique des modifications (page 2 des exports) avec la date du jour et votre nom.</p>
+      <label class="lbl">Numéro</label><div class="row"><label class="chip-opt"><input type="radio" name="v" value="${minor}" checked> V${minor} <small>évolution</small></label><label class="chip-opt"><input type="radio" name="v" value="${major}"> V${major} <small>version majeure</small></label><label class="chip-opt"><input type="radio" name="v" value="autre"> Autre : <input class="input" data-other style="width:80px;padding:3px 6px"></label></div>
+      <label class="lbl">Description de la modification</label><textarea class="input" rows="3" data-desc placeholder="ex. Ajout des règles de TVA intracommunautaire"></textarea>
+      <label class="lbl">Pages modifiées <small style="font-weight:400;color:var(--muted)">(facultatif)</small></label><input class="input" data-pages placeholder="ex. 4, 5">`,
+    footer: `<button class="btn primary" data-ok>Créer la version</button>`,
+  });
+  $("[data-other]", m.el).onfocus = () => ($("input[value=autre]", m.el).checked = true);
+  setTimeout(() => $("[data-desc]", m.el).focus(), 50);
+  $("[data-ok]", m.el).onclick = async () => {
+    let v = $("input[name=v]:checked", m.el).value;
+    if (v === "autre") v = $("[data-other]", m.el).value.trim();
+    try {
+      const r = await api(`/api/pages/${page.id}/version`, { method: "POST", json: { version: v, description: $("[data-desc]", m.el).value, pages: $("[data-pages]", m.el).value } });
+      m.close(); toast(`Version V${r.version} créée`); route();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
 async function viewPage(id) {
   setNav("doc"); showSidebar(true);
   const page = await api(`/api/pages/${id}`).catch(() => null);
@@ -692,6 +760,7 @@ async function viewPage(id) {
     <button class="btn" data-x="docx">⬇ Word</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button>
     <button class="btn ghost" data-hist>🕘 Historique</button><button class="btn ghost danger" data-del>🗑 Supprimer</button></div>`);
   $(".page-head", doc).appendChild(actions);
+  if (!page.is_template) docStrip(page, actions);
   $("[data-edit]", actions).onclick = () => (location.hash = `#/page/${id}/edit`);
   const sub = $("[data-sub]", actions); if (sub) sub.onclick = () => newPageDialog({ parent_id: id });
   $$("[data-x]", actions).forEach((b) => (b.onclick = () => exportDoc("page", id, b.dataset.x)));
@@ -873,6 +942,7 @@ async function route() {
     else if (parts[0] === "page") await viewPage(+parts[1]);
     else if (parts[0] === "space") await viewSpace(+parts[1]);
     else if (parts[0] === "templates") await viewTemplates();
+    else if (parts[0] === "modele") { setNav(""); showSidebar(false, true); setLabel("Template d'export"); state.cleanup = await renderTemplateEditor(main); }
     else if (parts[0] === "import") await viewImport(parts[1]);
     else if (parts[0] === "db" && parts[1]) { setNav("db"); showSidebar(false, true); setLabel("Schéma de la base"); state.cleanup = await renderSchema(main, +parts[1], params); }
     else if (parts[0] === "db") { setNav("db"); showSidebar(false); setLabel("Bases de données"); await renderDbList(main); }

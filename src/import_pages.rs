@@ -312,6 +312,9 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                     id
                 }
             };
+            if let Some(f) = p.get("fiche").filter(|f| f.is_object()) {
+                crate::doc::merge_doc(c, id, f)?;
+            }
             created.push((id, st(p, "parent").to_string()));
         }
         // Rattachement aux pages parentes (une fois toutes les pages créées)

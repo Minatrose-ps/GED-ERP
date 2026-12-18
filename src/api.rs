@@ -66,11 +66,11 @@ pub fn routes() -> Router<AppState> {
 async fn list_spaces(State(s): State<AppState>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let mut st = c.prepare(
-        "SELECT s.id, s.name, s.description, s.color, (SELECT COUNT(*) FROM pages p WHERE p.space_id=s.id) FROM spaces s ORDER BY position, id",
+        "SELECT s.id, s.name, s.description, s.color, (SELECT COUNT(*) FROM pages p WHERE p.space_id=s.id), s.meta FROM spaces s ORDER BY position, id",
     )?;
     let rows: Vec<Value> = st
         .query_map([], |r| {
-            Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?, "color": r.get::<_, String>(3)?, "pages": r.get::<_, i64>(4)?}))
+            Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?, "color": r.get::<_, String>(3)?, "pages": r.get::<_, i64>(4)?, "meta": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).ok().filter(Value::is_object).unwrap_or(json!({}))}))
         })?
         .collect::<Result<_, _>>()?;
     Ok(Json(json!(rows)))
@@ -83,25 +83,46 @@ struct SpaceIn {
     description: String,
     #[serde(default)]
     color: Option<String>,
+    /// Type (documentation / projet), site, nature, destination…
+    #[serde(default)]
+    meta: Option<Value>,
+    /// Créer l'arborescence du processus projet
+    #[serde(default)]
+    process_tree: bool,
 }
 
-async fn create_space(State(s): State<AppState>, Json(b): Json<SpaceIn>) -> R<Json<Value>> {
+fn clean_meta(m: &Option<Value>) -> Option<String> {
+    let m = m.as_ref()?.as_object()?;
+    let mut out = serde_json::Map::new();
+    for k in ["type", "site", "nature", "destination", "type_doc", "valideur", "classification", "version"] {
+        if let Some(v) = m.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+            out.insert(k.into(), json!(v.chars().take(120).collect::<String>()));
+        }
+    }
+    Some(Value::Object(out).to_string())
+}
+
+async fn create_space(State(s): State<AppState>, headers: HeaderMap, Json(b): Json<SpaceIn>) -> R<Json<Value>> {
     if b.name.trim().is_empty() {
         return Err(bad("Nom obligatoire"));
     }
     let c = s.db.lock().unwrap();
     c.execute(
-        "INSERT INTO spaces(name, description, color, position) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position),0)+1 FROM spaces))",
-        params![b.name.trim(), b.description, b.color.unwrap_or_else(|| "#6366f1".into())],
+        "INSERT INTO spaces(name, description, color, position, meta) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position),0)+1 FROM spaces), ?4)",
+        params![b.name.trim(), b.description, b.color.clone().unwrap_or_else(|| "#6366f1".into()), clean_meta(&b.meta).unwrap_or_else(|| "{}".into())],
     )?;
-    Ok(Json(json!({"id": c.last_insert_rowid()})))
+    let id = c.last_insert_rowid();
+    if b.process_tree {
+        crate::doc::create_process_tree(&c, id, &user_of(&headers))?;
+    }
+    Ok(Json(json!({"id": id})))
 }
 
 async fn update_space(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<SpaceIn>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     c.execute(
-        "UPDATE spaces SET name=?1, description=?2, color=COALESCE(?3, color) WHERE id=?4",
-        params![b.name.trim(), b.description, b.color, id],
+        "UPDATE spaces SET name=?1, description=?2, color=COALESCE(?3, color), meta=COALESCE(?5, meta) WHERE id=?4",
+        params![b.name.trim(), b.description, b.color, id, clean_meta(&b.meta)],
     )?;
     Ok(Json(json!({"ok": true})))
 }
@@ -118,7 +139,8 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
     let mut st = c.prepare(
         "SELECT id, parent_id, title, kind, code,
                 CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.color') END,
-                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.icon') END
+                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.icon') END,
+                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.processus') END
          FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title",
     )?;
     let rows: Vec<Value> = st
@@ -126,6 +148,7 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
             let mut v = json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "title": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "code": r.get::<_, String>(4)?});
             if let Some(col) = r.get::<_, Option<String>>(5)? { v["color"] = json!(col); }
             if let Some(ic) = r.get::<_, Option<String>>(6)? { v["icon"] = json!(ic); }
+            if let Some(pr) = r.get::<_, Option<String>>(7)?.filter(|x| !x.is_empty()) { v["processus"] = json!(pr); }
             Ok(v)
         })?
         .collect::<Result<_, _>>()?;

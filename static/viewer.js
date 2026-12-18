@@ -17,7 +17,7 @@ function fieldInfo(page, b) {
   return { col, type: r?.info?.column?.type || "", colDesc: r?.info?.column?.description || "" };
 }
 
-function depsHtml(page) {
+export function depsHtml(page) {
   const meta = page.content.meta || {};
   const groups = { ve: [], param: [], table: [], menu: [], prog: [], ecran: [], procedure: [], db: [], page: [] };
   const seen = new Set();
@@ -43,7 +43,7 @@ function depsHtml(page) {
   return `<div class="deps"><h4>🔗 Ce programme fait appel à</h4><div class="dep-grid">${rows}</div></div>`.replace("Ce programme fait appel à", page.kind === "prog" ? "Ce programme fait appel à" : "Dépendances");
 }
 
-function blockHtml(page, b, mode) {
+export function blockHtml(page, b, mode) {
   const R = page.resolved || {};
   const blocks = page.content.blocks || [];
   switch (b.type) {

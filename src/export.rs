@@ -162,7 +162,7 @@ fn image_png(c: &Connection, id: i64) -> Option<(Vec<u8>, u32, u32)> {
 
 // ---------- Word ----------
 
-const FONT: &str = "Calibri";
+const FONT: &str = "Arial";
 const MONO: &str = "Consolas";
 
 fn runs_for(text: &str, base_size: Option<usize>) -> Vec<ParagraphChild> {
@@ -264,133 +264,371 @@ fn pic(png: Vec<u8>, w: u32, h: u32, max_w_cm: f64) -> Pic {
     Pic::new(&png).size(ew, eh)
 }
 
-fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Docx {
-    let p = &ep.page;
-    let lvl = ep.depth.min(2);
-    let title_style = ["Title", "Heading1", "Heading2"][lvl];
-    let kind = p["kind"].as_str().unwrap_or("libre");
-    if kind == "dossier" {
-        // Dossier de rangement : simple titre de chapitre, sans bandeau ni contenu
-        let col = p["content"]["folder"]["color"].as_str().map(|c| c.trim_start_matches('#').to_uppercase()).filter(|c| c.len() == 6 && c.chars().all(|x| x.is_ascii_hexdigit())).unwrap_or_else(|| "1E3A8A".into());
-        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or("")).bold().color(col).size(if ep.depth == 0 { 48 } else { 36 })).style(title_style).page_break_before(!first))
-            .add_paragraph(Paragraph::new().add_run(Run::new().add_text(" ")).style("Normal"));
+// ---------- Word : template « Cahier des charges » ----------
+
+/// mm → twips (1/20 pt) et mm → EMU (images).
+fn tw(mm: f64) -> i32 { (mm * 56.6929).round() as i32 }
+fn twu(mm: f64) -> usize { tw(mm).max(0) as usize }
+fn emu(mm: f64) -> u32 { (mm * 36000.0).max(0.0) as u32 }
+/// « #e30613 » → « E30613 »
+fn hexc(v: &Value, fallback: &str) -> String {
+    let s: String = v.as_str().unwrap_or("").trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if s.len() == 6 { s.to_uppercase() } else { fallback.to_string() }
+}
+fn lighten_hex(hex: &str, k: f64) -> String {
+    let n = u32::from_str_radix(hex, 16).unwrap_or(0x1F3A68);
+    let ch = |v: u32| (v as f64 + (255.0 - v as f64) * k).round() as u32;
+    format!("{:02X}{:02X}{:02X}", ch(n >> 16), ch((n >> 8) & 255), ch(n & 255))
+}
+
+/// Couleurs et mise en page du template, prêtes pour Word.
+struct Kit {
+    rouge: String,
+    navy: String,
+    bleu: String,
+    actif: String,
+    actif_clair: String,
+    procs: Vec<(String, String, String)>,
+    t: Value,
+}
+
+impl Kit {
+    fn new(t: &Value, d: &Value) -> Kit {
+        let col = |k: &str, f: &str| hexc(&t["colors"][k], f);
+        let procs: Vec<(String, String, String)> = crate::doc::PROCESSUS.iter().map(|(k, l, c)| (k.to_string(), l.to_string(), col(k, &c[1..].to_uppercase()))).collect();
+        let navy = col("navy", "1F3A68");
+        let actif = procs.iter().find(|p| d["processus"].as_str() == Some(p.0.as_str())).map(|p| p.2.clone()).unwrap_or_else(|| navy.clone());
+        Kit { rouge: col("rouge", "E30613"), bleu: col("bleu", "156082"), actif_clair: lighten_hex(&actif, 0.87), actif, navy, procs, t: t.clone() }
     }
-    doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(p["title"].as_str().unwrap_or(""))).style(title_style).page_break_before(!first && ep.depth == 0));
-    // Bandeau type / code
-    let mut meta = Paragraph::new().add_run(Run::new().add_text(format!(" {} ", kind_label(kind))).bold().color("FFFFFF").shading(Shading::new().fill(kind_color(kind))).size(18));
-    if !p["code"].as_str().unwrap_or("").is_empty() {
-        meta = meta.add_run(Run::new().add_text(format!("  {}", p["code"].as_str().unwrap())).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).color("334155").size(20));
+    fn l(&self, el: &str, k: &str, def: f64) -> f64 { self.t["layout"][el][k].as_f64().unwrap_or(def) }
+    fn text(&self, k: &str) -> String { self.t["texts"][k].as_str().unwrap_or("").to_string() }
+}
+
+/// Image du template : celle choisie dans les réglages, sinon l'image par défaut embarquée.
+fn tpl_image(c: &Connection, t: &Value, key: &str) -> Option<(Vec<u8>, u32, u32)> {
+    if let Some(id) = t["images"][key].as_i64() {
+        if let Some(x) = image_png(c, id) { return Some(x); }
     }
-    doc = doc.add_paragraph(meta);
-    if !p["summary"].as_str().unwrap_or("").is_empty() {
-        doc = doc.add_paragraph(para_with(p["summary"].as_str().unwrap(), None).italic().color("475569"));
-    }
-    // Dépendances, regroupées par type comme à l'écran
-    let deps = deps_of(c, p);
-    if !deps.is_empty() {
-        let order = [("ve", "Variables d'environnement"), ("param", "Tables de paramétrage"), ("table", "Tables de la base"), ("menu", "Menus"), ("prog", "Programmes"), ("ecran", "Écrans"), ("procedure", "Procédures"), ("db", "Schémas de base de données"), ("page", "Pages liées")];
-        let mut rows = vec![];
-        for (k, label) in order {
-            let mut seen: Vec<String> = vec![];
-            let mut para = Paragraph::new();
-            let mut group: Vec<_> = deps.iter().filter(|d| d.0 == k).collect();
-            group.sort_by_key(|d| d.3.is_empty() || d.3 == "champ");
-            for (dk, code, _, usage) in group {
-                // Les colonnes citées par les champs sont regroupées sous leur table
-                let code = if k == "table" && usage == "champ" { code.split('.').next().unwrap_or(code).to_string() } else { code.clone() };
-                if seen.iter().any(|x| x.eq_ignore_ascii_case(&code)) {
-                    continue;
-                }
-                seen.push(code.clone());
-                para = para
-                    .add_run(Run::new().add_text(format!(" {code} ")).bold().size(18).color(kind_color(dk)).shading(Shading::new().fill("F8FAFC")))
-                    .add_run(Run::new().add_text(if usage.is_empty() || usage == "champ" { "   ".to_string() } else { format!(" {usage}   ") }).size(16).color("64748B"));
-            }
-            if !seen.is_empty() {
-                rows.push(TableRow::new(vec![
-                    TableCell::new().width(2600, WidthType::Dxa).add_paragraph(Paragraph::new().add_run(Run::new().add_text("■ ").color(kind_color(k)).size(18)).add_run(Run::new().add_text(label).bold().size(18).color("334155"))),
-                    TableCell::new().width(7000, WidthType::Dxa).add_paragraph(para),
-                ]));
+    let raw: &[u8] = match key {
+        "cover" => include_bytes!("../static/tpl/couverture.jpg"),
+        "logo" => include_bytes!("../static/tpl/logo-hutchinson.png"),
+        "logo_header" => include_bytes!("../static/tpl/logo-itpss.png"),
+        "wmip" => include_bytes!("../static/tpl/we-make-it-possible.png"),
+        "lisere" => include_bytes!("../static/tpl/lisere.png"),
+        _ => return None,
+    };
+    let img = image::load_from_memory(raw).ok()?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some((out.into_inner(), img.width(), img.height()))
+}
+
+/// Image de couverture recadrée au format de la bande (210 × h mm) avec le bas en biais, comme le PDF.
+fn cover_png(src: &[u8], h_mm: f64) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(src).ok()?;
+    let w = 1260u32;
+    let h = ((w as f64) * h_mm / 210.0).round().max(10.0) as u32;
+    let mut im = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
+    for y in 0..h {
+        for x in 0..w {
+            let edge = h as f64 - 0.14 * h as f64 * (x as f64 / w as f64);
+            let px = im.get_pixel_mut(x, y);
+            if y as f64 > edge { px[3] = 0; }
+            else {
+                // Léger assombrissement vers le bas (dégradé du PDF)
+                let k = ((y as f64 / h as f64 - 0.55) / 0.45).clamp(0.0, 1.0) * 0.18;
+                for i in 0..3 { px[i] = (px[i] as f64 * (1.0 - k) + 10.0 * k) as u8; }
             }
         }
-        let grey = |pos| TableBorder::new(pos).color("E2E8F0");
-        let header = TableRow::new(vec![TableCell::new().grid_span(2).shading(Shading::new().fill("F8FAFC")).add_paragraph(Paragraph::new().add_run(Run::new().add_text(if kind == "prog" { "CE PROGRAMME FAIT APPEL À" } else { "DÉPENDANCES" }).bold().size(16).color("64748B")))]);
-        rows.insert(0, header);
-        doc = doc.add_table(
-            Table::new(rows)
-                .width(9600, WidthType::Dxa)
-                .set_grid(vec![2600, 7000])
-                .set_border(grey(TableBorderPosition::Top))
-                .set_border(grey(TableBorderPosition::Bottom))
-                .set_border(grey(TableBorderPosition::Left))
-                .set_border(grey(TableBorderPosition::Right))
-                .set_border(grey(TableBorderPosition::InsideH))
-                .set_border(TableBorder::new(TableBorderPosition::InsideV).border_type(BorderType::None)),
-        );
-        doc = doc.add_paragraph(Paragraph::new());
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(im).write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+fn run(t: &str, size: usize, color: &str) -> Run { Run::new().add_text(t).size(size).color(color) }
+
+fn no_borders(cell: TableCell) -> TableCell {
+    use TableCellBorderPosition as P;
+    let n = |p| TableCellBorder::new(p).border_type(BorderType::None).size(0);
+    cell.set_border(n(P::Top)).set_border(n(P::Bottom)).set_border(n(P::Left)).set_border(n(P::Right))
+}
+
+fn table_no_borders(t: Table) -> Table {
+    use TableBorderPosition as P;
+    let n = |p| TableBorder::new(p).border_type(BorderType::None).size(0);
+    t.set_border(n(P::Top)).set_border(n(P::Bottom)).set_border(n(P::Left)).set_border(n(P::Right)).set_border(n(P::InsideH)).set_border(n(P::InsideV))
+}
+
+fn tight() -> LineSpacing { LineSpacing::new().before(0).after(0).line(240).line_rule(LineSpacingType::Auto) }
+
+/// Champ Word (PAGE, NUMPAGES) dans un paragraphe.
+fn field(p: Paragraph, instr: InstrText, size: usize, color: &str) -> Paragraph {
+    let f = |r: Run| r.size(size).color(color).bold();
+    p.add_run(f(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(f(Run::new().add_instr_text(instr)))
+        .add_run(f(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(f(Run::new().add_text("1")))
+        .add_run(f(Run::new().add_field_char(FieldCharType::End, false)))
+}
+
+fn sized_pic(png: &[u8], w: u32, h: u32, width_mm: f64) -> Pic {
+    let ww = emu(width_mm);
+    let hh = (ww as f64 * h as f64 / w.max(1) as f64) as u32;
+    Pic::new(png).size(ww, hh)
+}
+
+/// Cartouche d'en-tête : logo + site | destination, processus (4 cases), sous-processus, titre | infos.
+fn header_table(c: &Connection, k: &Kit, d: &Value) -> Table {
+    use TableCellBorderPosition as P;
+    let s = |key: &str| d[key].as_str().unwrap_or("").to_string();
+    let dash = |v: String| if v.trim().is_empty() { "—".to_string() } else { v };
+    let total = k.l("header", "w", 188.0);
+    let (wl, wr) = (27.0, 62.0);
+    let wc = total - wl - wr;
+    let frame = |p| TableCellBorder::new(p).color("94A3B8").size(8);
+    let thin = |p| TableCellBorder::new(p).color("CBD5E1").size(4);
+    // Gauche
+    let mut left = TableCell::new().width(twu(wl), WidthType::Dxa).vertical_align(VAlignType::Center);
+    if let Some((png, w, h)) = tpl_image(c, &k.t, "logo_header") {
+        left = left.add_paragraph(Paragraph::new().align(AlignmentType::Center).line_spacing(tight()).add_run(Run::new().add_image(sized_pic(&png, w, h, 17.0))));
+    }
+    left = left.add_paragraph(Paragraph::new().align(AlignmentType::Center).line_spacing(LineSpacing::new().before(60).after(0)).add_run(run(&s("site"), 22, &k.navy).bold()));
+    // Centre : tableau imbriqué de 4 colonnes
+    let q = twu(wc / 4.0);
+    let full = |p: Paragraph, fill: Option<&str>| {
+        let mut cell = TableCell::new().grid_span(4).width(q * 4, WidthType::Dxa).vertical_align(VAlignType::Center).add_paragraph(p);
+        if let Some(f) = fill { cell = cell.shading(Shading::new().fill(f)); }
+        no_borders(cell).set_border(thin(P::Bottom))
+    };
+    let centered = || Paragraph::new().align(AlignmentType::Center).line_spacing(LineSpacing::new().before(20).after(20));
+    let mut rows = vec![
+        TableRow::new(vec![full(centered().add_run(run(&s("destination"), 30, &k.navy).bold()), None)]),
+        TableRow::new(vec![full(centered().add_run(run(&k.text("processus"), 18, &k.navy).bold()), None)]),
+        TableRow::new(k.procs.iter().map(|(key, label, col)| {
+            let on = d["processus"].as_str() == Some(key.as_str());
+            let cell = TableCell::new().width(q, WidthType::Dxa).vertical_align(VAlignType::Center)
+                .add_paragraph(centered().add_run(run(label, 17, if on { "FFFFFF" } else { &k.navy }).bold().italic()));
+            let cell = no_borders(cell).set_border(thin(P::Right));
+            if on { cell.shading(Shading::new().fill(col)).set_border(thin(P::Bottom)) } else { cell.set_border(TableCellBorder::new(P::Bottom).color(&lighten_hex(col, 0.35)).size(12)) }
+        }).collect()),
+    ];
+    if !s("sous_processus").is_empty() {
+        rows.push(TableRow::new(vec![full(centered().add_run(run("Sous-processus : ", 18, &k.navy).bold()).add_run(run(&s("sous_processus"), 18, &k.actif).bold().italic()), Some(&k.actif_clair))]));
+    }
+    rows.push(TableRow::new(vec![no_borders(TableCell::new().grid_span(4).width(q * 4, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill(&k.actif_clair))
+        .add_paragraph(centered().add_run(run(&s("title"), 21, "0F172A").bold())))]));
+    let center_t = table_no_borders(Table::new(rows).width(q * 4, WidthType::Dxa).set_grid(vec![q; 4]).margins(TableCellMargins::new().margin(10, 40, 10, 40)));
+    let center = TableCell::new().width(twu(wc), WidthType::Dxa).add_table(center_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
+    // Droite : 2 colonnes × 4 lignes
+    let half = twu(wr / 2.0);
+    let info = |label: &str, v: String, span: bool, bold: bool, last: bool| {
+        let mut cell = TableCell::new().width(if span { half * 2 } else { half }, WidthType::Dxa).vertical_align(VAlignType::Center)
+            .add_paragraph(Paragraph::new().line_spacing(tight()).add_run(run(&label.to_uppercase(), 12, "64748B").bold()))
+            .add_paragraph(Paragraph::new().line_spacing(tight()).add_run({ let r = run(&dash(v), 16, &k.navy); if bold { r.bold() } else { r.italic() } }));
+        if span { cell = cell.grid_span(2); }
+        let cell = no_borders(cell);
+        let cell = if last { cell } else { cell.set_border(thin(P::Bottom)) };
+        if span { cell } else { cell.set_border(thin(P::Right)) }
+    };
+    let right_t = table_no_borders(Table::new(vec![
+        TableRow::new(vec![info("Nature", s("nature"), false, false, false), info("Sous-nature", s("sous_nature"), false, false, false)]),
+        TableRow::new(vec![info("Type de document", s("type_doc"), true, false, false)]),
+        TableRow::new(vec![info("Rédacteur", s("redacteur"), false, false, false), info("Version", s("version"), false, true, false)]),
+        TableRow::new(vec![info("Date création", s("created"), false, false, true), info("Date modification", s("updated"), false, false, true)]),
+    ]).width(half * 2, WidthType::Dxa).set_grid(vec![half, half]).margins(TableCellMargins::new().margin(15, 70, 15, 70)));
+    let right = TableCell::new().width(twu(wr), WidthType::Dxa).add_table(right_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
+    let cells: Vec<TableCell> = [left, center, right].into_iter().map(|c| c.set_border(frame(P::Top)).set_border(frame(P::Bottom)).set_border(frame(P::Left)).set_border(frame(P::Right))).collect();
+    Table::new(vec![TableRow::new(cells)])
+        .width(twu(total), WidthType::Dxa)
+        .set_grid(vec![twu(wl), twu(wc), twu(wr)])
+        .indent(tw(k.l("header", "x", 12.0) - k.l("body", "left", 20.0)))
+        .margins(TableCellMargins::new().margin(0, 0, 0, 0))
+}
+
+/// Pied : nom du document · classification | Page n / N + logo ; mention de propriété dessous.
+fn footer_cdc(c: &Connection, k: &Kit, d: &Value) -> Footer {
+    use TableCellBorderPosition as P;
+    let s = |key: &str| d[key].as_str().unwrap_or("").to_string();
+    let x0 = k.l("f_doc", "x", 14.0);
+    let total = 210.0 - x0 - 12.0;
+    let top = |cell: TableCell| no_borders(cell).set_border(TableCellBorder::new(P::Top).color(&k.navy).size(6));
+    let leftc = top(TableCell::new().width(twu(total - 60.0), WidthType::Dxa).vertical_align(VAlignType::Center)
+        .add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(60).after(0)).add_run(run(&s("title"), 16, &k.rouge).bold()).add_run(run(&format!("  ·  {}", s("classification_label")), 16, "64748B"))));
+    let mut p = Paragraph::new().align(AlignmentType::Right).line_spacing(LineSpacing::new().before(40).after(0)).add_run(run("Page ", 18, &k.navy).bold());
+    p = field(p, InstrText::PAGE(InstrPAGE::new()), 18, &k.navy);
+    p = p.add_run(run(" / ", 18, &k.navy).bold());
+    p = field(p, InstrText::NUMPAGES(InstrNUMPAGES::new()), 18, &k.navy);
+    if let Some((png, w, h)) = tpl_image(c, &k.t, "wmip") {
+        p = p.add_run(run("    ", 18, &k.navy)).add_run(Run::new().add_image(sized_pic(&png, w, h, k.l("f_logo", "w", 26.0).min(40.0))));
+    }
+    let rightc = top(TableCell::new().width(twu(60.0), WidthType::Dxa).vertical_align(VAlignType::Center).add_paragraph(p));
+    let t = table_no_borders(Table::new(vec![TableRow::new(vec![leftc, rightc])]).width(twu(total), WidthType::Dxa).set_grid(vec![twu(total - 60.0), twu(60.0)])
+        .indent(tw(x0 - k.l("body", "left", 20.0))).margins(TableCellMargins::new().margin(0, 0, 0, 0)));
+    Footer::new().add_table(t).add_paragraph(Paragraph::new().align(AlignmentType::Center).line_spacing(LineSpacing::new().before(40).after(0)).add_run(run(&k.text("property"), 14, &k.rouge).italic()))
+}
+
+/// Paragraphe de tête de l'en-tête : liseré de gauche, posé sur la page.
+fn lisere_para(c: &Connection, k: &Kit) -> Paragraph {
+    let mut p = Paragraph::new().line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)).size(2);
+    if let Some((png, _, _)) = tpl_image(c, &k.t, "lisere") {
+        p = p.add_run(Run::new().add_image(Pic::new(&png).size(emu(4.5), emu(297.0)).floating().overlapping().relative_from_h(RelativeFromHType::Page).relative_from_v(RelativeFromVType::Page).offset_x(0).offset_y(0)));
+    }
+    p
+}
+
+/// Couverture : image en biais, type, titre sans version, tableau d'informations, classification, logo.
+fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
+    use TableCellBorderPosition as P;
+    let s = |key: &str| d[key].as_str().unwrap_or("").to_string();
+    let dash = |v: String| if v.trim().is_empty() { "—".to_string() } else { v };
+    let ch = k.l("cover_img", "h", 152.0);
+    // Images flottantes posées sur la page
+    let mut anchor = Paragraph::new().line_spacing(tight()).size(2);
+    if let Some(png) = tpl_image(c, &k.t, "cover").and_then(|(png, _, _)| cover_png(&png, ch)) {
+        anchor = anchor.add_run(Run::new().add_image(Pic::new(&png).size(emu(210.0), emu(ch)).floating().overlapping().relative_from_h(RelativeFromHType::Page).relative_from_v(RelativeFromVType::Page).offset_x(0).offset_y(0)));
+    }
+    if let Some((png, w, h)) = tpl_image(c, &k.t, "logo") {
+        let lw = k.l("c_logo", "w", 72.0);
+        anchor = anchor.add_run(Run::new().add_image(sized_pic(&png, w, h, lw).floating().overlapping().relative_from_h(RelativeFromHType::Page).relative_from_v(RelativeFromVType::Page)
+            .offset_x(emu(k.l("c_logo", "x", 14.0)) as i32).offset_y(emu(k.l("c_logo", "y", 274.0)) as i32)));
+    }
+    doc = doc.add_paragraph(anchor);
+    let framed = |p: Paragraph, el: &str, w: f64| p.h_anchor("page").v_anchor("page").frame_x(tw(k.l(el, "x", 24.0))).frame_y(tw(k.l(el, "y", 160.0))).frame_width(twu(w) as u32).wrap("around");
+    let tfs = k.l("c_type", "fs", 13.0);
+    doc = doc.add_paragraph(framed(Paragraph::new().line_spacing(tight())
+        .add_run(run(&s("type_doc").to_uppercase(), (tfs * 2.0) as usize, &k.navy).bold().character_spacing((tfs * 2.8) as i32))
+        .add_run(Run::new().add_break(BreakType::TextWrapping))
+        .add_run(run("▬▬▬", 16, &k.navy)), "c_type", 150.0));
+    let fs = k.l("c_title", "fs", 26.0);
+    doc = doc.add_paragraph(framed(Paragraph::new().line_spacing(tight()).add_run(run(&s("title"), (fs * 2.0) as usize, &k.rouge)), "c_title", k.l("c_title", "w", 166.0)));
+    // Bloc d'informations : tableau posé sur la page, filet bleu marine à gauche
+    let iw = k.l("c_info", "w", 128.0);
+    let (w1, w2) = (34.0, iw - 34.0 - 6.0);
+    let line = |p| TableCellBorder::new(p).color("CBD5E1").size(4);
+    let row = |label: &str, v: String| TableRow::new(vec![
+        no_borders(TableCell::new().width(twu(w1), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(label, 20, "64748B")))).set_border(line(P::Bottom)),
+        no_borders(TableCell::new().width(twu(w2), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(&dash(v), 20, &k.navy).italic()))).set_border(line(P::Bottom)),
+    ]);
+    let cls = s("classification");
+    let pill = match cls.as_str() { "C1" => "16A34A", "C3" => "EA580C", "C4" => "B91C1C", _ => "2563EB" };
+    let span = |p: Paragraph| TableRow::new(vec![no_borders(TableCell::new().grid_span(2).width(twu(w1 + w2), WidthType::Dxa).add_paragraph(p))]);
+    let rows = vec![
+        row(&k.text("l_author"), s("last_author")),
+        row(&k.text("l_valid"), s("valideur")),
+        row(&k.text("l_created"), s("created")),
+        row(&k.text("l_updated"), s("updated")),
+        row(&k.text("l_version"), if s("version").is_empty() { String::new() } else { format!("V{}", s("version")) }),
+        span(Paragraph::new().line_spacing(LineSpacing::new().before(240).after(0)).add_run(run(&format!("{}   ", k.text("l_class")), 20, "64748B"))
+            .add_run(run(&format!(" {cls} "), 18, "FFFFFF").bold().shading(Shading::new().fill(pill)))
+            .add_run(run(&format!("   {}", s("classification_label").split_once(" - ").map(|x| x.1.to_string()).unwrap_or_default()), 20, "64748B"))),
+        span(Paragraph::new().line_spacing(LineSpacing::new().before(320).after(0)).add_run(run(&k.text("org1"), 22, &k.bleu)).add_run(run(if k.text("org1").is_empty() || k.text("org2").is_empty() { "" } else { " – " }, 22, &k.bleu)).add_run(run(&k.text("org2"), 22, &k.navy).bold())),
+        span(Paragraph::new().line_spacing(LineSpacing::new().before(40).after(0)).add_run(run(&k.text("property"), 16, &k.rouge).italic())),
+    ];
+    let info = table_no_borders(Table::new(rows).width(twu(w1 + w2), WidthType::Dxa).set_grid(vec![twu(w1), twu(w2)]))
+        .set_border(TableBorder::new(TableBorderPosition::Left).color(&k.navy).size(14).border_type(BorderType::Single))
+        .margins(TableCellMargins::new().margin(0, 0, 0, twu(6.0)))
+        .position(TablePositionProperty::new().horizontal_anchor("page").vertical_anchor("page").position_x(tw(k.l("c_info", "x", 62.0))).position_y(tw(k.l("c_info", "y", 204.0))));
+    doc.add_table(info).add_paragraph(Paragraph::new().add_run(Run::new().add_break(BreakType::Page)))
+}
+
+/// Numérotation des chapitres (1., 2.) et sections (2.1.) ; au-delà, titres sans numéro.
+struct Num { n1: usize, n2: usize }
+
+impl Num {
+    fn heading(&mut self, level: usize, title: &str, k: &Kit, page_break: bool) -> Paragraph {
+        let (style, num) = match level {
+            0 | 1 => { self.n1 += 1; self.n2 = 0; ("Heading1", format!("{}.", self.n1)) }
+            2 => { self.n2 += 1; ("Heading2", format!("{}.{}.", self.n1, self.n2)) }
+            _ => ("Heading3", String::new()),
+        };
+        let mut p = Paragraph::new().style(style).keep_next(true).page_break_before(page_break);
+        if !num.is_empty() { p = p.add_run(Run::new().add_text(format!("{num}  ")).bold().color(&k.rouge)); }
+        p.add_run(Run::new().add_text(title))
+    }
+}
+
+fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Num, k: &Kit, first_break: &mut bool) -> Docx {
+    let kind = p["kind"].as_str().unwrap_or("libre");
+    let title = p["title"].as_str().unwrap_or("");
+    let mut brk = || std::mem::replace(first_break, false);
+    if kind == "dossier" {
+        let b = brk();
+        return doc.add_paragraph(num.heading(base.max(1), title, k, b));
     }
     let bl = blocks(p);
+    let starts_with_heading = bl.first().is_some_and(|b| b["type"] == "heading");
+    let mut intro_done = false;
+    let intro = |mut doc: Docx| -> Docx {
+        if !p["summary"].as_str().unwrap_or("").is_empty() {
+            doc = doc.add_paragraph(para_with(p["summary"].as_str().unwrap(), None).italic().color(&k.bleu));
+        }
+        deps_table(c, doc, p, kind)
+    };
+    if base > 0 {
+        let b = brk();
+        doc = doc.add_paragraph(num.heading(base, title, k, b));
+        doc = intro(doc); intro_done = true;
+    } else if !starts_with_heading {
+        let b = brk();
+        doc = doc.add_paragraph(num.heading(1, title, k, b));
+        doc = intro(doc); intro_done = true;
+    }
     for b in &bl {
         let text = b["text"].as_str().unwrap_or("");
         match b["type"].as_str().unwrap_or("") {
             "heading" => {
-                let level = b["level"].as_u64().unwrap_or(2) as usize;
-                let style = ["Heading1", "Heading2", "Heading3", "Heading4"][(level + lvl).saturating_sub(1).min(3)];
-                doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(text)).style(style).keep_next(true));
+                if text.trim().is_empty() { continue; }
+                let l = b["level"].as_u64().unwrap_or(2) as usize;
+                let lvl = if base > 0 { base + if l <= 2 { 1 } else { 2 } } else if l <= 2 { 1 } else { 2 };
+                let br = brk();
+                doc = doc.add_paragraph(num.heading(lvl.min(3), &plain(text), k, br));
+                if !intro_done { doc = intro(doc); intro_done = true; }
             }
             "text" => {
-                for para in text_paragraphs(text, None) {
-                    doc = doc.add_paragraph(para);
-                }
+                for para in text_paragraphs(text, None) { doc = doc.add_paragraph(para.align(AlignmentType::Both)); }
             }
             "callout" => {
                 let (fill, border, icon) = match b["variant"].as_str().unwrap_or("info") {
-                    "warn" => ("FEF3C7", "F59E0B", "⚠ Attention"),
-                    "danger" => ("FEE2E2", "DC2626", "⛔ Important"),
-                    "tip" => ("DCFCE7", "16A34A", "💡 Astuce"),
-                    _ => ("DBEAFE", "2563EB", "ℹ Information"),
+                    "warn" => ("FFFBEB", "F59E0B", "⚠ Attention"),
+                    "danger" => ("FEF2F2", "DC2626", "⛔ Important"),
+                    "tip" => ("F0FDF4", "16A34A", "💡 Astuce"),
+                    _ => ("EFF6FF", "156082", "ℹ Information"),
                 };
                 let mut paras = vec![Paragraph::new().add_run(Run::new().add_text(icon).bold().color(border).size(18))];
                 paras.extend(text_paragraphs(text, None));
                 doc = doc.add_table(shaded_box(paras, fill, border)).add_paragraph(Paragraph::new());
             }
             "code" => {
-                let paras = text.lines().map(|l| Paragraph::new().add_run(Run::new().add_text(l).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(18))).collect();
+                let paras = text.lines().map(|l| Paragraph::new().add_run(Run::new().add_text(l).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(17))).collect();
                 doc = doc.add_table(shaded_box(paras, "F8FAFC", "CBD5E1")).add_paragraph(Paragraph::new());
             }
             "table" => {
                 let rows_v = b["rows"].as_array().cloned().unwrap_or_default();
                 let header = b["header"].as_bool().unwrap_or(true);
-                let rows: Vec<TableRow> = rows_v
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| {
-                        TableRow::new(
-                            r.as_array()
-                                .cloned()
-                                .unwrap_or_default()
-                                .iter()
-                                .map(|cell| {
-                                    let mut tc = TableCell::new();
-                                    let paras = text_paragraphs(cell.as_str().unwrap_or(""), Some(20));
-                                    if i == 0 && header {
-                                        tc = tc.shading(Shading::new().fill("E2E8F0"));
-                                        tc = tc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(plain(cell.as_str().unwrap_or(""))).bold().size(20)));
-                                    } else if paras.is_empty() {
-                                        tc = tc.add_paragraph(Paragraph::new());
-                                    } else {
-                                        for p in paras {
-                                            tc = tc.add_paragraph(p);
-                                        }
-                                    }
-                                    tc
-                                })
-                                .collect(),
-                        )
-                    })
-                    .collect();
+                let ncols = rows_v.iter().map(|r| r.as_array().map(Vec::len).unwrap_or(0)).max().unwrap_or(1).max(1);
+                let width = twu(210.0 - k.l("body", "left", 20.0) - k.l("body", "right", 16.0));
+                let cw = width / ncols;
+                use TableCellBorderPosition as P;
+                let rows: Vec<TableRow> = rows_v.iter().enumerate().map(|(i, r)| {
+                    let mut cells: Vec<TableCell> = r.as_array().cloned().unwrap_or_default().iter().map(|cell| {
+                        let txt = cell.as_str().unwrap_or("");
+                        let tc = no_borders(TableCell::new().width(cw, WidthType::Dxa));
+                        if i == 0 && header {
+                            tc.shading(Shading::new().fill(&k.navy)).add_paragraph(Paragraph::new().add_run(Run::new().add_text(plain(txt)).bold().size(19).color("FFFFFF")))
+                        } else {
+                            let mut tc = tc.set_border(TableCellBorder::new(P::Bottom).color("CBD5E1").size(4));
+                            let paras = text_paragraphs(txt, Some(19));
+                            if paras.is_empty() { tc = tc.add_paragraph(Paragraph::new()); }
+                            for p in paras { tc = tc.add_paragraph(p); }
+                            tc
+                        }
+                    }).collect();
+                    while cells.len() < ncols { cells.push(no_borders(TableCell::new().width(cw, WidthType::Dxa)).add_paragraph(Paragraph::new())); }
+                    TableRow::new(cells)
+                }).collect();
                 if !rows.is_empty() {
-                    doc = doc.add_table(Table::new(rows).width(9600, WidthType::Dxa)).add_paragraph(Paragraph::new());
+                    doc = doc.add_table(table_no_borders(Table::new(rows).width(cw * ncols, WidthType::Dxa).set_grid(vec![cw; ncols]).margins(TableCellMargins::new().margin(50, 100, 50, 100)))).add_paragraph(Paragraph::new());
                 }
             }
             "image" | "diagram" => {
@@ -398,7 +636,7 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
-                    doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(b["caption"].as_str().unwrap()).italic().size(18).color("64748B")).align(AlignmentType::Center));
+                    doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(b["caption"].as_str().unwrap()).italic().size(17).color("64748B")).align(AlignmentType::Center));
                 }
             }
             "screenshot" => {
@@ -406,35 +644,30 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center).keep_next(true));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
-                    doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(b["caption"].as_str().unwrap()).italic().size(18).color("64748B")).align(AlignmentType::Center));
+                    doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(b["caption"].as_str().unwrap()).italic().size(17).color("64748B")).align(AlignmentType::Center));
                 }
             }
             "field" => {
                 let n = field_number(&bl, b).map(|n| n.to_string()).unwrap_or_else(|| "•".into());
-                let num = TableCell::new()
-                    .width(600, WidthType::Dxa)
-                    .shading(Shading::new().fill("E11D48"))
-                    .vertical_align(VAlignType::Center)
+                let numc = TableCell::new().width(600, WidthType::Dxa).shading(Shading::new().fill("E11D48")).vertical_align(VAlignType::Center)
                     .add_paragraph(Paragraph::new().add_run(Run::new().add_text(n).bold().color("FFFFFF")).align(AlignmentType::Center));
-                let mut head = Paragraph::new().add_run(Run::new().add_text(b["name"].as_str().unwrap_or("")).bold());
+                let mut head = Paragraph::new().add_run(Run::new().add_text(b["name"].as_str().unwrap_or("")).bold().color(&k.navy));
                 if !b["column"].as_str().unwrap_or("").is_empty() {
                     let col = b["column"].as_str().unwrap();
                     let ty = resolve_table(c, col).and_then(|t| t["column"]["type"].as_str().map(String::from)).unwrap_or_default();
-                    head = head.add_run(Run::new().add_text(format!("   {col}{}", if ty.is_empty() { String::new() } else { format!(" ({ty})") })).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(18).color("BE185D"));
+                    head = head.add_run(Run::new().add_text(format!("   {col}{}", if ty.is_empty() { String::new() } else { format!(" ({ty})") })).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(17).color("BE185D"));
                 }
                 if b["mandatory"].as_bool().unwrap_or(false) {
                     head = head.add_run(Run::new().add_text("   Obligatoire").bold().size(16).color("DC2626"));
                 }
                 let mut cell = TableCell::new().width(9000, WidthType::Dxa).add_paragraph(head);
                 if !b["default"].as_str().unwrap_or("").is_empty() {
-                    cell = cell.add_paragraph(Paragraph::new().add_run(Run::new().add_text(format!("Valeur par défaut : {}", b["default"].as_str().unwrap())).size(18).color("475569")));
+                    cell = cell.add_paragraph(Paragraph::new().add_run(Run::new().add_text(format!("Valeur par défaut : {}", b["default"].as_str().unwrap())).size(17).color("475569")));
                 }
-                for para in text_paragraphs(text, Some(20)) {
-                    cell = cell.add_paragraph(para);
-                }
+                for para in text_paragraphs(text, Some(19)) { cell = cell.add_paragraph(para); }
                 let grey = |pos| TableCellBorder::new(pos).color("E2E8F0");
                 let cell = cell.set_border(grey(TableCellBorderPosition::Top)).set_border(grey(TableCellBorderPosition::Bottom)).set_border(grey(TableCellBorderPosition::Right));
-                doc = doc.add_table(Table::new(vec![TableRow::new(vec![num, cell])]).width(9600, WidthType::Dxa).set_grid(vec![600, 9000])).add_paragraph(Paragraph::new().size(8));
+                doc = doc.add_table(Table::new(vec![TableRow::new(vec![numc, cell])]).width(9600, WidthType::Dxa).set_grid(vec![600, 9000])).add_paragraph(Paragraph::new().size(8));
             }
             "divider" => {
                 doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text("─".repeat(60)).color("CBD5E1")).align(AlignmentType::Center));
@@ -445,180 +678,138 @@ fn docx_page(c: &Connection, mut doc: Docx, ep: &ExportPage, first: bool) -> Doc
     doc
 }
 
-fn docx_styles(doc: Docx) -> Docx {
+/// Tableau des dépendances (VE, paramètres, tables…), regroupées par type comme à l'écran.
+fn deps_table(c: &Connection, mut doc: Docx, p: &Value, kind: &str) -> Docx {
+    let deps = deps_of(c, p);
+    if deps.is_empty() { return doc; }
+    let order = [("ve", "Variables d'environnement"), ("param", "Tables de paramétrage"), ("table", "Tables de la base"), ("menu", "Menus"), ("prog", "Programmes"), ("ecran", "Écrans"), ("procedure", "Procédures"), ("db", "Schémas de base de données"), ("page", "Pages liées")];
+    let mut rows = vec![];
+    for (k, label) in order {
+        let mut seen: Vec<String> = vec![];
+        let mut para = Paragraph::new();
+        let mut group: Vec<_> = deps.iter().filter(|d| d.0 == k).collect();
+        group.sort_by_key(|d| d.3.is_empty() || d.3 == "champ");
+        for (dk, code, _, usage) in group {
+            let code = if k == "table" && usage == "champ" { code.split('.').next().unwrap_or(code).to_string() } else { code.clone() };
+            if seen.iter().any(|x| x.eq_ignore_ascii_case(&code)) { continue; }
+            seen.push(code.clone());
+            para = para
+                .add_run(Run::new().add_text(format!(" {code} ")).bold().size(18).color(kind_color(dk)).shading(Shading::new().fill("F8FAFC")))
+                .add_run(Run::new().add_text(if usage.is_empty() || usage == "champ" { "   ".to_string() } else { format!(" {usage}   ") }).size(16).color("64748B"));
+        }
+        if !seen.is_empty() {
+            rows.push(TableRow::new(vec![
+                TableCell::new().width(2600, WidthType::Dxa).add_paragraph(Paragraph::new().add_run(Run::new().add_text("■ ").color(kind_color(k)).size(18)).add_run(Run::new().add_text(label).bold().size(18).color("334155"))),
+                TableCell::new().width(7000, WidthType::Dxa).add_paragraph(para),
+            ]));
+        }
+    }
+    let grey = |pos| TableBorder::new(pos).color("E2E8F0");
+    let header = TableRow::new(vec![TableCell::new().grid_span(2).shading(Shading::new().fill("F8FAFC")).add_paragraph(Paragraph::new().add_run(Run::new().add_text(if kind == "prog" { "CE PROGRAMME FAIT APPEL À" } else { "DÉPENDANCES" }).bold().size(16).color("64748B")))]);
+    rows.insert(0, header);
+    doc = doc.add_table(
+        Table::new(rows).width(9600, WidthType::Dxa).set_grid(vec![2600, 7000])
+            .set_border(grey(TableBorderPosition::Top)).set_border(grey(TableBorderPosition::Bottom))
+            .set_border(grey(TableBorderPosition::Left)).set_border(grey(TableBorderPosition::Right))
+            .set_border(grey(TableBorderPosition::InsideH))
+            .set_border(TableBorder::new(TableBorderPosition::InsideV).border_type(BorderType::None)),
+    );
+    doc.add_paragraph(Paragraph::new())
+}
+
+fn docx_styles(doc: Docx, k: &Kit) -> Docx {
     let st = |id: &str, name: &str, size: usize, color: &str| {
-        Style::new(id, StyleType::Paragraph).name(name).size(size).bold().color(color).fonts(RunFonts::new().ascii(FONT).hi_ansi(FONT))
+        Style::new(id, StyleType::Paragraph).name(name).size(size).color(color).fonts(RunFonts::new().ascii(FONT).hi_ansi(FONT))
     };
     doc.default_fonts(RunFonts::new().ascii(FONT).hi_ansi(FONT).cs(FONT))
-        .default_size(22)
-        .add_style(st("Title", "Title", 44, "0F172A"))
-        .add_style(st("Heading1", "heading 1", 34, "1E3A8A").outline_lvl(0))
-        .add_style(st("Heading2", "heading 2", 28, "1D4ED8").outline_lvl(1))
-        .add_style(st("Heading3", "heading 3", 24, "334155").outline_lvl(2))
-        .add_style(st("Heading4", "heading 4", 22, "475569").outline_lvl(3))
+        .default_size(21)
+        .add_style(st("Heading1", "heading 1", 36, &k.rouge).outline_lvl(0).line_spacing(LineSpacing::new().before(280).after(160)))
+        .add_style(st("Heading2", "heading 2", 26, &k.rouge).outline_lvl(1).line_spacing(LineSpacing::new().before(240).after(80)))
+        .add_style(st("Heading3", "heading 3", 22, &k.navy).bold().outline_lvl(2).line_spacing(LineSpacing::new().before(160).after(60)))
+        .add_style(st("ToC1", "toc 1", 23, &k.navy).bold().line_spacing(LineSpacing::new().before(160).after(40)))
+        .add_style(st("ToC2", "toc 2", 20, "334155").indent(Some(480), None, None, None).line_spacing(LineSpacing::new().before(20).after(20)))
 }
 
-fn footer(label: &str) -> Footer {
-    Footer::new().add_paragraph(
-        Paragraph::new()
-            .add_run(Run::new().add_text(format!("{label} — page ")).size(16).color("94A3B8"))
-            .add_run(Run::new().add_field_char(FieldCharType::Begin, false))
-            .add_run(Run::new().add_instr_text(InstrText::PAGE(InstrPAGE::new())))
-            .add_run(Run::new().add_field_char(FieldCharType::Separate, false))
-            .add_run(Run::new().add_text("1").size(16).color("94A3B8"))
-            .add_run(Run::new().add_field_char(FieldCharType::End, false))
-            .align(AlignmentType::Right),
-    )
-}
-
-/// Une ligne de cartouche : texte avec les champs Word PAGE / NUMPAGES à la place de {page} / {pages}.
-fn cart_para(line: &str, align: AlignmentType, size: usize, bold: bool, color: &str) -> Paragraph {
-    let mut p = Paragraph::new().align(align);
-    let txt = |t: &str| { let r = Run::new().add_text(t).size(size).color(color); if bold { r.bold() } else { r } };
-    let mut rest = line;
-    while !rest.is_empty() {
-        let (pos, field) = match (rest.find("{page}"), rest.find("{pages}")) {
-            (Some(a), Some(b)) if b <= a => (b, Some(true)),
-            (Some(a), _) => (a, Some(false)),
-            (None, Some(b)) => (b, Some(true)),
-            (None, None) => (rest.len(), None),
-        };
-        if pos > 0 { p = p.add_run(txt(&rest[..pos])); }
-        let Some(total) = field else { break };
-        let instr = if total { InstrText::NUMPAGES(InstrNUMPAGES::new()) } else { InstrText::PAGE(InstrPAGE::new()) };
-        let fr = |r: Run| { let r = r.size(size).color(color); if bold { r.bold() } else { r } };
-        p = p.add_run(fr(Run::new().add_field_char(FieldCharType::Begin, false)))
-            .add_run(fr(Run::new().add_instr_text(instr)))
-            .add_run(fr(Run::new().add_field_char(FieldCharType::Separate, false)))
-            .add_run(txt("1"))
-            .add_run(fr(Run::new().add_field_char(FieldCharType::End, false)));
-        rest = &rest[pos + if total { 7 } else { 6 }..];
+/// Ordre d'export : (niveau, page). Dossier = titre de chapitre ; sous-dossier / page = section.
+fn walk_tree(c: &Connection, space: i64, parent: Option<i64>, depth: usize, out: &mut Vec<(usize, Value)>) -> R<()> {
+    let ids: Vec<i64> = {
+        let mut st = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND parent_id IS ?2 AND is_template=0 ORDER BY position, title")?;
+        st.query_map(rusqlite::params![space, parent], |r| r.get(0))?.collect::<Result<_, _>>()?
+    };
+    for id in ids {
+        if let Some(p) = page_row(c, id)? {
+            out.push((depth, p));
+            walk_tree(c, space, Some(id), depth + 1, out)?;
+        }
+        if out.len() > 5000 { break; }
     }
-    p
+    Ok(())
 }
 
-/// Cartouche à 3 cases (gauche, centre, droite) selon le thème choisi.
-fn cart_table(cells: &[String], header: bool, k: &crate::cartouche::Cart, logo: Option<&(Vec<u8>, u32, u32)>) -> Table {
-    let widths = [2900, 3800, 2900];
-    let aligns = [AlignmentType::Left, AlignmentType::Center, AlignmentType::Right];
-    let (theme, accent) = (k.theme.as_str(), k.accent.as_str());
-    let row: Vec<TableCell> = (0..3).map(|i| {
-        let text = cells.get(i).map(String::as_str).unwrap_or("");
-        let mut cell = TableCell::new().width(widths[i], WidthType::Dxa).vertical_align(VAlignType::Center);
-        let none = |pos| TableCellBorder::new(pos).border_type(BorderType::None).size(0);
-        let line = |pos, color: &str, size| TableCellBorder::new(pos).color(color).size(size);
+/// Document Word complet : couverture, historique, sommaire, puis le contenu numéroté.
+/// `scope` : une page (ou un dossier et son contenu) ou tout un espace.
+fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8>> {
+    let t = crate::doc::load_template(c);
+    let d = match (page, space) {
+        (Some(p), _) => crate::doc::resolve_doc(c, p)?,
+        (None, Some(s)) => crate::doc::resolve_space_doc(c, s)?,
+        _ => return Err(bad("Rien à exporter")),
+    };
+    let k = Kit::new(&t, &d);
+    let (top, bottom, left, right) = (k.l("body", "top", 52.0), k.l("body", "bottom", 26.0), k.l("body", "left", 20.0), k.l("body", "right", 16.0));
+    let mut doc = docx_styles(Docx::new(), &k)
+        .page_size(11906, 16838)
+        .page_margin(PageMargin::new().top(tw(top)).bottom(tw(bottom)).left(tw(left)).right(tw(right)).header(tw(k.l("header", "y", 8.0))).footer(tw(6.0)));
+    doc = doc
+        .header(Header::new().add_paragraph(lisere_para(c, &k)).add_table(header_table(c, &k, &d)))
+        .footer(footer_cdc(c, &k, &d))
+        .first_header(Header::new().add_paragraph(Paragraph::new()))
+        .first_footer(Footer::new().add_paragraph(Paragraph::new()));
+    doc = cover(c, doc, &k, &d);
+    // 1. Historique
+    let mut num = Num { n1: 0, n2: 0 };
+    doc = doc.add_paragraph(num.heading(1, &k.text("historique"), &k, false));
+    {
         use TableCellBorderPosition as P;
-        cell = match (theme, header) {
-            ("classique", _) => {
-                if header && i == 1 { cell = cell.shading(Shading::new().fill("F1F5F9")); }
-                cell.set_border(line(P::Left, "94A3B8", 6)).set_border(line(P::Top, "94A3B8", 6)).set_border(line(P::Bottom, "94A3B8", 6)).set_border(line(P::Right, "94A3B8", 6))
-            }
-            ("bandeau", true) => cell.shading(Shading::new().fill(accent)).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
-            ("bandeau", false) => cell.shading(Shading::new().fill("F1F5F9")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
-            ("verre", true) => cell.shading(Shading::new().fill("EEF4FF")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Right)).set_border(line(P::Bottom, "FFFFFF", 12)),
-            ("verre", false) => cell.shading(Shading::new().fill("F3F6FB")).set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Bottom)).set_border(none(P::Right)),
-            (_, true) => cell.set_border(none(P::Left)).set_border(none(P::Top)).set_border(none(P::Right)).set_border(line(P::Bottom, accent, 18)),
-            (_, false) => cell.set_border(none(P::Left)).set_border(none(P::Bottom)).set_border(none(P::Right)).set_border(line(P::Top, "CBD5E1", 6)),
-        };
-        // Couleurs du texte
-        let (main_c, sub_c) = match (theme, header) {
-            ("bandeau", true) => ("FFFFFF", "FFFFFF"),
-            ("classique", _) => ("334155", "334155"),
-            ("verre", true) => ("1E293B", "475569"),
-            (_, true) => ("0F172A", "64748B"),
-            _ => ("64748B", "64748B"),
-        };
-        if header && i == 0 {
-            if let Some((png, w, h)) = logo {
-                let hh = (1.1 * 360000.0) as u32;
-                let ww = ((*w as f64 / (*h).max(1) as f64) * hh as f64).min(4.5 * 360000.0) as u32;
-                let hh = ((*h as f64 / (*w).max(1) as f64) * ww as f64) as u32;
-                // Logo et première ligne (société) sur la même ligne
-                let mut p = Paragraph::new().add_run(Run::new().add_image(Pic::new(png).size(ww, hh)));
-                let mut ls = text.lines();
-                if let Some(first) = ls.next() { p = p.add_run(Run::new().add_text(format!("  {first}")).size(16).color(sub_c)); }
-                cell = cell.add_paragraph(p);
-                for l in ls { cell = cell.add_paragraph(cart_para(l, aligns[i], 16, false, sub_c)); }
-                return cell;
-            }
+        let cols = [(24.0, "Date"), (20.0, "Version"), (34.0, "Auteur"), (72.0, "Description"), (24.0, "Pages modifiées")];
+        let headr = TableRow::new(cols.iter().map(|(w, l)| no_borders(TableCell::new().width(twu(*w), WidthType::Dxa)).set_border(TableCellBorder::new(P::Bottom).color(&k.rouge).size(12))
+            .add_paragraph(Paragraph::new().add_run(run(l, 19, &k.rouge).bold().italic()))).collect());
+        let mut rows = vec![headr];
+        for (i, h) in d["history"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            let g = |key: &str| h[key].as_str().unwrap_or("").to_string();
+            let fill = if i % 2 == 1 { "F1F5F9" } else { "FFFFFF" };
+            let cell = |w: f64, p: Paragraph| no_borders(TableCell::new().width(twu(w), WidthType::Dxa)).shading(Shading::new().fill(fill)).set_border(TableCellBorder::new(P::Bottom).color("CBD5E1").size(4)).add_paragraph(p);
+            rows.push(TableRow::new(vec![
+                cell(24.0, Paragraph::new().add_run(run(&g("date"), 19, "1E293B").bold().italic())),
+                cell(20.0, Paragraph::new().add_run(run(&format!(" {} ", g("version")), 17, "FFFFFF").bold().shading(Shading::new().fill(&k.navy)))),
+                cell(34.0, Paragraph::new().add_run(run(&g("auteur"), 19, "1E293B").italic())),
+                cell(72.0, Paragraph::new().add_run(run(&g("description"), 19, "1E293B").italic())),
+                cell(24.0, Paragraph::new().add_run(run(&{ let x = g("pages"); if x.is_empty() { "–".to_string() } else { x } }, 19, "1E293B").italic())),
+            ]));
         }
-        let lines: Vec<&str> = if text.is_empty() { vec![""] } else { text.lines().collect() };
-        for (j, l) in lines.iter().enumerate() {
-            let title = header && i == 1 && j == 0;
-            let color = if !header && i == 2 && theme != "classique" && theme != "bandeau" { accent } else if title || (header && i == 2 && j == 0 && theme == "moderne") { if theme == "moderne" && i == 2 { accent } else { main_c } } else { sub_c };
-            let size = if title { if theme == "classique" { 20 } else { 24 } } else { 16 };
-            cell = cell.add_paragraph(cart_para(l, aligns[i], size, title || (!header && i == 2 && theme != "classique"), color));
-        }
-        cell
-    }).collect();
-    Table::new(vec![TableRow::new(row)]).width(9600, WidthType::Dxa).set_grid(widths.to_vec())
-}
-
-/// Thème « verre » : grand cartouche de première page (logo, module, titre, version, puis
-/// auteur / création / modification), en deux tableaux aux teintes claires.
-fn verre_card(k: &crate::cartouche::Cart, logo: Option<&(Vec<u8>, u32, u32)>) -> Vec<Table> {
-    use TableCellBorderPosition as P;
-    let none = |cell: TableCell, color: &str, size: usize| {
-        let b = |pos| TableCellBorder::new(pos).color(color).size(size).border_type(if size == 0 { BorderType::None } else { BorderType::Single });
-        cell.set_border(b(P::Left)).set_border(b(P::Top)).set_border(b(P::Bottom)).set_border(b(P::Right))
-    };
-    let run = |t: &str, size: usize, color: &str, bold: bool| { let r = Run::new().add_text(t).size(size).color(color); if bold { r.bold() } else { r } };
-    let dash = |v: &str| if v.trim().is_empty() { "—".to_string() } else { v.to_string() };
-    // Ligne 1 : logo | module + titre | version
-    let logo_cell = {
-        let p = match logo {
-            Some((png, w, h)) => {
-                let hh = (1.2 * 360000.0) as u32;
-                let ww = ((*w as f64 / (*h).max(1) as f64) * hh as f64).min(3.4 * 360000.0) as u32;
-                let hh = ((*h as f64 / (*w).max(1) as f64) * ww as f64) as u32;
-                Paragraph::new().align(AlignmentType::Center).add_run(Run::new().add_image(Pic::new(png).size(ww, hh)))
-            }
-            None => Paragraph::new().align(AlignmentType::Center).add_run(run(&dash(k.val("societe")), 18, "64748B", false)),
-        };
-        none(TableCell::new().width(2300, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("F8FAFD")).add_paragraph(p), "EAF2FF", 24)
-    };
-    let mut mid = TableCell::new().width(5500, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("EAF2FF"));
-    if !k.val("module").trim().is_empty() {
-        mid = mid.add_paragraph(Paragraph::new().add_run(run(&format!(" {} ", k.val("module")), 17, "1E3A5F", true).highlight("white")));
+        doc = doc.add_table(table_no_borders(Table::new(rows).width(twu(174.0), WidthType::Dxa).set_grid(cols.iter().map(|(w, _)| twu(*w)).collect()).margins(TableCellMargins::new().margin(80, 100, 80, 100))));
     }
-    mid = mid.add_paragraph(Paragraph::new().add_run(run(&dash(k.val("titre")), 32, "0F172A", true)));
-    let ver = TableCell::new().width(1800, WidthType::Dxa).vertical_align(VAlignType::Center).shading(Shading::new().fill("24375A"))
-        .add_paragraph(Paragraph::new().align(AlignmentType::Center).add_run(run("VERSION", 14, "CBD5E1", true)))
-        .add_paragraph(Paragraph::new().align(AlignmentType::Center).add_run(run(&dash(k.val("version")), 30, "FFFFFF", true)));
-    let top = Table::new(vec![TableRow::new(vec![logo_cell, none(mid, "EAF2FF", 0), none(ver, "EAF2FF", 24)])])
-        .width(9600, WidthType::Dxa).set_grid(vec![2300, 5500, 1800])
-        .margins(TableCellMargins::new().margin(140, 160, 140, 160));
-    // Ligne 2 : trois cases
-    let boxes: Vec<TableCell> = [("AUTEUR", "auteur"), ("CRÉÉ LE", "cree_le"), ("MODIFIÉ LE", "modifie_le")].iter().map(|(label, key)| {
-        none(TableCell::new().width(3200, WidthType::Dxa).shading(Shading::new().fill("F7FAFF"))
-            .add_paragraph(Paragraph::new().add_run(run(label, 14, "64748B", true)))
-            .add_paragraph(Paragraph::new().add_run(run(&dash(k.val(key)), 20, "0F172A", false))), "EAF2FF", 36)
-    }).collect();
-    let bottom = Table::new(vec![TableRow::new(boxes)]).width(9600, WidthType::Dxa).set_grid(vec![3200, 3200, 3200])
-        .margins(TableCellMargins::new().margin(90, 160, 90, 160));
-    vec![top, bottom]
-}
-
-fn build_docx(c: &Connection, pages: &[ExportPage], label: &str, cart: &crate::cartouche::Cart) -> R<Vec<u8>> {
-    let mut doc = docx_styles(Docx::new()).page_margin(PageMargin::new().top(1134).bottom(1134).left(1134).right(1134).header(500).footer(400));
-    let logo = cart.logo.and_then(|id| image_png(c, id));
-    doc = if cart.enabled && cart.theme == "verre" {
-        let mut first = Header::new();
-        for t in verre_card(cart, logo.as_ref()) { first = first.add_table(t); }
-        let foot = || Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.footer, false, cart, None));
-        // Ordre important : docx-rs numérote les images d'en-tête dans l'ordre normal puis première page.
-        // Logo seulement en première page (deux en-têtes avec image se mélangent dans docx-rs).
-        doc.header(Header::new().add_table(cart_table(&cart.header, true, cart, None)).add_paragraph(Paragraph::new()))
-            .first_header(first.add_paragraph(Paragraph::new()))
-            .footer(foot()).first_footer(foot())
-    } else if cart.enabled {
-        doc.header(Header::new().add_table(cart_table(&cart.header, true, cart, logo.as_ref())).add_paragraph(Paragraph::new()))
-            .footer(Footer::new().add_paragraph(Paragraph::new()).add_table(cart_table(&cart.footer, false, cart, None)))
-    } else {
-        doc.footer(footer(label))
-    };
-    for (i, ep) in pages.iter().enumerate() {
-        doc = docx_page(c, doc, ep, i == 0);
+    // 2. Table des matières (champ Word, mis à jour à l'ouverture)
+    doc = doc.add_paragraph(num.heading(1, &k.text("sommaire"), &k, true));
+    doc = doc.add_table_of_contents(TableOfContents::new().heading_styles_range(1, 2).alias("Table des matières").auto().dirty());
+    // Contenu
+    let mut first_break = true;
+    match page {
+        Some(pid) => {
+            let p = page_row(c, pid)?.ok_or_else(not_found)?;
+            if p["kind"] == "dossier" {
+                let mut list = vec![];
+                walk_tree(c, p["space_id"].as_i64().unwrap_or(0), Some(pid), 1, &mut list)?;
+                for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
+            } else {
+                doc = docx_page(c, doc, &p, 0, &mut num, &k, &mut first_break);
+            }
+        }
+        None => {
+            let mut list = vec![];
+            walk_tree(c, space.unwrap_or(0), None, 1, &mut list)?;
+            for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
+        }
     }
     let mut buf = std::io::Cursor::new(Vec::new());
     doc.build().pack(&mut buf).map_err(|e| AppError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -912,7 +1103,7 @@ async fn export_page(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Stri
         let title = page["title"].as_str().unwrap_or("page").to_string();
         let pages = if page["kind"] == "dossier" { folder_pages(&c, page)? } else { vec![ExportPage { page, depth: 0 }] };
         match fmt.as_str() {
-            "docx" => (title.clone(), Some(build_docx(&c, &pages, &title, &crate::cartouche::resolve(&c, Some(id), None)?)?)),
+            "docx" => (title.clone(), Some(build_docx(&c, Some(id), None)?)),
             "xlsx" => (title, Some(build_xlsx(&c, &pages)?)),
             "pdf" => (title, None),
             _ => return Err(bad("Format inconnu")),
@@ -931,7 +1122,7 @@ async fn export_space(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Str
         let name: String = c.query_row("SELECT name FROM spaces WHERE id=?1", [id], |r| r.get(0)).map_err(|_| not_found())?;
         let pages = space_pages(&c, id)?;
         match fmt.as_str() {
-            "docx" => (name.clone(), Some(build_docx(&c, &pages, &name, &crate::cartouche::resolve(&c, None, Some(id))?)?)),
+            "docx" => (name.clone(), Some(build_docx(&c, None, Some(id))?)),
             "xlsx" => (name, Some(build_xlsx(&c, &pages)?)),
             "pdf" => (name, None),
             _ => return Err(bad("Format inconnu")),
@@ -991,14 +1182,14 @@ mod tests {
         let p = page_row(&c, id).unwrap().unwrap();
         assert_eq!(field_number(&blocks(&p), blocks(&p).iter().find(|b| b["name"] == "Code client").unwrap()), Some(1));
         let pages = vec![ExportPage { page: p, depth: 0 }];
-        let d = build_docx(&c, &pages, "test", &crate::cartouche::resolve(&c, Some(1), None).unwrap()).unwrap();
+        let d = build_docx(&c, Some(id), None).unwrap();
         assert!(d.starts_with(b"PK"));
         let x = build_xlsx(&c, &pages).unwrap();
         assert!(x.starts_with(b"PK"));
         let space: i64 = c.query_row("SELECT id FROM spaces WHERE name='SilverCS'", [], |r| r.get(0)).unwrap();
         let all = space_pages(&c, space).unwrap();
         assert!(all.len() >= 3);
-        assert!(build_docx(&c, &all, "SilverCS", &crate::cartouche::Cart::off()).unwrap().starts_with(b"PK"));
+        assert!(build_docx(&c, None, Some(space)).unwrap().starts_with(b"PK"));
         let dbid: i64 = c.query_row("SELECT id FROM dbs", [], |r| r.get(0)).unwrap();
         assert!(build_db_xlsx(&c, dbid).unwrap().starts_with(b"PK"));
         std::fs::write(std::env::temp_dir().join("silverdoc-test.docx"), d).unwrap();

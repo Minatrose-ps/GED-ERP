@@ -5,147 +5,135 @@
 <title>SilverDoc — impression</title>
 <link rel="stylesheet" href="/app.css">
 <style>
-  @page { size: A4; margin: 14mm 14mm 16mm; }
-  body { background: #fff !important; font-size: 13.5px; }
-  .folder-sep { padding-top: 30vh; }
-  .folder-sep .folder-kicker { text-transform: uppercase; letter-spacing: .12em; color: #64748b; font-size: 12px; }
-  .folder-sep h1 { font-size: 34px; color: var(--fc); border-bottom: 3px solid var(--fc); padding-bottom: 8px; margin: 6px 0 18px; }
-  .folder-sep li { margin: 4px 0; color: #334155; } .folder-sep .mono { color: #64748b; font-size: 12px; }
-  .doc { border: 0 !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important; background: #fff !important; }
-  .doc { max-width: none; margin: 0; padding: 0; }
-  .print-page + .print-page { break-before: page; }
-  .print-page.sub { break-before: auto; margin-top: 28px; padding-top: 14px; border-top: 2px solid var(--line); }
-  .field, .callout, figure, .deps, table.t tr, pre { break-inside: avoid; }
-  .blk h2, .blk h3 { break-after: avoid; }
-  .page-head h1 { font-size: 26px; }
-  figure img { max-height: 235mm; object-fit: contain; }
-  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; }
-  .cover h1 { font-size: 40px; margin: 0; }
-  .toc a { color: var(--ink); }
-  .toc div { padding: 2px 0; border-bottom: 1px dotted var(--line-2); }
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0; padding: 0; background: #e5e7eb !important; }
+  body { font-size: 13.5px; }
+  #out .pg { margin: 8mm auto; box-shadow: 0 4px 18px rgba(0,0,0,.15); }
+  @media print { html, body { background: #fff !important; } #out .pg { margin: 0; box-shadow: none; } }
+  #stage { position: absolute; left: -10000px; top: 0; width: 174mm; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 </style>
 </head>
 <body>
-<div id="out" class="doc"></div>
+<div id="out" class="cdc"></div>
 <script type="module">
-import { api, esc, verreCard } from "/util.js";
-import { pageHtml } from "/viewer.js";
+import { api, esc, mdText } from "/util.js";
+import { blockHtml, depsHtml } from "/viewer.js";
+import { cdcCss, paginate, historyHtml, tocItems, sampleDoc } from "/cdc.js";
 const out = document.getElementById("out");
 const [, scope, id] = location.hash.replace(/^#/, "").split("/");
-async function waitImages() {
-  await Promise.all([...document.images].map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })));
+
+async function waitImages(root) {
+  await Promise.all([...root.querySelectorAll("img")].map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; })));
 }
-// Cartouche : en-tête et pied de page dans les marges (@page), avec numéros de page
-function cssStr(t) {
-  return t.split(/(\{pages?\})/).filter(Boolean).map((x) => x === "{page}" ? "counter(page)" : x === "{pages}" ? "counter(pages)" : JSON.stringify(x).replace(/\\n/g, "\\A ")).join(" ") || '""';
-}
-async function cartouche(q) {
-  const c = await api(`/api/cartouche?${q}`).catch(() => null);
-  if (!c || !c.enabled) return;
-  if (c.logo_id) {
-    // Largeur réelle du logo à la hauteur imprimée, pour placer le texte juste à côté
-    const img = new Image(); img.src = `/api/images/${c.logo_id}`;
-    await new Promise((r) => { img.onload = img.onerror = r; });
-    c.logoRatio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 2;
-  }
-  document.head.appendChild(Object.assign(document.createElement("style"), { textContent: cartoucheCss(c) }));
-  if (c.theme === "verre") card = verreCard(c.fields || {}, c.logo_id, (c.fields || {}).societe);
-}
-let card = "";
-/** Feuille @page du cartouche selon le thème (moderne, bandeau, classique). */
-function cartoucheCss(c) {
-  const A = c.accent || "#2563eb";
-  const font = `-apple-system, "Segoe UI", Helvetica, Arial, sans-serif`;
-  const logo = c.logo_id ? `url(/api/images/${c.logo_id})` : "";
-  const [h1, h2, h3] = c.header, [f1, f2, f3] = c.footer;
-  const T = {
-    moderne: {
-      head: `vertical-align: bottom; padding: 0 0 2.2mm; border-bottom: 1.4pt solid ${A}; margin: 9mm 0 4mm; color: #64748b; font: 8.5pt ${font};`,
-      title: `color: #0f172a; font: 700 11.5pt ${font};`, right: `color: ${A}; font: 600 9pt ${font};`,
-      foot: `vertical-align: top; padding: 2mm 0 0; border-top: .6pt solid #cbd5e1; margin: 4mm 0 8mm; color: #64748b; font: 8pt ${font};`,
-      pageNo: `color: ${A}; font: 700 8.5pt ${font};`,
-    },
-    bandeau: {
-      head: `vertical-align: middle; padding: 2.5mm 4mm; background-color: ${A}; color: #fff; margin: 7mm 0 4mm; font: 8.5pt ${font};`,
-      title: `font: 700 11.5pt ${font}; color: #fff;`, right: `font: 600 9pt ${font}; color: #fff;`,
-      foot: `vertical-align: middle; padding: 2mm 4mm; background-color: #f1f5f9; color: #475569; margin: 4mm 0 7mm; font: 8pt ${font};`,
-      pageNo: `font: 700 8.5pt ${font}; color: #0f172a;`,
-    },
-    verre: {
-      head: `vertical-align: middle; padding: 2mm 4mm; background: linear-gradient(90deg, #e6efff, #f1ecff 55%, #e3f7f7); border: .8pt solid #fff; border-radius: 3mm; margin: 8mm 0 4mm; color: #475569; font: 8.5pt ${font};`,
-      title: `color: #0f172a; font: 700 10.5pt ${font};`, right: `color: #24375a; font: 600 9pt ${font};`,
-      foot: `vertical-align: middle; padding: 1.8mm 4mm; background: #f3f6fb; border-radius: 3mm; margin: 4mm 0 8mm; color: #64748b; font: 8pt ${font};`,
-      pageNo: `color: #24375a; font: 700 8.5pt ${font};`,
-    },
-    classique: {
-      head: `vertical-align: middle; padding: 1.5mm 2.5mm; border: .6pt solid #94a3b8; margin: 8mm 0 3mm; color: #334155; font: 8.5pt ${font};`,
-      title: `font: 700 10pt ${font}; background-color: #f1f5f9;`, right: ``,
-      foot: `vertical-align: middle; padding: 1.5mm 2.5mm; border: .6pt solid #94a3b8; margin: 3mm 0 7mm; color: #334155; font: 8.5pt ${font};`,
-      pageNo: ``,
-    },
-  }[c.theme] || null;
-  const t = T || { head: "", title: "", right: "", foot: "", pageNo: "" };
-  const box = (pos, txt, css) => `@${pos} { content: ${cssStr(txt)}; white-space: pre-wrap; box-sizing: border-box; ${css} }`;
-  const lh = c.theme === "bandeau" ? 8 : 10, lx = c.theme === "moderne" ? 0 : c.theme === "bandeau" ? 4 : 2.5;
-  const lw = Math.min(lh * (c.logoRatio || 2), 45);
-  const logoCss = logo ? `background-image: ${logo}; background-repeat: no-repeat; background-position: ${lx}mm center; background-size: ${lw}mm ${lh}mm; padding-left: ${h1 ? lx + lw + 3 : lx + lw}mm; min-height: ${lh + 2}mm;` : "";
-  const leftHead = `${t.head} ${logoCss}`;
-  return `@page { margin: 32mm 14mm 24mm;
-    ${box("top-left", h1, `${leftHead} text-align: left; width: 30%;`)}
-    ${box("top-center", h2, `${t.head} ${t.title} text-align: center; width: 40%;`)}
-    ${box("top-right", h3, `${t.head} ${t.right} text-align: right; width: 30%;`)}
-    ${box("bottom-left", f1, `${t.foot} text-align: left; width: 30%;`)}
-    ${box("bottom-center", f2, `${t.foot} text-align: center; width: 40%;`)}
-    ${box("bottom-right", f3, `${t.foot} ${t.pageNo} text-align: right; width: 30%;`)} }${c.theme === "verre" ? `
-    @page :first { margin-top: 14mm; @top-left { content: none; } @top-center { content: none; } @top-right { content: none; } }` : ""}`;
-}
-/** Pages dans l'ordre de l'arborescence ; un dossier devient un intercalaire de chapitre. */
-async function sections(ordered) {
-  let html = "";
-  for (const t of ordered) {
-    if (t.kind === "dossier") {
-      const kids = ordered.filter((x) => x.parent_id === t.id);
-      const fc = /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#1e3a8a";
-      html += `<section class="print-page folder-sep" style="--fc:${fc}"><div class="folder-kicker">Chapitre</div><h1>${esc(t.title)}</h1>${kids.length ? `<ul>${kids.map((k) => `<li>${esc(k.title)}${k.code ? ` <span class="mono">${esc(k.code)}</span>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
-      continue;
+
+/** Contenu numéroté : chapitres (niveau 1) et sections (niveau 2) entrent au sommaire. */
+function builder() {
+  const items = [], entries = [];
+  let n1 = 2, n2 = 0, k = 0; // 1 = historique, 2 = sommaire
+  const add = (html) => items.push(html);
+  const heading = (level, title) => {
+    const id = `t${++k}`;
+    if (level <= 1) { n1++; n2 = 0; entries.push({ level: 1, num: `${n1}.`, title, id }); add(`<h1 class="ch" id="${id}"><span class="n">${n1}.</span>${esc(title)}</h1>`); }
+    else if (level === 2) { n2++; entries.push({ level: 2, num: `${n1}.${n2}.`, title, id }); add(`<h2 class="ch" id="${id}"><span class="n">${n1}.${n2}.</span>${esc(title)}</h2>`); }
+    else add(`<h3 class="ch" id="${id}">${esc(title)}</h3>`);
+  };
+  /** Une page : `base` = niveau de son titre (0 = pas de titre, c'est l'export d'une seule page). */
+  const page = (p, base) => {
+    const blocks = (p.content?.blocks || []).filter((b) => b.type !== "heading" || (b.text || "").trim());
+    if (base > 0) heading(base, p.title);
+    else if (blocks[0]?.type !== "heading" && (p.summary || blocks.length)) heading(1, p.title);
+    // Résumé et dépendances : sous le premier titre de la page
+    let intro = () => {
+      intro = null;
+      if (p.summary) add(`<div class="blk"><p class="lead">${mdText(p.summary, p.resolved).replace(/^<p>|<\/p>$/g, "")}</p></div>`);
+      const deps = depsHtml(p);
+      if (deps) add(`<div class="blk">${deps}</div>`);
+    };
+    if (base > 0 || blocks[0]?.type !== "heading") intro();
+    for (const b of blocks) {
+      if (b.type === "heading") {
+        const l = +b.level || 2, lvl = base > 0 ? base + (l <= 2 ? 1 : 2) : (l <= 2 ? 1 : 2);
+        heading(Math.min(lvl, 3), (b.text || "").replace(/\[\[[a-z]+:([^\]|]+)(\|([^\]]+))?\]\]/gi, (_, t, __, lab) => lab || t).replace(/[*`]/g, ""));
+        if (intro) intro();
+        continue;
+      }
+      const html = blockHtml(p, b, "print");
+      if (html) add(`<div class="blk">${html}</div>`);
     }
-    const p = await api(`/api/pages/${t.id}`);
-    html += `<section class="print-page ${t.depth > 0 ? "sub" : ""}">${pageHtml(p, "print")}</section>`;
-  }
-  return html;
+  };
+  return { items, entries, heading, page, add };
 }
+
 async function run() {
-  await cartouche(scope === "page" ? `page=${id}` : `space=${id}`);
-  if (scope === "page") {
+  const q = scope === "page" ? `page=${id}` : `space=${id}`;
+  const { doc: d, template: t, urls } = scope === "sample" ? { ...(await api("/api/settings/template")), doc: sampleDoc() } : await api(`/api/doc-data?${q}`);
+  document.title = d.title;
+  document.head.appendChild(Object.assign(document.createElement("style"), { textContent: cdcCss(t, d) }));
+  const B = builder();
+  if (scope === "sample") {
+    // Aperçu du template (réglages) : document fictif
+    const lorem = "Les ventes entre sociétés du groupe sont aujourd'hui facturées manuellement dans Silver. Le projet vise à générer automatiquement les factures intersociétés à partir des bons de livraison validés. ";
+    B.heading(1, "Contexte"); B.add(`<div class="blk"><p>${lorem.repeat(3)}</p></div>`);
+    B.add(`<div class="blk"><div class="callout warn"><span class="ci">⚠️</span><div><p><b>Attention :</b> la facturation automatique ne s'applique qu'aux sociétés déclarées « intragroupe ».</p></div></div></div>`);
+    B.heading(2, "Périmètre");
+    B.add(`<div class="blk"><table class="t"><tr><th>Société</th><th>Site</th><th>Flux</th></tr>${["Hutchinson SNC|Briare|Émettrice", "Hutchinson Polska|Łódź|Réceptrice", "Hutchinson Iberia|Burgos|Réceptrice"].map((r) => `<tr>${r.split("|").map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`);
+    B.heading(1, "Règles de gestion");
+    B.heading(2, "Société émettrice et réceptrice"); B.add(`<div class="blk"><p>${lorem.repeat(2)}</p></div>`);
+    B.heading(2, "TVA intracommunautaire"); B.add(`<div class="blk"><p>${lorem.repeat(4)}</p><ul><li>Premier point</li><li>Deuxième point</li></ul></div>`);
+  } else if (scope === "page") {
     const p = await api(`/api/pages/${id}`);
-    document.title = p.title;
-    if (p.kind !== "dossier") { out.innerHTML = `${card}<section class="print-page">${pageHtml(p, "print")}</section>`; }
+    if (p.kind !== "dossier") B.page(p, 0);
     else {
-      // Export d'un dossier : le dossier puis tout ce qui est rangé dedans
+      // Export d'un dossier : tout ce qui est rangé dedans, sous-dossiers = chapitres
       const tree = await api(`/api/spaces/${p.space_id}/tree`);
-      const ordered = [{ ...tree.find((t) => t.id === p.id), depth: 0 }];
-      const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, t.kind === "dossier" ? depth : depth + 1); });
-      walk(p.id, 0);
-      out.innerHTML = card + await sections(ordered);
+      const walk = async (parent, depth) => {
+        for (const x of tree.filter((x) => (x.parent_id ?? 0) === parent)) {
+          if (x.kind === "dossier") { B.heading(depth, x.title); await walk(x.id, depth + 1); }
+          else { B.page(await api(`/api/pages/${x.id}`), depth); await walk(x.id, depth + 1); }
+        }
+      };
+      await walk(p.id, 1);
     }
-  } else if (scope === "space") {
-    const spaces = await api("/api/spaces");
-    const sp = spaces.find((s) => s.id === +id);
+  } else {
     const tree = await api(`/api/spaces/${id}/tree`);
-    const ordered = [];
-    const walk = (parent, depth) => tree.filter((t) => (t.parent_id ?? 0) === parent).forEach((t) => { ordered.push({ ...t, depth }); walk(t.id, t.kind === "dossier" ? depth : depth + 1); });
-    walk(0, 0);
-    document.title = sp?.name || "Documentation";
-    let html = `<section class="print-page cover"><h1>${esc(sp?.name || "")}</h1><p style="font-size:18px;color:var(--muted)">${esc(sp?.description || "")}</p><p style="color:var(--muted)">Édité le ${new Date().toLocaleDateString("fr-FR")}</p></section>
-      <section class="print-page toc"><h2>Sommaire</h2>${ordered.map((t) => `<div style="padding-left:${t.depth * 18}px;${t.kind === "dossier" ? `font-weight:700;margin-top:8px;color:${/^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#1e3a8a"}` : ""}">${esc(t.title)}${t.code ? ` <span class="mono" style="color:var(--muted)">${esc(t.code)}</span>` : ""}</div>`).join("")}</section>`;
-    out.innerHTML = card + html + await sections(ordered);
+    const walk = async (parent, depth) => {
+      for (const x of tree.filter((x) => (x.parent_id ?? 0) === parent)) {
+        if (x.kind === "dossier") { B.heading(depth, x.title); await walk(x.id, depth + 1); }
+        else { B.page(await api(`/api/pages/${x.id}`), depth); await walk(x.id, depth + 1); }
+      }
+    };
+    await walk(0, 1);
   }
-  await waitImages();
+  const T = t.texts || {};
+  const head = [
+    `<h1 class="ch" id="t-hist"><span class="n">1.</span>${esc(T.historique || "Historique des modifications")}</h1>`,
+    `<div class="blk">${historyHtml(d)}</div>`,
+    `<h1 class="ch" id="t-toc" data-break="page"><span class="n">2.</span>${esc(T.sommaire || "Table des matières")}</h1>`,
+  ];
+  const entries = [{ level: 1, num: "1.", title: T.historique || "Historique des modifications", id: "t-hist" }, { level: 1, num: "2.", title: T.sommaire || "Table des matières", id: "t-toc" }, ...B.entries];
+  const n1 = entries.filter((e) => e.level === 1).length, n2 = entries.length - n1;
+  head.push(`<div class="toc-intro"><span><b>${n1}</b> chapitres</span><span><b>${n2}</b> sections</span><span><b data-total>…</b> pages</span></div>`);
+  head.push(...tocItems(entries));
+  // Le contenu commence sur une nouvelle page
+  const body = [...head, ...B.items.map((h, i) => i === 0 ? h.replace(/^<(\w+)/, `<$1 data-break="page"`) : h)];
+  // Rendu hors écran à la bonne largeur, images chargées, puis répartition sur les pages
+  const stage = document.createElement("div");
+  stage.id = "stage"; stage.className = "cdc";
+  const LB = t.layout?.body || {};
+  stage.style.width = `${210 - (+LB.left || 0) - (+LB.right || 0)}mm`;
+  stage.innerHTML = `<div class="cbody" style="position:static">${body.join("")}</div>`;
+  document.body.appendChild(stage);
+  await waitImages(stage);
+  const nodes = [...stage.firstElementChild.children];
+  const N = paginate(out, d, t, urls, nodes);
+  out.querySelectorAll("[data-total]").forEach((x) => (x.textContent = N));
+  stage.remove();
+  await waitImages(out);
   document.body.dataset.ready = "1";
   if (new URLSearchParams(location.search).get("print")) setTimeout(() => window.print(), 300);
 }
-run().catch((e) => { out.textContent = "Erreur : " + e.message; });
+run().catch((e) => { out.textContent = "Erreur : " + e.message; console.error(e); });
 </script>
 </body>
 </html>

@@ -62,6 +62,7 @@
 | `pages[].screenshot` | non | Capture unique d'une page « écran » (avec `fields`) : **nom du fichier image** (`"ecran-vte010.png"`), joint par l'utilisateur à l'import. Ne génère jamais de base64. Une capture déjà posée dans SilverDoc n'est jamais remplacée. |
 | `pages[].screen_caption` | non | Légende de la capture. |
 | `pages[].screenshots` | non | **Captures dans le fil du texte** (modes opératoires) : voir le § 6, qui détaille tout. |
+| `pages[].fiche` | non | **Fiche document** des exports (type de document, valideur, classification…) : voir le § 7. |
 | `uses.ve` | non | Variables d'environnement lues : chaînes `"CODE"` ou objets `{ "code", "note" }`. |
 | `uses.param` | non | Tables de paramétrage utilisées (même forme). |
 | `uses.menus`, `uses.programs`, `uses.screens`, `uses.procedures` | non | Autres éléments SilverCS liés (même forme). |
@@ -139,7 +140,7 @@ Dans chaque page à ranger, mets `"parent"` = le `title` **exact** du dossier (m
 | Le dossier n'existe pas encore | Il est **créé** avec sa couleur et son icône. |
 | Un dossier du même nom existe déjà (au même endroit) | Il est **réutilisé tel quel** : rien n'est modifié, ni son nom, ni sa couleur, ni son icône, ni les pages déjà rangées dedans. Les nouvelles pages s'y ajoutent. |
 | Une page a un `parent` qui n'existe nulle part (ni dans le fichier, ni dans SilverDoc) | Un dossier portant ce nom est **créé automatiquement**, avec la couleur et l'icône par défaut. |
-| Une page existante est ré-importée avec un `parent` | Elle est **déplacée** dans ce dossier (son contenu suit les règles du § 7). |
+| Une page existante est ré-importée avec un `parent` | Elle est **déplacée** dans ce dossier (son contenu suit les règles du § 8). |
 
 > [!WARNING] La couleur et l'icône ne sont prises en compte **qu'à la création** du dossier. Pour changer celles d'un dossier existant, Nico le fait dans SilverDoc (clic droit sur le dossier › « Couleur et icône »).
 
@@ -385,7 +386,45 @@ L'utilisateur importe ce JSON avec les fichiers `01-menu-fabrication.png`, `02-s
 4. Les noms d'images sont exactement ceux de l'utilisateur (ou `01-…`, `02-…` dans l'ordre), avec `.png` ou `.jpg`.
 5. `type` = `procedure`, un `code` stable (ex. `MOP-OF-01`) : un ré-import mettra à jour la même page sans perdre les captures déjà posées.
 
-## 7. Ce que fait l'import
+## 7. Fiche document (couverture et cartouche des exports)
+
+Chaque page a une **fiche document** qui remplit la couverture, l'historique et le cartouche des exports Word et PDF (template « Cahier des charges »). Elle est **facultative** dans le JSON : un champ absent prend la valeur par défaut (héritée de l'espace ou du dossier). Ajoute-la seulement si l'utilisateur donne ces informations.
+
+```json
+{
+  "title": "Facturation intersociétés – Briare",
+  "type": "libre",
+  "parent": "Cible",
+  "markdown": "## Contexte\n…",
+  "fiche": {
+    "type_doc": "Cahier des charges",
+    "valideur": "Rodolphe Morin",
+    "classification": "C2",
+    "nature": "Silver",
+    "sous_nature": "Facturation",
+    "version": "1.0"
+  }
+}
+```
+
+| Champ de `fiche` | Rôle | Valeurs |
+|---|---|---|
+| `type_doc` | Type de document (couverture, cartouche) | `Cahier des charges`, `Spécification fonctionnelle`, `Spécification technique`, `Compte-rendu`, `Mode opératoire`, `Procédure`, `Note de cadrage`, `Planning`, `Plan de tests`, `Recette`, `Présentation`, `Documentation` (ou un autre libellé) |
+| `destination` | Titre en haut du cartouche | par défaut `Gestion de projet` dans un projet, `Documentation Silver` sinon |
+| `valideur` | « Validated by » de la couverture | nom et prénom |
+| `classification` | Classification | `C1` (Internal / Interne), `C2` (Restricted / Restreint, par défaut), `C3` (Confidential / Confidentiel), `C4` (Secret) |
+| `nature`, `sous_nature` | Cases Nature / Sous-nature du cartouche | ex. `Silver` / `Facturation` |
+| `processus` | Case active du cartouche | `Lancement`, `Suivi`, `Exécution`, `Surveillance` ; **à omettre** : il est déduit du dossier où la page est rangée |
+| `sous_processus` | Ligne « Sous-processus » | **à omettre** : déduit du dossier (ex. `Analyse`) |
+| `version` | Version de départ | `1.0` par défaut ; les versions suivantes se créent dans SilverDoc (bouton « Nouvelle version ») |
+
+Règles :
+
+1. Dans un **projet**, range la page dans le bon dossier du processus avec `"parent"` (ex. `"Cible"`, `"Copil"`, `"Maquettage"`) : le processus et le sous-processus du cartouche en découlent. Les dossiers du processus existent déjà, ne les recrée pas.
+2. Ne mets jamais la version dans le `title` : elle est affichée à part.
+3. N'invente pas de valideur : sans information, omets `valideur`.
+
+## 8. Ce que fait l'import
 
 - Une page est **mise à jour** seulement si c'est **la même page** : même `type`, même `code` **et même `title`** (sans code : même titre sous le même `parent`). Sinon elle est **créée** : un import n'écrase jamais une autre page.
 - Les **dossiers** (`"type": "dossier"`) ne sont jamais modifiés par un import : voir § 5.3.
@@ -396,7 +435,7 @@ L'utilisateur importe ce JSON avec les fichiers `01-menu-fabrication.png`, `02-s
 - L'ancienne version reste disponible dans l'historique de la page.
 - Une prévisualisation liste les créations, mises à jour et avertissements avant d'enregistrer.
 
-## 8. Consignes de qualité
+## 9. Consignes de qualité
 
 1. Une page par menu, programme, VE ou table de paramétrage. Plusieurs pages peuvent être dans un même fichier.
 2. Pour un mode opératoire avec captures, suis le § 6 à la lettre (et sa liste de vérifications § 6.8).

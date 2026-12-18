@@ -9,7 +9,7 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Migrations successives : la n-ième fait passer la base de la version n-1 à n.
 /// Ne JAMAIS modifier une migration publiée : en ajouter une nouvelle à la fin.
-const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS, V3_MODULES, V4_SCHEMAS_PERSO];
+const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS, V3_MODULES, V4_SCHEMAS_PERSO, V5_FICHE_DOC];
 
 /// v2 : auteurs (création, modification, révisions) et module de la page.
 const V2_AUTEURS: &str = r#"
@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS db_modules (
 /// v4 : schémas personnalisés (vues composées à la main, rangées avec les modules).
 const V4_SCHEMAS_PERSO: &str = r#"
 ALTER TABLE db_modules ADD COLUMN custom INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// v5 : fiche document des pages (destination, type, valideur, classification, version, historique)
+/// et réglages d'un espace (type documentation / projet, site, nature).
+const V5_FICHE_DOC: &str = r#"
+ALTER TABLE pages ADD COLUMN doc TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE spaces ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
 "#;
 
 /// Ouvre (ou crée) la base. Avant toute migration d'une base existante, une copie

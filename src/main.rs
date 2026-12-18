@@ -5,6 +5,7 @@ mod annotate;
 mod api;
 mod cartouche;
 mod db;
+mod doc;
 mod export;
 mod import_pages;
 mod md;
@@ -55,6 +56,12 @@ macro_rules! asset {
     };
 }
 
+macro_rules! bin {
+    ($path:literal, $mime:literal) => {
+        get(|| async { ([(header::CONTENT_TYPE, $mime), (header::CACHE_CONTROL, "max-age=3600")], &include_bytes!(concat!("../", $path))[..]) })
+    };
+}
+
 pub fn app(state: api::AppState) -> Router {
     Router::new()
         .route("/", asset!("static/index.html", "text/html; charset=utf-8"))
@@ -68,6 +75,13 @@ pub fn app(state: api::AppState) -> Router {
         .route("/diagram.js", asset!("static/diagram.js", "text/javascript; charset=utf-8"))
         .route("/slash.js", asset!("static/slash.js", "text/javascript; charset=utf-8"))
         .route("/diagram-icons.js", asset!("static/diagram-icons.js", "text/javascript; charset=utf-8"))
+        .route("/cdc.js", asset!("static/cdc.js", "text/javascript; charset=utf-8"))
+        .route("/tpleditor.js", asset!("static/tpleditor.js", "text/javascript; charset=utf-8"))
+        .route("/tpl/couverture.jpg", bin!("static/tpl/couverture.jpg", "image/jpeg"))
+        .route("/tpl/lisere.png", bin!("static/tpl/lisere.png", "image/png"))
+        .route("/tpl/logo-hutchinson.png", bin!("static/tpl/logo-hutchinson.png", "image/png"))
+        .route("/tpl/logo-itpss.png", bin!("static/tpl/logo-itpss.png", "image/png"))
+        .route("/tpl/we-make-it-possible.png", bin!("static/tpl/we-make-it-possible.png", "image/png"))
         .route("/docs/notice-copilot-schema.md", asset!("docs/notice-copilot-schema.md", "text/markdown; charset=utf-8"))
         .route("/docs/notice-copilot-pages.md", asset!("docs/notice-copilot-pages.md", "text/markdown; charset=utf-8"))
         .route("/docs/exemple-schema.json", asset!("docs/exemple-schema.json", "application/json"))
@@ -77,6 +91,7 @@ pub fn app(state: api::AppState) -> Router {
         .merge(import_pages::routes())
         .merge(export::routes())
         .merge(cartouche::routes())
+        .merge(doc::routes())
         .merge(update::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
