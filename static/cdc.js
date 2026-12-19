@@ -123,6 +123,9 @@ export function cdcCss(t, d = {}) {
 .cdc .toc-li ul .n { color:var(--rouge); font-weight:700; min-width:7mm; }
 .cdc .toc-li ul .dots { flex:1; border-bottom:.3mm dotted #cbd5e1; transform:translateY(-1mm); }
 .cdc .toc-li ul .p2 { color:var(--navy); font-weight:700; }
+.cdc .toc-li a { color:inherit; text-decoration:none; }
+.cdc .toc-li ul li > a:not(.p2) { color:#334155; }
+.cdc .toc-li .toc-a { position:absolute; left:0; top:0; width:100%; height:9mm; }
 @media print { .cdc .pg { margin:0 !important; box-shadow:none !important; } }
 `;
 }
@@ -185,7 +188,8 @@ export function tocItems(entries) {
   for (const e of entries) {
     if (e.level === 1) { cur = { e, kids: [] }; out.push(cur); } else if (cur) cur.kids.push(e);
   }
-  return out.map(({ e, kids }) => `<div class="toc-li"><span class="b">${esc(String(e.num).replace(/\.$/, ""))}</span><span class="t">${esc(e.title)}</span><span class="pg-n" data-pg="${e.id}">0</span>${kids.length ? `<ul>${kids.map((k) => `<li><span class="n">${esc(String(k.num).replace(/\.$/, ""))}</span>${esc(k.title)}<span class="dots"></span><span class="p2" data-pg="${k.id}">0</span></li>`).join("")}</ul>` : ""}</div>`);
+  // Chaque ligne est un lien vers son chapitre (liens internes conservés dans le PDF)
+  return out.map(({ e, kids }) => `<div class="toc-li"><a class="toc-a" href="#${e.id}"></a><span class="b">${esc(String(e.num).replace(/\.$/, ""))}</span><a class="t" href="#${e.id}">${esc(e.title)}</a><a class="pg-n" href="#${e.id}" data-pg="${e.id}">0</a>${kids.length ? `<ul>${kids.map((k) => `<li><span class="n">${esc(String(k.num).replace(/\.$/, ""))}</span><a href="#${k.id}">${esc(k.title)}</a><span class="dots"></span><a class="p2" href="#${k.id}" data-pg="${k.id}">0</a></li>`).join("")}</ul>` : ""}</div>`);
 }
 
 // ---------- Mise en pages ----------

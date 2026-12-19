@@ -791,7 +791,7 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
     }
     // 2. Table des matières (champ Word, mis à jour à l'ouverture)
     doc = doc.add_paragraph(num.heading(1, &k.text("sommaire"), &k, true));
-    doc = doc.add_table_of_contents(TableOfContents::new().heading_styles_range(1, 2).alias("Table des matières").auto().dirty());
+    doc = doc.add_table_of_contents(TableOfContents::new().heading_styles_range(1, 2).hyperlink().alias("Table des matières").auto().dirty());
     // Contenu
     let mut first_break = true;
     match page {
