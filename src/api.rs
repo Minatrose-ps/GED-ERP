@@ -140,6 +140,8 @@ async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<
 
 async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
+    // Projet sur Teams / OneDrive : les dossiers et documents créés à la main y apparaissent directement
+    crate::fichiers::auto_adopt(&c, id);
     // Les dossiers portent leur couleur et leur icône (content.folder)
     let mut st = c.prepare(
         "SELECT id, parent_id, title, kind, code,
@@ -476,6 +478,7 @@ async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: He
 async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     // Supprimer un dossier ne supprime jamais les pages rangées dedans : elles remontent d'un niveau
+    crate::fichiers::before_delete(&c, id);
     let folder: Option<(String, Option<i64>, Option<i64>)> = c.query_row("SELECT kind, parent_id, space_id FROM pages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     if let Some(("dossier", parent, space)) = folder.as_ref().map(|(k, p, s)| (k.as_str(), *p, *s)) {
         let base: i64 = c.query_row("SELECT COALESCE(MAX(position),0) FROM pages WHERE space_id IS ?1 AND parent_id IS ?2", params![space, parent], |r| r.get(0))?;

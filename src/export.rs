@@ -547,20 +547,143 @@ fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
     doc.add_table(info).add_paragraph(Paragraph::new().add_run(Run::new().add_break(BreakType::Page)))
 }
 
+/// Entrée du sommaire : niveau (1 ou 2), numéro (« 3.1 »), titre, signet et page estimée.
+#[derive(Clone)]
+struct TocEntry { level: usize, num: String, title: String, bm: String, page: usize }
+
 /// Numérotation des chapitres (1., 2.) et sections (2.1.) ; au-delà, titres sans numéro.
-struct Num { n1: usize, n2: usize }
+/// Chaque titre numéroté reçoit un signet (cible du sommaire) et une page estimée,
+/// affichée dans le sommaire jusqu'à ce que Word recalcule les champs à l'ouverture.
+struct Num { n1: usize, n2: usize, bid: usize, log: Vec<TocEntry>, page: usize, y: f64 }
+
+/// Hauteur utile d'une page (mm), hors en-tête et pied.
+const BODY_H: f64 = 214.0;
 
 impl Num {
+    fn new() -> Self { Num { n1: 0, n2: 0, bid: 0, log: vec![], page: 2, y: 0.0 } }
+    /// Avance la position estimée de `mm` (saut de page si la page est pleine).
+    fn adv(&mut self, mm: f64) {
+        if self.y + mm > BODY_H && self.y > 0.0 { self.page += 1; self.y = 0.0; }
+        self.y += mm;
+        while self.y > BODY_H { self.page += 1; self.y -= BODY_H; }
+    }
+    /// Paragraphe de texte : ~95 caractères par ligne de 5 mm.
+    fn text(&mut self, t: &str) {
+        let lines: f64 = t.lines().map(|l| (l.chars().count() as f64 / 95.0).ceil().max(1.0)).sum();
+        self.adv(lines.max(1.0) * 5.0 + 2.0);
+    }
     fn heading(&mut self, level: usize, title: &str, k: &Kit, page_break: bool) -> Paragraph {
         let (style, num) = match level {
             0 | 1 => { self.n1 += 1; self.n2 = 0; ("Heading1", format!("{}.", self.n1)) }
             2 => { self.n2 += 1; ("Heading2", format!("{}.{}.", self.n1, self.n2)) }
             _ => ("Heading3", String::new()),
         };
+        if page_break && self.y > 0.0 { self.page += 1; self.y = 0.0; }
+        self.adv(if level <= 1 { 16.0 } else { 11.0 });
         let mut p = Paragraph::new().style(style).keep_next(true).page_break_before(page_break);
-        if !num.is_empty() { p = p.add_run(Run::new().add_text(format!("{num}  ")).bold().color(&k.rouge)); }
-        p.add_run(Run::new().add_text(title))
+        let bm = format!("_SD_{}", num.trim_end_matches('.').replace('.', "_"));
+        if !num.is_empty() {
+            self.bid += 1;
+            p = p.add_bookmark_start(self.bid, &bm);
+            self.log.push(TocEntry { level: level.max(1), num: num.trim_end_matches('.').to_string(), title: title.to_string(), bm, page: self.page });
+            p = p.add_run(Run::new().add_text(format!("{num}  ")).bold().color(&k.rouge));
+        }
+        p = p.add_run(Run::new().add_text(title));
+        if !num.is_empty() { p = p.add_bookmark_end(self.bid); }
+        p
     }
+}
+
+/// Champ PAGEREF vers un signet (valeur estimée en attendant la mise à jour par Word).
+fn pageref(mut p: Paragraph, bm: &str, page: usize, style: impl Fn(Run) -> Run) -> Paragraph {
+    p = p.add_run(style(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(style(Run::new().add_instr_text(InstrText::Unsupported(format!(" PAGEREF {bm} \\h ")))))
+        .add_run(style(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(style(Run::new().add_text(page.to_string())))
+        .add_run(style(Run::new().add_field_char(FieldCharType::End, false)));
+    p
+}
+
+/// Couleur `hex` éclaircie vers le blanc (`t` = part de blanc).
+fn lighten(hex: &str, t: f64) -> String {
+    let h = hex.trim_start_matches('#');
+    let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64;
+    let m = |v: f64| (v + (255.0 - v) * t).round() as u8;
+    format!("{:02X}{:02X}{:02X}", m(c(0)), m(c(2)), m(c(4)))
+}
+
+/// Sommaire au style du modèle PDF : une carte par chapitre (liseré rouge, gros numéro rouge,
+/// titre bleu marine, pastille de page), sections en dessous avec points de conduite.
+fn toc_cards(mut doc: Docx, entries: &[TocEntry], pages: usize, k: &Kit) -> Docx {
+    use TableBorderPosition as B;
+    let chapters = entries.iter().filter(|e| e.level == 1).count();
+    let sections = entries.len() - chapters;
+    let grey = "64748B";
+    // Ligne d'introduction : « 4 chapitres · 3 sections · 7 pages »
+    let mut intro = Paragraph::new().line_spacing(LineSpacing::new().before(0).after(tw(5.0) as u32))
+        .add_run(run(&chapters.to_string(), 18, &k.navy).bold()).add_run(run(if chapters > 1 { " chapitres      " } else { " chapitre      " }, 18, grey))
+        .add_run(run(&sections.to_string(), 18, &k.navy).bold()).add_run(run(if sections > 1 { " sections      " } else { " section      " }, 18, grey));
+    let st = |r: Run| r.size(18).color(&k.navy).bold();
+    intro = intro.add_run(st(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(st(Run::new().add_instr_text(InstrText::Unsupported(" NUMPAGES ".into()))))
+        .add_run(st(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(st(Run::new().add_text(pages.to_string())))
+        .add_run(st(Run::new().add_field_char(FieldCharType::End, false)))
+        .add_run(run(" pages", 18, grey));
+    doc = doc.add_paragraph(intro);
+    let width = 174.0;
+    let (wn, wp) = (13.0, 20.0);
+    let wt = width - wn - wp;
+    let fill = "F8FAFC";
+    let sub_line = lighten(&k.rouge, 0.55);
+    let mut i = 0;
+    while i < entries.len() {
+        let e = &entries[i];
+        let mut kids = vec![];
+        let mut j = i + 1;
+        while j < entries.len() && entries[j].level > 1 { kids.push(&entries[j]); j += 1; }
+        if e.level > 1 { kids.insert(0, e); }
+        i = j;
+        let cell = |w: f64| TableCell::new().width(twu(w), WidthType::Dxa).shading(Shading::new().fill(fill)).vertical_align(VAlignType::Center);
+        let tight = |p: Paragraph| p.line_spacing(LineSpacing::new().before(0).after(0));
+        let mut rows = vec![];
+        if e.level == 1 {
+            let n = cell(wn).add_paragraph(tight(Paragraph::new().align(AlignmentType::Center)).add_run(run(&e.num, 34, &k.rouge).bold()));
+            let t = cell(wt).add_paragraph(tight(Paragraph::new()).add_hyperlink(Hyperlink::new(&e.bm, HyperlinkType::Anchor).add_run(run(&e.title, 23, &k.navy).bold())));
+            let pill = |r: Run| r.size(18).color("FFFFFF").bold().shading(Shading::new().fill(&k.navy));
+            let mut pp = tight(Paragraph::new().align(AlignmentType::Right)).add_run(pill(Run::new().add_text("\u{a0}\u{a0}")));
+            pp = pageref(pp, &e.bm, e.page, pill).add_run(pill(Run::new().add_text("\u{a0}\u{a0}")));
+            let pg = cell(wp).add_paragraph(pp);
+            rows.push(TableRow::new(vec![n, t, pg]).row_height(twu(10.0) as f32));
+        }
+        if !kids.is_empty() {
+            let mut c2 = cell(wt + wp).grid_span(2).vertical_align(VAlignType::Top)
+                .set_borders(TableCellBorders::with_empty().set(TableCellBorder::new(TableCellBorderPosition::Left).color(&sub_line).size(12)));
+            let right = twu(wt + wp - 4.0);
+            for s in &kids {
+                let mut p = Paragraph::new().line_spacing(LineSpacing::new().before(tw(1.0) as u32).after(tw(1.0) as u32))
+                    .indent(Some(tw(2.5)), None, None, None)
+                    .add_tab(Tab::new().val(TabValueType::Left).pos(twu(12.0)))
+                    .add_tab(Tab::new().val(TabValueType::Right).leader(TabLeaderType::Dot).pos(right))
+                    .add_run(run(&s.num, 19, &k.rouge).bold())
+                    .add_run(Run::new().add_tab().size(19))
+                    .add_hyperlink(Hyperlink::new(&s.bm, HyperlinkType::Anchor).add_run(run(&s.title, 19, "334155")))
+                    .add_run(Run::new().add_tab().size(19).color("CBD5E1"));
+                p = pageref(p, &s.bm, s.page, |r: Run| r.size(19).color(&k.navy).bold());
+                c2 = c2.add_paragraph(p);
+            }
+            rows.push(TableRow::new(vec![cell(wn).add_paragraph(Paragraph::new().size(4)), c2]));
+        }
+        let border = |p| TableBorder::new(p).color("E2E8F0").size(4).border_type(BorderType::Single);
+        let table = Table::new(rows).width(twu(width), WidthType::Dxa).set_grid(vec![twu(wn), twu(wt), twu(wp)])
+            .set_border(border(B::Top)).set_border(border(B::Bottom)).set_border(border(B::Right))
+            .set_border(TableBorder::new(B::Left).color(&k.rouge).size(28).border_type(BorderType::Single))
+            .set_border(TableBorder::new(B::InsideH).border_type(BorderType::None))
+            .set_border(TableBorder::new(B::InsideV).border_type(BorderType::None))
+            .margins(TableCellMargins::new().margin(tw(1.6) as usize, tw(3.0) as usize, tw(1.6) as usize, tw(2.0) as usize));
+        doc = doc.add_table(table).add_paragraph(Paragraph::new().size(10).line_spacing(LineSpacing::new().before(0).after(0)).add_run(Run::new().add_text(" ").size(10)));
+    }
+    doc
 }
 
 fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Num, k: &Kit, first_break: &mut bool) -> Docx {
@@ -608,6 +731,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 if !intro_done { doc = intro(doc); intro_done = true; }
             }
             "text" => {
+                num.text(text);
                 for para in text_paragraphs(text, None) { doc = doc.add_paragraph(para.align(AlignmentType::Both)); }
             }
             "callout" => {
@@ -619,14 +743,17 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 };
                 let mut paras = vec![Paragraph::new().add_run(Run::new().add_text(icon).bold().color(border).size(18))];
                 paras.extend(text_paragraphs(text, None));
+                num.text(text); num.adv(10.0);
                 doc = doc.add_table(shaded_box(paras, fill, border)).add_paragraph(Paragraph::new());
             }
             "code" => {
+                num.adv(text.lines().count() as f64 * 4.5 + 8.0);
                 let paras = text.lines().map(|l| Paragraph::new().add_run(Run::new().add_text(l).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(17))).collect();
                 doc = doc.add_table(shaded_box(paras, "F8FAFC", "CBD5E1")).add_paragraph(Paragraph::new());
             }
             "table" => {
                 let rows_v = b["rows"].as_array().cloned().unwrap_or_default();
+                num.adv(rows_v.len() as f64 * 7.0 + 5.0);
                 let header = b["header"].as_bool().unwrap_or(true);
                 let ncols = rows_v.iter().map(|r| r.as_array().map(Vec::len).unwrap_or(0)).max().unwrap_or(1).max(1);
                 let width = twu(210.0 - k.l("body", "left", 20.0) - k.l("body", "right", 16.0));
@@ -654,6 +781,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "image" | "diagram" => {
+                num.adv(95.0);
                 if let Some((png, w, h)) = b["image_id"].as_i64().and_then(|id| image_png(c, id)) {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center));
                 }
@@ -662,6 +790,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "screenshot" => {
+                num.adv(95.0);
                 if let Some((png, w, h)) = shot_png(c, b) {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center).keep_next(true));
                 }
@@ -670,6 +799,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "field" => {
+                num.text(text); num.adv(9.0);
                 let n = field_number(&bl, b).map(|n| n.to_string()).unwrap_or_else(|| "•".into());
                 let numc = TableCell::new().width(600, WidthType::Dxa).shading(Shading::new().fill("E11D48")).vertical_align(VAlignType::Center)
                     .add_paragraph(Paragraph::new().add_run(Run::new().add_text(n).bold().color("FFFFFF")).align(AlignmentType::Center));
@@ -692,6 +822,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 doc = doc.add_table(Table::new(vec![TableRow::new(vec![numc, cell])]).width(9600, WidthType::Dxa).set_grid(vec![600, 9000])).add_paragraph(Paragraph::new().size(8));
             }
             "divider" => {
+                num.adv(6.0);
                 doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text("─".repeat(60)).color("CBD5E1")).align(AlignmentType::Center));
             }
             _ => {}
@@ -793,33 +924,66 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
     doc = doc.custom_property("SD_Created", if d["created"].as_str().unwrap_or("").is_empty() { "—".to_string() } else { d["created"].as_str().unwrap_or("").to_string() });
     if let Some(id) = page { doc = doc.custom_property("SD_PageId", id.to_string()); }
     doc = cover(c, doc, &k, &d);
-    // 1. Historique
-    let mut num = Num { n1: 0, n2: 0 };
+    // Premier passage, à blanc : titres du contenu (numéros, signets, pages estimées) pour le sommaire
+    let mut pre = Num::new();
+    pre.n1 = 2;
+    pre.page = 0;
+    pre.y = 1.0;
+    content_docx(c, Docx::new(), page, space, &mut pre, &k)?;
+    let hist = d["history"].as_array().cloned().unwrap_or_default();
+    // 1. Historique (page 2)
+    let mut num = Num::new();
     doc = doc.add_paragraph(num.heading(1, &k.text("historique"), &k, false));
     {
         use TableCellBorderPosition as P;
         let cols = [(24.0, "Date"), (20.0, "Version"), (34.0, "Auteur"), (72.0, "Description"), (24.0, "Pages modifiées")];
         let headr = TableRow::new(cols.iter().map(|(w, l)| no_borders(TableCell::new().width(twu(*w), WidthType::Dxa)).set_border(TableCellBorder::new(P::Bottom).color(&k.rouge).size(12))
-            .add_paragraph(Paragraph::new().add_run(run(l, 19, &k.rouge).bold().italic()))).collect());
+            .vertical_align(VAlignType::Bottom).add_paragraph(Paragraph::new().add_run(run(l, 19, &k.rouge).bold().italic()))).collect());
         let mut rows = vec![headr];
-        for (i, h) in d["history"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        for (i, h) in hist.iter().enumerate() {
             let g = |key: &str| h[key].as_str().unwrap_or("").to_string();
-            let fill = if i % 2 == 1 { "F1F5F9" } else { "FFFFFF" };
-            let cell = |w: f64, p: Paragraph| no_borders(TableCell::new().width(twu(w), WidthType::Dxa)).shading(Shading::new().fill(fill)).set_border(TableCellBorder::new(P::Bottom).color("CBD5E1").size(4)).add_paragraph(p);
+            // Comme le PDF : 1re, 3e… lignes sur fond gris clair
+            let fill = if i % 2 == 0 { "F1F5F9" } else { "FFFFFF" };
+            let cell = |w: f64, p: Paragraph| no_borders(TableCell::new().width(twu(w), WidthType::Dxa)).shading(Shading::new().fill(fill)).set_border(TableCellBorder::new(P::Bottom).color("E2E8F0").size(4)).add_paragraph(p);
+            let pill = |r: Run| r.size(15).color("FFFFFF").bold().shading(Shading::new().fill(&k.navy));
             rows.push(TableRow::new(vec![
                 cell(24.0, Paragraph::new().add_run(run(&g("date"), 19, "1E293B").bold().italic())),
-                cell(20.0, Paragraph::new().add_run(run(&format!(" {} ", g("version")), 17, "FFFFFF").bold().shading(Shading::new().fill(&k.navy)))),
+                cell(20.0, Paragraph::new().add_run(pill(Run::new().add_text(format!("\u{a0}\u{a0}{}\u{a0}\u{a0}", g("version")))))),
                 cell(34.0, Paragraph::new().add_run(run(&g("auteur"), 19, "1E293B").italic())),
                 cell(72.0, Paragraph::new().add_run(run(&g("description"), 19, "1E293B").italic())),
                 cell(24.0, Paragraph::new().add_run(run(&{ let x = g("pages"); if x.is_empty() { "–".to_string() } else { x } }, 19, "1E293B").italic())),
             ]));
         }
-        doc = doc.add_table(table_no_borders(Table::new(rows).width(twu(174.0), WidthType::Dxa).set_grid(cols.iter().map(|(w, _)| twu(*w)).collect()).margins(TableCellMargins::new().margin(80, 100, 80, 100))));
+        let pad = twu(2.0);
+        doc = doc.add_table(table_no_borders(Table::new(rows).width(twu(174.0), WidthType::Dxa).set_grid(cols.iter().map(|(w, _)| twu(*w)).collect()).margins(TableCellMargins::new().margin(pad, pad, pad, pad))));
     }
-    // 2. Table des matières (champ Word, mis à jour à l'ouverture)
-    doc = doc.add_paragraph(num.heading(1, &k.text("sommaire"), &k, true));
-    doc = doc.add_table_of_contents(TableOfContents::new().heading_styles_range(1, 2).hyperlink().alias("Table des matières").auto().dirty());
+    num.adv(12.0 + 12.0 * hist.len() as f64);
+    // 2. Table des matières (page 3) : cartes statiques, numéros de page en champs PAGEREF
+    let toc_head = num.heading(1, &k.text("sommaire"), &k, true);
+    let toc_h: f64 = 10.0 + pre.log.iter().map(|e| if e.level == 1 { 15.0 } else { 6.5 }).sum::<f64>() + 16.0;
+    num.adv(toc_h);
+    let offset = num.page; // le contenu commence sur la page qui suit le sommaire
+    let mut entries = num.log.clone();
+    entries.extend(pre.log.iter().map(|e| TocEntry { page: e.page + offset, ..e.clone() }));
+    let pages = pre.page + offset;
+    doc = doc.add_paragraph(toc_head);
+    doc = toc_cards(doc, &entries, pages, &k);
     // Contenu
+    doc = content_docx(c, doc, page, space, &mut num, &k)?;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    doc.build().pack(&mut buf).map_err(|e| AppError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // docx-rs échappe deux fois le texte du sommaire pré-calculé (« d&amp;apos;acceptation »)
+    let data = buf.into_inner();
+    // Word recalcule les numéros de page du sommaire (champs PAGEREF/NUMPAGES) à l'ouverture
+    Ok(crate::fichiers::rewrite_docx(&data, |name, xml| match name {
+        "word/document.xml" if xml.contains("&amp;apos;") || xml.contains("&amp;quot;") => Some(xml.replace("&amp;apos;", "&apos;").replace("&amp;quot;", "&quot;")),
+        "word/settings.xml" if !xml.contains("w:updateFields") => Some(xml.replacen("<w:compat>", "<w:updateFields w:val=\"true\" /><w:compat>", 1)),
+        _ => None,
+    }).unwrap_or(data))
+}
+
+/// Contenu numéroté d'une page, d'un dossier (et sa descendance) ou d'un espace.
+fn content_docx(c: &Connection, mut doc: Docx, page: Option<i64>, space: Option<i64>, num: &mut Num, k: &Kit) -> R<Docx> {
     let mut first_break = true;
     match page {
         Some(pid) => {
@@ -827,23 +991,18 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
             if p["kind"] == "dossier" {
                 let mut list = vec![];
                 walk_tree(c, p["space_id"].as_i64().unwrap_or(0), Some(pid), 1, &mut list)?;
-                for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
+                for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, num, k, &mut first_break); }
             } else {
-                doc = docx_page(c, doc, &p, 0, &mut num, &k, &mut first_break);
+                doc = docx_page(c, doc, &p, 0, num, k, &mut first_break);
             }
         }
         None => {
             let mut list = vec![];
             walk_tree(c, space.unwrap_or(0), None, 1, &mut list)?;
-            for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
+            for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, num, k, &mut first_break); }
         }
     }
-    let mut buf = std::io::Cursor::new(Vec::new());
-    doc.build().pack(&mut buf).map_err(|e| AppError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    // docx-rs échappe deux fois le texte du sommaire pré-calculé (« d&amp;apos;acceptation »)
-    let data = buf.into_inner();
-    Ok(crate::fichiers::rewrite_docx(&data, |name, xml| (name == "word/document.xml" && (xml.contains("&amp;apos;") || xml.contains("&amp;quot;")))
-        .then(|| xml.replace("&amp;apos;", "&apos;").replace("&amp;quot;", "&quot;"))).unwrap_or(data))
+    Ok(doc)
 }
 
 /// Document Word à la charte d'une page (création d'un document de projet).

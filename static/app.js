@@ -232,7 +232,7 @@ async function renameFolder(p) {
 }
 async function deleteFolder(p) {
   const n = countIn(p.id);
-  if (!(await confirmBox(`Supprimer le dossier « ${p.title} » ?${n ? ` Les ${n} page(s) rangée(s) dedans ne sont pas supprimées : elles remontent d'un niveau.` : ""}${isProjectOnDisk() ? " Le dossier sur OneDrive n'est pas supprimé." : ""}`, "Supprimer le dossier"))) return;
+  if (!(await confirmBox(`Supprimer le dossier « ${p.title} » ?${n ? ` Les ${n} page(s) rangée(s) dedans ne sont pas supprimées : elles remontent d'un niveau.` : ""}${isProjectOnDisk() ? " Le dossier reste sur OneDrive (vide), SilverDoc ne le réintègre pas." : ""}`, "Supprimer le dossier"))) return;
   await api(`/api/pages/${p.id}`, { method: "DELETE" }); await loadTree();
   if (state.pageId === p.id) location.hash = p.parent_id ? `#/page/${p.parent_id}` : `#/space/${state.space}`;
 }
@@ -827,7 +827,6 @@ async function viewProject(sp) {
       <div class="kpi warn"><b>${n((d) => d.changed)}</b><span>modifiés par l'équipe</span></div>
       <div class="kpi"><b>${n((d) => d.locked_by)}</b><span>ouverts en ce moment</span></div>
       ${STATUTS.slice(0, 4).map((x) => `<div class="kpi ${statutClass(x)}"><b>${n((d) => (d.statut || "Brouillon") === x)}</b><span>${x.toLowerCase()}</span></div>`).join("")}
-      <div class="kpi ${(v.orphan_files.length + v.orphan_dirs.length) ? "info" : ""}"><b>${v.orphan_files.length + v.orphan_dirs.length}</b><span>à rattacher</span></div>
     </div>
     <div class="row proj-filter"><input class="input grow" data-f="q" placeholder="Filtrer : titre, type, auteur…" value="${esc(filt.q || "")}">
       <select class="input" data-f="st" style="width:auto"><option value="">Tous les statuts</option>${STATUTS.map((x) => `<option ${filt.st === x ? "selected" : ""}>${x}</option>`).join("")}</select>
@@ -897,7 +896,7 @@ async function viewFile(page) {
         <button class="btn ghost danger" data-a="del">🗑 Retirer de SilverDoc</button></div><div data-strip></div></div>
     <div class="file-card ${f.exists ? "" : "bad"}">
       <div><span class="lbl">Fichier</span><b class="mono">${esc(f.rel || f.path || f.name || "—")}</b></div>
-      ${f.exists ? `<div><span class="lbl">Dernière modification</span><b>${fmtTime(f.mtime)}</b>${f.modified_by ? ` par <b>${esc(f.modified_by)}</b>` : ""}</div><div><span class="lbl">Taille</span><b>${size}</b></div>` : `<div class="bad">⚠ Fichier introuvable dans OneDrive : il a peut-être été renommé ou déplacé dans Teams. Utilisez « Actualiser » sur le tableau de bord du projet pour le rattacher de nouveau.</div>`}
+      ${f.exists ? `<div><span class="lbl">Dernière modification</span><b>${fmtTime(f.mtime)}</b>${f.modified_by ? ` par <b>${esc(f.modified_by)}</b>` : ""}</div><div><span class="lbl">Taille</span><b>${size}</b></div>` : `<div class="bad">⚠ Fichier introuvable dans OneDrive : il a peut-être été renommé ou déplacé dans Teams. S'il a été renommé ou déplacé dans Teams, SilverDoc l'a intégré sous son nouveau nom : vous pouvez retirer cette fiche.</div>`}
       ${f.locked_by ? `<div class="lock">🔒 Ouvert en ce moment par <b>${esc(f.locked_by)}</b></div>` : ""}
     </div>
     ${f.text ? `<details class="file-text"><summary>Aperçu du texte (pour la recherche)</summary><pre>${esc(f.text)}</pre></details>` : ""}
@@ -919,7 +918,7 @@ async function viewFile(page) {
       try { const r = await api(`/api/pages/${page.id}/file/pdf`, { method: "POST", json: { dir: dir || "" } }); savedToast(r.path); } catch (e) { toast(e.message, true); }
     },
     del: async () => {
-      if (!(await confirmBox(`Retirer « ${page.title} » de SilverDoc ? Le fichier reste dans OneDrive / Teams (il sera proposé au rattachement).`, "Retirer"))) return;
+      if (!(await confirmBox(`Retirer « ${page.title} » de SilverDoc ? Le fichier reste dans OneDrive / Teams, mais SilverDoc ne le suivra plus.`, "Retirer"))) return;
       await api(`/api/pages/${page.id}`, { method: "DELETE" }); await loadTree();
       location.hash = page.parent_id ? `#/page/${page.parent_id}` : `#/space/${state.space}`;
     },

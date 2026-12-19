@@ -324,7 +324,7 @@ fn add_history_row(xml: &str, cells: &[&str; 5]) -> Option<String> {
     while let Some(i) = rest.find("<w:tc>").or_else(|| rest.find("<w:tc ")) {
         let Some(e) = rest[i..].find("</w:tc>").map(|x| i + x + 7) else { break };
         new_row.push_str(&rest[..i]);
-        let v = if k == 1 { format!(" {} ", cells[1]) } else { cells.get(k).copied().unwrap_or("").to_string() };
+        let v = if k == 1 { format!("\u{a0}\u{a0}{}\u{a0}\u{a0}", cells[1]) } else { cells.get(k).copied().unwrap_or("").to_string() };
         new_row.push_str(&set_texts(&rest[i..e], &[&v]));
         k += 1;
         rest = &rest[e..];
@@ -534,7 +534,13 @@ fn walk(dir: &FsPath, depth: usize, dirs: &mut Vec<PathBuf>, files: &mut Vec<Pat
 }
 
 /// État d'un espace projet : documents suivis, éléments à rattacher, éléments manquants.
+/// Les dossiers et documents ajoutés dans Teams sont d'abord intégrés automatiquement.
 pub fn scan(c: &Connection, space: i64) -> R<Value> {
+    auto_adopt(c, space);
+    scan_once(c, space)
+}
+
+fn scan_once(c: &Connection, space: i64) -> R<Value> {
     let meta = crate::doc::space_meta(c, space);
     let Some(root) = space_root(c, space) else {
         return Ok(json!({"root": null, "projet": meta["type"] == "projet"}));
@@ -625,6 +631,15 @@ async fn adopt(State(s): State<AppState>, Path(space): Path<i64>, headers: Heade
     let author = user_of(&headers);
     let c = s.db.lock().unwrap();
     let root = space_root(&c, space).ok_or_else(|| bad("Aucun dossier OneDrive défini pour ce projet"))?;
+    // Chemins relatifs au dossier du projet uniquement (pas de « .. » ni de chemin absolu)
+    let inside = |r: &str| !r.is_empty() && FsPath::new(r).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if b.dirs.iter().chain(&b.files).any(|r| !inside(r)) { return Err(bad("Chemin hors du dossier du projet")); }
+    let (folders, files) = adopt_paths(&c, space, &root, &b.dirs, &b.files, &author)?;
+    Ok(Json(json!({"folders": folders, "files": files})))
+}
+
+/// Crée les dossiers et documents SilverDoc de chemins (relatifs à `root`) présents sur le disque.
+fn adopt_paths(c: &Connection, space: i64, root: &FsPath, dirs: &[String], files: &[String], author: &str) -> R<(usize, usize)> {
     // Dossier SilverDoc correspondant à un dossier disque (créé au besoin, parents d'abord)
     fn folder_for(c: &Connection, space: i64, root: &FsPath, d: &FsPath, author: &str, created: &mut usize) -> R<Option<i64>> {
         if d == root { return Ok(None); }
@@ -643,21 +658,18 @@ async fn adopt(State(s): State<AppState>, Path(space): Path<i64>, headers: Heade
         *created += 1;
         Ok(Some(c.last_insert_rowid()))
     }
-    // Chemins relatifs au dossier du projet uniquement (pas de « .. » ni de chemin absolu)
-    let inside = |r: &str| !r.is_empty() && FsPath::new(r).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-    if b.dirs.iter().chain(&b.files).any(|r| !inside(r)) { return Err(bad("Chemin hors du dossier du projet")); }
     let mut created = 0;
-    let mut dirs = b.dirs.clone();
+    let mut dirs = dirs.to_vec();
     dirs.sort();
     for r in &dirs {
         let d = root.join(r);
-        if d.is_dir() && d.starts_with(&root) { folder_for(&c, space, &root, &d, &author, &mut created)?; }
+        if d.is_dir() && d.starts_with(root) { folder_for(c, space, root, &d, author, &mut created)?; }
     }
     let mut docs = 0;
-    for r in &b.files {
+    for r in files {
         let f = root.join(r);
-        if !f.is_file() || !f.starts_with(&root) { continue; }
-        let parent = match f.parent() { Some(p) => folder_for(&c, space, &root, p, &author, &mut created)?, None => None };
+        if !f.is_file() || !f.starts_with(root) { continue; }
+        let parent = match f.parent() { Some(p) => folder_for(c, space, root, p, author, &mut created)?, None => None };
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let title = f.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
         c.execute(
@@ -665,11 +677,49 @@ async fn adopt(State(s): State<AppState>, Path(space): Path<i64>, headers: Heade
             params![space, parent, title, json!({"blocks": [], "meta": {"deps": [], "tables": []}, "file": {"name": name}}).to_string(), author],
         )?;
         let id = c.last_insert_rowid();
-        refresh_file(&c, id, &f);
-        mark_seen(&c, id);
+        refresh_file(c, id, &f);
+        mark_seen(c, id);
         docs += 1;
     }
-    Ok(Json(json!({"folders": created, "files": docs})))
+    Ok((created, docs))
+}
+
+/// Intègre directement les dossiers et documents créés à la main dans Teams / OneDrive
+/// (hors éléments écartés avec « Ignorer » ou supprimés dans SilverDoc). Renvoie le nombre d'éléments ajoutés.
+pub fn auto_adopt(c: &Connection, space: i64) -> usize {
+    let Some(root) = space_root(c, space).filter(|r| r.is_dir()) else { return 0 };
+    let Ok(v) = scan_once(c, space) else { return 0 };
+    let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x["rel"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
+    let (dirs, files) = (list("orphan_dirs"), list("orphan_files"));
+    if dirs.is_empty() && files.is_empty() { return 0; }
+    let author = files.iter().find_map(|f| std::fs::read(root.join(f)).ok().map(|d| docx_last_author(&d)).filter(|a| !a.is_empty())).unwrap_or_else(|| "Teams".to_string());
+    match adopt_paths(c, space, &root, &dirs, &files, &author) {
+        Ok((a, b)) => { if a + b > 0 { crate::log_line(&format!("Teams : {a} dossier(s) et {b} document(s) intégrés dans l'espace {space}")); } a + b }
+        Err(_) => 0,
+    }
+}
+
+/// Avant la suppression d'un dossier ou d'un document dans SilverDoc : son contenu suit sur le disque,
+/// et l'élément, qui reste dans Teams (rien n'est jamais supprimé du disque), n'est plus réintégré.
+pub fn before_delete(c: &Connection, id: i64) {
+    let Some(n) = node(c, id) else { return };
+    let Some(root) = space_root(c, n.space) else { return };
+    let path = match n.kind.as_str() {
+        "dossier" => folder_dir(c, id),
+        "fichier" => file_path(c, id),
+        _ => None,
+    };
+    if n.kind == "dossier" {
+        // Les pages du dossier remontent d'un niveau : leurs fichiers et sous-dossiers aussi
+        let kids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE parent_id=?1").and_then(|mut st| st.query_map([id], |r| r.get(0))?.collect()).unwrap_or_default();
+        for k in kids {
+            let b = before_change(c, k);
+            let _ = c.execute("UPDATE pages SET parent_id=(SELECT parent_id FROM pages WHERE id=?1) WHERE id=?2", [id, k]);
+            let _ = after_change(c, k, b);
+            let _ = c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [id, k]);
+        }
+    }
+    if let Some(p) = path.filter(|p| p.exists() && p.starts_with(&root) && p != &root) { add_ignored(c, n.space, &[rel(&root, &p)]); }
 }
 
 async fn seen(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -1143,14 +1193,26 @@ mod tests {
         c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [lancement, id]).unwrap();
         assert!(after_change(&c, id, b).is_none());
         assert!(root.join("1 - Lancement/CR Copil 1.docx").is_file());
-        // Fichiers et dossiers ajoutés par d'autres dans Teams : proposés au rattachement
-        std::fs::create_dir_all(root.join("Divers")).unwrap();
+        // Fichiers et dossiers ajoutés par d'autres dans Teams : intégrés directement
+        std::fs::create_dir_all(root.join("Divers/Sous")).unwrap();
         std::fs::write(root.join("Divers/Planning.xlsx"), b"x").unwrap();
         std::fs::write(root.join("1 - Lancement/~$ Copil 1.docx"), b"\x04Paul").unwrap();
         let v = scan(&c, sp).unwrap();
-        assert_eq!(v["orphan_dirs"][0]["rel"], "Divers");
-        assert_eq!(v["orphan_files"][0]["rel"], "Divers/Planning.xlsx");
-        assert_eq!(v["docs"][0]["locked_by"], "Paul");
+        assert!(v["orphan_dirs"].as_array().unwrap().is_empty() && v["orphan_files"].as_array().unwrap().is_empty(), "{v}");
+        let divers: i64 = c.query_row("SELECT id FROM pages WHERE title='Divers' AND kind='dossier'", [], |r| r.get(0)).unwrap();
+        let sous: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE title='Sous' AND kind='dossier'", [], |r| r.get(0)).unwrap();
+        assert_eq!(sous, Some(divers));
+        let planning = v["docs"].as_array().unwrap().iter().find(|d| d["name"] == "Planning.xlsx").expect("Planning intégré").clone();
+        assert_eq!(planning["parent_id"], divers);
+        let copil = v["docs"].as_array().unwrap().iter().find(|d| d["name"] == "CR Copil 1.docx").unwrap().clone();
+        assert_eq!(copil["locked_by"], "Paul");
+        // Supprimé dans SilverDoc : reste dans Teams mais n'est plus réintégré ; le contenu du dossier suit sur le disque
+        before_delete(&c, divers);
+        c.execute("UPDATE pages SET parent_id=NULL WHERE parent_id=?1", [divers]).unwrap();
+        c.execute("DELETE FROM pages WHERE id=?1", [divers]).unwrap();
+        assert!(root.join("Planning.xlsx").is_file() && root.join("Sous").is_dir());
+        assert_eq!(auto_adopt(&c, sp), 0);
+        assert!(file_path(&c, planning["id"].as_i64().unwrap()).unwrap().is_file());
         // Le verrou d'un autre document au nom proche ne compte pas
         std::fs::remove_file(root.join("1 - Lancement/~$ Copil 1.docx")).unwrap();
         std::fs::write(root.join("1 - Lancement/~$1.docx"), b"\x04Paul").unwrap();
