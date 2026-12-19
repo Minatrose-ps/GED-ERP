@@ -1110,3 +1110,6 @@ mark.hl.cur { background: #fb923c; box-shadow: 0 0 0 3px #ea580c; }
 .proj-table .acts { text-align: right; white-space: nowrap; opacity: .35; transition: opacity .15s; }
 .proj-table tr:hover .acts { opacity: 1; }
 .proj-table .st-sel { border: 1px solid var(--line); background-color: #fff; max-width: 130px; }
+button.kpi { font: inherit; text-align: left; cursor: pointer; }
+button.kpi:hover { border-color: #fdba74; background: #fff7ed; }
+.proj .kpis { margin: 0 0 14px; }

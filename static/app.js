@@ -840,7 +840,6 @@ async function viewProject(sp) {
   const docs = v.docs || [];
   const n = (f) => docs.filter(f).length;
   const filt = JSON.parse(sessionStorage.getItem(`projFilter${sp.id}`) || "{}");
-  const stCount = STATUTS.map((x) => [x, n((d) => (d.statut || "Brouillon") === x)]).filter(([, c]) => c);
   const rootName = String(v.root || "").split(/[\\/]/).filter(Boolean).pop() || v.root;
   body.innerHTML = `
     <div class="proj-bar">
@@ -849,12 +848,11 @@ async function viewProject(sp) {
       <button class="btn primary" data-a="new">📄 Nouveau document</button><button class="btn" data-a="explorer">📂 Explorateur</button>${v.url ? `<a class="btn" href="${esc(v.url)}" target="_blank" rel="noopener">🌐 Teams</a>` : ""}
       <button class="btn icon" data-a="refresh" title="Actualiser">⟳</button><button class="btn icon" data-more title="Plus d'actions">⋯</button>
     </div>
-    <div class="proj-stats">
-      <div class="stat"><b>${docs.length}</b><span>documents</span></div>
-      <button class="stat ${n((d) => d.changed) ? "warn" : ""}" data-chg title="Afficher seulement les documents modifiés"><b>${n((d) => d.changed)}</b><span>modifiés par l'équipe</span></button>
-      <div class="stat"><b>${n((d) => d.locked_by)}</b><span>ouverts en ce moment</span></div>
-      <div class="st-sum">${docs.length ? `<div class="st-bar">${stCount.map(([x, c]) => `<i class="${statutClass(x)}" style="flex:${c}" title="${x} : ${c}"></i>`).join("")}</div>
-        <div class="st-legend">${stCount.map(([x, c]) => `<span class="${statutClass(x)}"><i></i>${c} ${x.toLowerCase()}</span>`).join("")}</div>` : `<span class="muted">Aucun document</span>`}</div>
+    <div class="kpis">
+      <div class="kpi"><b>${docs.length}</b><span>documents</span></div>
+      <button class="kpi warn" data-chg title="Afficher seulement les documents modifiés"><b>${n((d) => d.changed)}</b><span>modifiés par l'équipe</span></button>
+      <div class="kpi"><b>${n((d) => d.locked_by)}</b><span>ouverts en ce moment</span></div>
+      ${STATUTS.slice(0, 4).map((x) => `<div class="kpi ${statutClass(x)}"><b>${n((d) => (d.statut || "Brouillon") === x)}</b><span>${x.toLowerCase()}</span></div>`).join("")}
     </div>
     ${v.missing_dirs.length ? `<div class="proj-alert">📁 ${v.missing_dirs.length} dossier(s) du menu absent(s) de OneDrive <span class="mono">${v.missing_dirs.slice(0, 3).map((d) => esc(d.rel)).join(", ")}${v.missing_dirs.length > 3 ? "…" : ""}</span><button class="btn sm" data-a="sync">Les créer</button></div>` : ""}
     <div class="row proj-filter"><input class="input grow" data-f="q" placeholder="Filtrer : titre, type, auteur…" value="${esc(filt.q || "")}">
