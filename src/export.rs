@@ -554,13 +554,14 @@ struct TocEntry { level: usize, num: String, title: String, bm: String, page: us
 /// Numérotation des chapitres (1., 2.) et sections (2.1.) ; au-delà, titres sans numéro.
 /// Chaque titre numéroté reçoit un signet (cible du sommaire) et une page estimée,
 /// affichée dans le sommaire jusqu'à ce que Word recalcule les champs à l'ouverture.
-struct Num { n1: usize, n2: usize, bid: usize, log: Vec<TocEntry>, page: usize, y: f64 }
+/// `dry` : passage à blanc (sommaire), sans décoder les images ni les captures.
+struct Num { n1: usize, n2: usize, bid: usize, log: Vec<TocEntry>, page: usize, y: f64, dry: bool }
 
 /// Hauteur utile d'une page (mm), hors en-tête et pied.
 const BODY_H: f64 = 214.0;
 
 impl Num {
-    fn new() -> Self { Num { n1: 0, n2: 0, bid: 0, log: vec![], page: 2, y: 0.0 } }
+    fn new() -> Self { Num { n1: 0, n2: 0, bid: 0, log: vec![], page: 2, y: 0.0, dry: false } }
     /// Avance la position estimée de `mm` (saut de page si la page est pleine).
     fn adv(&mut self, mm: f64) {
         if self.y + mm > BODY_H && self.y > 0.0 { self.page += 1; self.y = 0.0; }
@@ -782,7 +783,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
             }
             "image" | "diagram" => {
                 num.adv(95.0);
-                if let Some((png, w, h)) = b["image_id"].as_i64().and_then(|id| image_png(c, id)) {
+                if let Some((png, w, h)) = b["image_id"].as_i64().filter(|_| !num.dry).and_then(|id| image_png(c, id)) {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
@@ -791,7 +792,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
             }
             "screenshot" => {
                 num.adv(95.0);
-                if let Some((png, w, h)) = shot_png(c, b) {
+                if let Some((png, w, h)) = (!num.dry).then(|| shot_png(c, b)).flatten() {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center).keep_next(true));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
@@ -929,6 +930,7 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
     pre.n1 = 2;
     pre.page = 0;
     pre.y = 1.0;
+    pre.dry = true;
     content_docx(c, Docx::new(), page, space, &mut pre, &k)?;
     let hist = d["history"].as_array().cloned().unwrap_or_default();
     // 1. Historique (page 2)
@@ -960,7 +962,7 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
     num.adv(12.0 + 12.0 * hist.len() as f64);
     // 2. Table des matières (page 3) : cartes statiques, numéros de page en champs PAGEREF
     let toc_head = num.heading(1, &k.text("sommaire"), &k, true);
-    let toc_h: f64 = 10.0 + pre.log.iter().map(|e| if e.level == 1 { 15.0 } else { 6.5 }).sum::<f64>() + 16.0;
+    let toc_h: f64 = 10.0 + num.log.iter().chain(pre.log.iter()).map(|e| if e.level == 1 { 15.0 } else { 6.5 }).sum::<f64>() + 16.0;
     num.adv(toc_h);
     let offset = num.page; // le contenu commence sur la page qui suit le sommaire
     let mut entries = num.log.clone();

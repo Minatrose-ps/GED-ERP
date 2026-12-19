@@ -661,6 +661,10 @@ fn adopt_paths(c: &Connection, space: i64, root: &FsPath, dirs: &[String], files
     let mut created = 0;
     let mut dirs = dirs.to_vec();
     dirs.sort();
+    dirs.dedup();
+    // Un même fichier n'est rattaché qu'une fois (doublons de la requête ou fichier déjà suivi)
+    let tracked: HashSet<PathBuf> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='fichier' AND is_template=0")?.query_map([space], |r| r.get::<_, i64>(0))?.filter_map(|x| x.ok()).filter_map(|id| file_path(c, id)).collect();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
     for r in &dirs {
         let d = root.join(r);
         if d.is_dir() && d.starts_with(root) { folder_for(c, space, root, &d, author, &mut created)?; }
@@ -668,7 +672,7 @@ fn adopt_paths(c: &Connection, space: i64, root: &FsPath, dirs: &[String], files
     let mut docs = 0;
     for r in files {
         let f = root.join(r);
-        if !f.is_file() || !f.starts_with(root) { continue; }
+        if !f.is_file() || !f.starts_with(root) || tracked.contains(&f) || !seen.insert(f.clone()) { continue; }
         let parent = match f.parent() { Some(p) => folder_for(c, space, root, p, author, &mut created)?, None => None };
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let title = f.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
@@ -1212,6 +1216,11 @@ mod tests {
         c.execute("DELETE FROM pages WHERE id=?1", [divers]).unwrap();
         assert!(root.join("Planning.xlsx").is_file() && root.join("Sous").is_dir());
         assert_eq!(auto_adopt(&c, sp), 0);
+        // Le même fichier demandé deux fois, ou déjà suivi, n'est rattaché qu'une fois
+        std::fs::write(root.join("Doublon.docx"), b"x").unwrap();
+        let twice = vec!["Doublon.docx".to_string(), "Doublon.docx".to_string()];
+        assert_eq!(adopt_paths(&c, sp, &root, &[], &twice, "Nico").unwrap().1, 1);
+        assert_eq!(adopt_paths(&c, sp, &root, &[], &twice, "Nico").unwrap().1, 0);
         assert!(file_path(&c, planning["id"].as_i64().unwrap()).unwrap().is_file());
         // Le verrou d'un autre document au nom proche ne compte pas
         std::fs::remove_file(root.join("1 - Lancement/~$ Copil 1.docx")).unwrap();
