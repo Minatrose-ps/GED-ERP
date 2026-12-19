@@ -3,7 +3,7 @@ use crate::annotate::annotate;
 use crate::api::{AppError, AppState, R, bad, load_image, not_found, page_row, resolve_page, resolve_table};
 use crate::md::{Line, Seg, classify, inline, plain};
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -19,6 +19,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/export/page/{id}/{fmt}", get(export_page))
         .route("/api/export/space/{id}/{fmt}", get(export_space))
         .route("/api/export/db/{id}/xlsx", get(export_db))
+        .route("/api/export-target/{scope}/{id}", get(export_target))
+        .route("/api/export-save/{scope}/{id}/{fmt}", axum::routing::post(export_save))
         .route("/api/pages/{id}/shot/{block}", get(annotated_shot))
 }
 
@@ -372,6 +374,16 @@ fn field(p: Paragraph, instr: InstrText, size: usize, color: &str) -> Paragraph 
         .add_run(f(Run::new().add_field_char(FieldCharType::End, false)))
 }
 
+/// Champ DOCPROPERTY : la valeur vient d'une propriété du document, que SilverDoc met à jour
+/// dans le fichier Word à chaque nouvelle version (documents de projet sur OneDrive).
+fn prop_field(p: Paragraph, name: &str, value: &str, style: impl Fn(Run) -> Run) -> Paragraph {
+    p.add_run(style(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(style(Run::new().add_instr_text(InstrText::Unsupported(format!(" DOCPROPERTY {name} \\* MERGEFORMAT ")))))
+        .add_run(style(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(style(Run::new().add_text(value)))
+        .add_run(style(Run::new().add_field_char(FieldCharType::End, false)))
+}
+
 fn sized_pic(png: &[u8], w: u32, h: u32, width_mm: f64) -> Pic {
     let ww = emu(width_mm);
     let hh = (ww as f64 * h as f64 / w.max(1) as f64) as u32;
@@ -422,20 +434,23 @@ fn header_table(c: &Connection, k: &Kit, d: &Value) -> Table {
     let center = TableCell::new().width(twu(wc), WidthType::Dxa).add_table(center_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
     // Droite : 2 colonnes × 4 lignes
     let half = twu(wr / 2.0);
-    let info = |label: &str, v: String, span: bool, bold: bool, last: bool| {
+    let info = |label: &str, v: String, span: bool, bold: bool, last: bool, prop: Option<&str>| {
+        let style = |r: Run| { let r = r.size(16).color(&k.navy); if bold { r.bold() } else { r.italic() } };
+        let vp = Paragraph::new().line_spacing(tight());
+        let vp = match prop { Some(n) => prop_field(vp, n, &dash(v), style), None => vp.add_run(style(Run::new().add_text(dash(v)))) };
         let mut cell = TableCell::new().width(if span { half * 2 } else { half }, WidthType::Dxa).vertical_align(VAlignType::Center)
             .add_paragraph(Paragraph::new().line_spacing(tight()).add_run(run(&label.to_uppercase(), 12, "64748B").bold()))
-            .add_paragraph(Paragraph::new().line_spacing(tight()).add_run({ let r = run(&dash(v), 16, &k.navy); if bold { r.bold() } else { r.italic() } }));
+            .add_paragraph(vp);
         if span { cell = cell.grid_span(2); }
         let cell = no_borders(cell);
         let cell = if last { cell } else { cell.set_border(thin(P::Bottom)) };
         if span { cell } else { cell.set_border(thin(P::Right)) }
     };
     let right_t = table_no_borders(Table::new(vec![
-        TableRow::new(vec![info("Nature", s("nature"), false, false, false), info("Sous-nature", s("sous_nature"), false, false, false)]),
-        TableRow::new(vec![info("Type de document", s("type_doc"), true, false, false)]),
-        TableRow::new(vec![info("Rédacteur", s("redacteur"), false, false, false), info("Version", s("version"), false, true, false)]),
-        TableRow::new(vec![info("Date création", s("created"), false, false, true), info("Date modification", s("updated"), false, false, true)]),
+        TableRow::new(vec![info("Nature", s("nature"), false, false, false, None), info("Sous-nature", s("sous_nature"), false, false, false, None)]),
+        TableRow::new(vec![info("Type de document", s("type_doc"), true, false, false, None)]),
+        TableRow::new(vec![info("Rédacteur", s("redacteur"), false, false, false, None), info("Version", s("version"), false, true, false, Some("SD_Version"))]),
+        TableRow::new(vec![info("Date création", s("created"), false, false, true, None), info("Date modification", s("updated"), false, false, true, Some("SD_Updated"))]),
     ]).width(half * 2, WidthType::Dxa).set_grid(vec![half, half]).margins(TableCellMargins::new().margin(15, 70, 15, 70)));
     let right = TableCell::new().width(twu(wr), WidthType::Dxa).add_table(right_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
     let cells: Vec<TableCell> = [left, center, right].into_iter().map(|c| c.set_border(frame(P::Top)).set_border(frame(P::Bottom)).set_border(frame(P::Left)).set_border(frame(P::Right))).collect();
@@ -506,19 +521,19 @@ fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
     let iw = k.l("c_info", "w", 128.0);
     let (w1, w2) = (34.0, iw - 34.0 - 6.0);
     let line = |p| TableCellBorder::new(p).color("CBD5E1").size(4);
-    let row = |label: &str, v: String| TableRow::new(vec![
+    let row = |label: &str, v: String, prop: &str| TableRow::new(vec![
         no_borders(TableCell::new().width(twu(w1), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(label, 20, "64748B")))).set_border(line(P::Bottom)),
-        no_borders(TableCell::new().width(twu(w2), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(&dash(v), 20, &k.navy).italic()))).set_border(line(P::Bottom)),
+        no_borders(TableCell::new().width(twu(w2), WidthType::Dxa).add_paragraph(prop_field(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)), prop, &dash(v), |r: Run| r.size(20).color(&k.navy).italic()))).set_border(line(P::Bottom)),
     ]);
     let cls = s("classification");
     let pill = match cls.as_str() { "C1" => "16A34A", "C3" => "EA580C", "C4" => "B91C1C", _ => "2563EB" };
     let span = |p: Paragraph| TableRow::new(vec![no_borders(TableCell::new().grid_span(2).width(twu(w1 + w2), WidthType::Dxa).add_paragraph(p))]);
     let rows = vec![
-        row(&k.text("l_author"), s("last_author")),
-        row(&k.text("l_valid"), s("valideur")),
-        row(&k.text("l_created"), s("created")),
-        row(&k.text("l_updated"), s("updated")),
-        row(&k.text("l_version"), if s("version").is_empty() { String::new() } else { format!("V{}", s("version")) }),
+        row(&k.text("l_author"), s("last_author"), "SD_LastAuthor"),
+        row(&k.text("l_valid"), s("valideur"), "SD_Valideur"),
+        row(&k.text("l_created"), s("created"), "SD_Created"),
+        row(&k.text("l_updated"), s("updated"), "SD_Updated"),
+        row(&k.text("l_version"), if s("version").is_empty() { String::new() } else { format!("V{}", s("version")) }, "SD_VersionV"),
         span(Paragraph::new().line_spacing(LineSpacing::new().before(240).after(0)).add_run(run(&format!("{}   ", k.text("l_class")), 20, "64748B"))
             .add_run(run(&format!(" {cls} "), 18, "FFFFFF").bold().shading(Shading::new().fill(pill)))
             .add_run(run(&format!("   {}", s("classification_label").split_once(" - ").map(|x| x.1.to_string()).unwrap_or_default()), 20, "64748B"))),
@@ -555,6 +570,13 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
     if kind == "dossier" {
         let b = brk();
         return doc.add_paragraph(num.heading(base.max(1), title, k, b));
+    }
+    // Document Word d'un projet exporté avec son dossier : un renvoi vers le fichier
+    if kind == "fichier" && blocks(p).is_empty() {
+        let b = brk();
+        doc = doc.add_paragraph(num.heading(base.max(1), title, k, b));
+        let name = p["content"]["file"]["name"].as_str().unwrap_or("");
+        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(format!("Document joint : {name}")).italic().color("64748B")));
     }
     let bl = blocks(p);
     let starts_with_heading = bl.first().is_some_and(|b| b["type"] == "heading");
@@ -765,6 +787,11 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
         .footer(footer_cdc(c, &k, &d))
         .first_header(Header::new().add_paragraph(Paragraph::new()))
         .first_footer(Footer::new().add_paragraph(Paragraph::new()));
+    let now: String = c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')", [], |r| r.get(0))?;
+    doc = doc.created_at(&now).updated_at(&now);
+    for (name, value) in crate::fichiers::doc_props(&d) { doc = doc.custom_property(name, value); }
+    doc = doc.custom_property("SD_Created", if d["created"].as_str().unwrap_or("").is_empty() { "—".to_string() } else { d["created"].as_str().unwrap_or("").to_string() });
+    if let Some(id) = page { doc = doc.custom_property("SD_PageId", id.to_string()); }
     doc = cover(c, doc, &k, &d);
     // 1. Historique
     let mut num = Num { n1: 0, n2: 0 };
@@ -813,8 +840,14 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
     }
     let mut buf = std::io::Cursor::new(Vec::new());
     doc.build().pack(&mut buf).map_err(|e| AppError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(buf.into_inner())
+    // docx-rs échappe deux fois le texte du sommaire pré-calculé (« d&amp;apos;acceptation »)
+    let data = buf.into_inner();
+    Ok(crate::fichiers::rewrite_docx(&data, |name, xml| (name == "word/document.xml" && (xml.contains("&amp;apos;") || xml.contains("&amp;quot;")))
+        .then(|| xml.replace("&amp;apos;", "&apos;").replace("&amp;quot;", "&quot;"))).unwrap_or(data))
 }
+
+/// Document Word à la charte d'une page (création d'un document de projet).
+pub fn build_docx_page(c: &Connection, id: i64) -> R<Vec<u8>> { build_docx(c, Some(id), None) }
 
 // ---------- Excel ----------
 
@@ -1133,6 +1166,80 @@ async fn export_space(State(s): State<AppState>, Path((id, fmt)): Path<(i64, Str
         ("xlsx", Some(d)) => Ok(file_response(d, XLSX, &format!("{name}.xlsx"))),
         _ => Ok(file_response(render_pdf(s.port, &format!("/space/{id}")).await?, "application/pdf", &format!("{name}.pdf"))),
     }
+}
+
+/// Fichier exporté : nom (sans extension) et contenu.
+async fn export_bytes(s: &AppState, scope: &str, id: i64, fmt: &str) -> R<(String, Vec<u8>)> {
+    let (name, data) = {
+        let c = s.db.lock().unwrap();
+        let (name, page, space) = match scope {
+            "page" => (page_row(&c, id)?.ok_or_else(not_found)?["title"].as_str().unwrap_or("page").to_string(), Some(id), None),
+            "space" => (c.query_row("SELECT name FROM spaces WHERE id=?1", [id], |r| r.get::<_, String>(0)).map_err(|_| not_found())?, None, Some(id)),
+            _ => return Err(bad("Portée inconnue")),
+        };
+        let data = match fmt {
+            "docx" => Some(build_docx(&c, page, space)?),
+            "xlsx" => {
+                let pages = match page {
+                    Some(pid) => { let p = page_row(&c, pid)?.ok_or_else(not_found)?; if p["kind"] == "dossier" { folder_pages(&c, p)? } else { vec![ExportPage { page: p, depth: 0 }] } }
+                    None => space_pages(&c, id)?,
+                };
+                Some(build_xlsx(&c, &pages)?)
+            }
+            "pdf" => None,
+            _ => return Err(bad("Format inconnu")),
+        };
+        (name, data)
+    };
+    let data = match data { Some(d) => d, None => render_pdf(s.port, &format!("/{scope}/{id}")).await? };
+    Ok((name, data))
+}
+
+/// Dossier OneDrive proposé pour l'export (celui du dossier de la page, ou la racine du projet).
+async fn export_target(State(s): State<AppState>, Path((scope, id)): Path<(String, i64)>) -> R<Json<serde_json::Value>> {
+    let c = s.db.lock().unwrap();
+    let dir = if scope == "page" { crate::fichiers::export_dir(&c, Some(id), None) } else { crate::fichiers::export_dir(&c, None, Some(id)) };
+    let space = if scope == "page" { c.query_row("SELECT COALESCE(space_id,0) FROM pages WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) } else { id };
+    let root = crate::fichiers::space_root(&c, space);
+    Ok(Json(serde_json::json!({
+        "dir": dir.as_ref().map(|d| d.to_string_lossy()),
+        "rel": match (&root, &dir) { (Some(r), Some(d)) => d.strip_prefix(r).ok().map(|x| x.to_string_lossy().replace('\\', "/")), _ => None },
+        "root_ok": root.as_ref().is_some_and(|r| r.is_dir()),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct SaveIn {
+    /// Dossier choisi ; vide = dossier OneDrive de la page / du projet
+    #[serde(default)]
+    dir: String,
+}
+
+/// Enregistre l'export directement dans un dossier (OneDrive du projet ou dossier local).
+async fn export_save(State(s): State<AppState>, Path((scope, id, fmt)): Path<(String, i64, String)>, Json(b): Json<SaveIn>) -> R<Json<serde_json::Value>> {
+    let dir = if b.dir.trim().is_empty() {
+        let c = s.db.lock().unwrap();
+        if scope == "page" { crate::fichiers::export_dir(&c, Some(id), None) } else { crate::fichiers::export_dir(&c, None, Some(id)) }
+            .ok_or_else(|| bad("Pas de dossier OneDrive défini pour cet élément"))?
+    } else { std::path::PathBuf::from(b.dir.trim()) };
+    std::fs::create_dir_all(&dir).map_err(|e| bad(format!("Dossier {} inaccessible : {e}", dir.display())))?;
+    let (name, data) = export_bytes(&s, &scope, id, &fmt).await?;
+    let base = crate::fichiers::safe_name(&name);
+    // Un document de projet suivi par SilverDoc n'est jamais écrasé par un export
+    let tracked = |p: &std::path::Path| -> bool {
+        let c = s.db.lock().unwrap();
+        let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE kind='fichier'").and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+        ids.into_iter().any(|i| crate::fichiers::file_path(&c, i).as_deref() == Some(p))
+    };
+    let mut path = dir.join(format!("{base}.{fmt}"));
+    let mut n = 2;
+    while path.exists() && (tracked(&path) || crate::fichiers::locked_by(&path).is_some()) {
+        path = dir.join(format!("{base} - export {n}.{fmt}"));
+        n += 1;
+    }
+    std::fs::write(&path, data).map_err(|e| bad(format!("Écriture de {} impossible : {e}", path.display())))?;
+    crate::fichiers::ignore_written(&s.db.lock().unwrap(), &path);
+    Ok(Json(serde_json::json!({"path": path.to_string_lossy()})))
 }
 
 async fn export_db(State(s): State<AppState>, Path(id): Path<i64>) -> R<Response> {

@@ -94,9 +94,9 @@ struct SpaceIn {
 fn clean_meta(m: &Option<Value>) -> Option<String> {
     let m = m.as_ref()?.as_object()?;
     let mut out = serde_json::Map::new();
-    for k in ["type", "site", "nature", "destination", "type_doc", "valideur", "classification", "version"] {
+    for k in ["type", "site", "nature", "destination", "type_doc", "valideur", "classification", "version", "root", "url"] {
         if let Some(v) = m.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
-            out.insert(k.into(), json!(v.chars().take(120).collect::<String>()));
+            out.insert(k.into(), json!(v.chars().take(if k == "root" || k == "url" { 600 } else { 120 }).collect::<String>()));
         }
     }
     Some(Value::Object(out).to_string())
@@ -115,16 +115,21 @@ async fn create_space(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
     if b.process_tree {
         crate::doc::create_process_tree(&c, id, &user_of(&headers))?;
     }
-    Ok(Json(json!({"id": id})))
+    // Projet sur OneDrive : les dossiers sont créés tout de suite dans le dossier Teams
+    let disk = crate::fichiers::sync_dirs(&c, id).err();
+    Ok(Json(json!({"id": id, "disk": disk})))
 }
 
 async fn update_space(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<SpaceIn>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
+    let old_root = crate::fichiers::space_root(&c, id);
     c.execute(
         "UPDATE spaces SET name=?1, description=?2, color=COALESCE(?3, color), meta=COALESCE(?5, meta) WHERE id=?4",
         params![b.name.trim(), b.description, b.color, id, clean_meta(&b.meta)],
     )?;
-    Ok(Json(json!({"ok": true})))
+    let root = crate::fichiers::space_root(&c, id);
+    let disk = if root.is_some() && root != old_root { crate::fichiers::sync_dirs(&c, id).err() } else { None };
+    Ok(Json(json!({"ok": true, "disk": disk})))
 }
 
 async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -140,7 +145,8 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
         "SELECT id, parent_id, title, kind, code,
                 CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.color') END,
                 CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.icon') END,
-                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.processus') END
+                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.processus') END,
+                CASE WHEN kind='fichier' AND json_valid(content) THEN json_extract(content, '$.file.name') END
          FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title",
     )?;
     let rows: Vec<Value> = st
@@ -149,9 +155,22 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
             if let Some(col) = r.get::<_, Option<String>>(5)? { v["color"] = json!(col); }
             if let Some(ic) = r.get::<_, Option<String>>(6)? { v["icon"] = json!(ic); }
             if let Some(pr) = r.get::<_, Option<String>>(7)?.filter(|x| !x.is_empty()) { v["processus"] = json!(pr); }
+            if let Some(f) = r.get::<_, Option<String>>(8)? { v["file"] = json!(f); }
             Ok(v)
         })?
         .collect::<Result<_, _>>()?;
+    // Emplacement OneDrive des dossiers (espaces projet)
+    let mut rows = rows;
+    if let Some(root) = crate::fichiers::space_root(&c, id) {
+        for v in rows.iter_mut().filter(|v| v["kind"] == "dossier") {
+            let pid = v["id"].as_i64().unwrap_or(0);
+            match crate::fichiers::folder_dir(&c, pid) {
+                Some(d) => { v["disk"] = json!(d.strip_prefix(&root).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| d.to_string_lossy().to_string())); }
+                None => { v["disk"] = json!(null); }
+            }
+            v["disk_setting"] = json!(c.query_row("SELECT COALESCE(json_extract(content, '$.folder.path'), '') FROM pages WHERE id=?1", [pid], |r| r.get::<_, String>(0)).unwrap_or_default());
+        }
+    }
     Ok(Json(json!(rows)))
 }
 
@@ -412,7 +431,8 @@ async fn create_page(State(s): State<AppState>, headers: HeaderMap, Json(mut b):
         return Err(bad("Espace obligatoire"));
     }
     let id = insert_page(&c, &b)?;
-    Ok(Json(json!({"id": id})))
+    let disk = if b.kind.as_deref() == Some("dossier") { crate::fichiers::ensure_dir(&c, id).err() } else { None };
+    Ok(Json(json!({"id": id, "disk": disk})))
 }
 
 pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
@@ -446,8 +466,10 @@ pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
 async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(mut b): Json<PageIn>) -> R<Json<Value>> {
     b.author = user_of(&headers);
     let c = s.db.lock().unwrap();
+    let before = crate::fichiers::before_change(&c, id);
     write_page(&c, id, &b)?;
-    Ok(Json(json!({"ok": true})))
+    let disk = crate::fichiers::after_change(&c, id, before);
+    Ok(Json(json!({"ok": true, "disk": disk})))
 }
 
 async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -480,6 +502,7 @@ async fn move_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
         }
         cur = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [p], |r| r.get(0)).optional()?.flatten();
     }
+    let before = crate::fichiers::before_change(&c, id);
     let mut st = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND parent_id IS ?2 AND id<>?3 AND is_template=0 ORDER BY position, title")?;
     let mut siblings: Vec<i64> = st.query_map(params![b.space_id, b.parent_id, id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     siblings.insert(b.position.min(siblings.len()), id);
@@ -492,7 +515,8 @@ async fn move_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
     for (i, sid) in siblings.iter().enumerate() {
         c.execute("UPDATE pages SET position=?1 WHERE id=?2", params![i as i64, sid])?;
     }
-    Ok(Json(json!({"ok": true})))
+    let disk = crate::fichiers::after_change(&c, id, before);
+    Ok(Json(json!({"ok": true, "disk": disk})))
 }
 
 async fn list_revisions(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -683,6 +707,7 @@ pub fn page_plain_text(content: &Value) -> String {
             }
         }
     }
+    if let Some(t) = content["file"]["text"].as_str() { out.push_str(t); }
     out.replace('\n', " ")
 }
 

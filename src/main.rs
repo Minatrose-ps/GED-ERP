@@ -7,6 +7,7 @@ mod cartouche;
 mod db;
 mod doc;
 mod export;
+mod fichiers;
 mod import_pages;
 mod md;
 mod refs;
@@ -92,6 +93,7 @@ pub fn app(state: api::AppState) -> Router {
         .merge(export::routes())
         .merge(cartouche::routes())
         .merge(doc::routes())
+        .merge(fichiers::routes())
         .merge(update::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
@@ -200,7 +202,7 @@ fn open_window(url: &str) {
 }
 
 /// Ouvre une adresse ou un fichier avec l'application par défaut du système.
-fn open_path(target: &str) {
+pub fn open_path(target: &str) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

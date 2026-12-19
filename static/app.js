@@ -1,6 +1,6 @@
 // Application : navigation, arborescence, recherche, pages, templates, import.
 import { fold, highlightText } from "./util.js";
-import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage } from "./util.js";
+import { KINDS, SHORT, KIND_COLORS, api, esc, h, $, $$, toast, modal, confirmBox, exportDoc, download, fileDrop, currentUser, setCurrentUser, frDate, uploadImage, openOnPc, pickFolder, savedToast } from "./util.js";
 import { renderPage } from "./viewer.js";
 import { ICONS, ICON_CATS, iconById, iconSvg } from "./diagram-icons.js";
 import { openEditor } from "./editor.js";
@@ -62,7 +62,7 @@ function renderTree() {
       const open = filter || !state.collapsed.has(p.id);
       if (p.kind === "dossier") { frag.appendChild(folderItem(p, kids, open)); if (kids.length && open) { const c = h(`<div class="tree-children"></div>`); c.appendChild(build(p.id)); frag.appendChild(c); } continue; }
       const it = h(`<div class="tree-item ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="${esc(KINDS[p.kind] || "")}${p.code ? " " + esc(p.code) : ""}">
-        <span class="tw">${kids.length ? (open ? "▼" : "▶") : ""}</span><span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>
+        <span class="tw">${kids.length ? (open ? "▼" : "▶") : ""}</span>${p.kind === "fichier" ? `<span class="wbadge ${fileExt(p) }">${esc(fileExt(p).toUpperCase().slice(0, 1) || "F")}</span>` : `<span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>`}
         <span class="t ${p.code && mp.code === "below" ? "two" : ""}"><span class="tt">${esc(p.title)}</span>${p.code && mp.code === "below" ? `<small class="code mono">${esc(p.code)}</small>` : ""}</span>${p.code && mp.code === "side" ? `<small class="code mono">${esc(p.code)}</small>` : ""}
         <button class="btn sm ghost add" title="Ajouter une sous-page">+</button></div>`);
       $(".tw", it).onclick = (e) => { e.stopPropagation(); state.collapsed.has(p.id) ? state.collapsed.delete(p.id) : state.collapsed.add(p.id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
@@ -79,6 +79,12 @@ function renderTree() {
   tree.appendChild(build(0));
   if (!state.tree.length) tree.innerHTML = `<p class="empty-hint" style="padding:10px">Aucune page. Créez-en une avec « + Page » ou importez un fichier Copilot.</p>`;
 }
+
+/** Extension du fichier d'une page « fichier » (docx, xlsx, pdf…), d'après l'arbre. */
+function fileExt(p) { return String(p.file || "docx").split(".").pop().toLowerCase().replace(/^doc[xm]?$/, "w").replace(/^xls[xm]?$/, "x").replace(/^ppt[xm]?$/, "p"); }
+const spaceOf = (id = state.space) => state.spaces.find((s) => s.id === id);
+const isProjectOnDisk = (id = state.space) => !!spaceOf(id)?.meta?.root;
+const showDisk = (r) => { if (r && r.disk) toast(r.disk, true); return r; };
 
 // ---------- Dossiers de rangement (libellés du menu, pas des pages) ----------
 const countIn = (id) => state.tree.filter((x) => x.parent_id === id).reduce((n, x) => n + (x.kind === "dossier" ? countIn(x.id) : 1 + countIn(x.id)), 0);
@@ -107,6 +113,10 @@ function folderDialog({ p = null, parent_id = null } = {}) {
       <div class="fo-prev"><span>Aperçu dans le menu :</span><div class="tree-item folder" data-prev></div></div>
       <label class="lbl">Processus projet <small style="font-weight:400;color:var(--muted)">(case active du cartouche des exports pour les pages rangées dedans)</small></label>
       <div class="fo-procs"><button class="fo-proc" data-proc="">Aucun</button>${PROCS.map(([k, l, c]) => `<button class="fo-proc" data-proc="${k}" style="--pc:${c}">${l}</button>`).join("")}</div>
+      ${p && isProjectOnDisk() ? `<label class="lbl">Emplacement sur OneDrive / Teams</label>
+        <div class="row"><select class="input" data-dm style="width:auto"><option value="auto">Sous-dossier du parent (automatique)</option><option value="nom">Nom de dossier différent du titre</option><option value="abs">Autre dossier (chemin complet)</option><option value="none">Pas de dossier sur OneDrive</option></select>
+        <input class="input grow" data-dp placeholder="Nom ou chemin du dossier"><button class="btn" data-dpick>Parcourir…</button></div>
+        <small class="disk-cur">Actuellement : <span class="mono">${esc(p.disk ?? "aucun dossier sur disque")}</span></small>` : ""}
       <label class="lbl">Couleur</label><div class="fo-colors">${FOLDER_COLORS.map((c) => `<button class="fo-col" data-col="${c}" style="background:${c}" title="${c}"></button>`).join("")}<label class="fo-custom" title="Autre couleur"><input type="color" data-cc value="${color}"> Autre…</label></div>
       <label class="lbl">Icône</label><input class="input" data-q placeholder="🔍 Rechercher une icône (achat, stock, étiquette, batch…)" style="margin-bottom:8px">
       <div class="fo-icons"><div class="fo-cat"><h5>Dossier</h5><div class="fo-grid">${tile("", "Dossier (par défaut)")}</div></div>
@@ -114,6 +124,15 @@ function folderDialog({ p = null, parent_id = null } = {}) {
     footer: `<button class="btn" data-reset>Couleur et icône par défaut</button><button class="btn primary" data-ok>${p ? "Enregistrer" : "Créer le dossier"}</button>`,
   });
   const nameInp = $("[data-t]", m.el);
+  const dm = $("[data-dm]", m.el), dp = $("[data-dp]", m.el);
+  if (dm) {
+    const cur = p.disk_setting || "";
+    dm.value = cur === "-" ? "none" : !cur ? "auto" : /^([a-z]:[\\/]|\\\\|\/)/i.test(cur) ? "abs" : "nom";
+    dp.value = cur === "-" ? "" : cur;
+    const syncDm = () => { dp.style.display = $("[data-dpick]", m.el).style.display = dm.value === "auto" || dm.value === "none" ? "none" : ""; };
+    dm.onchange = syncDm; syncDm();
+    $("[data-dpick]", m.el).onclick = async () => { const d = await pickFolder(spaceOf()?.meta?.root || "", "Dossier OneDrive de ce dossier SilverDoc"); if (d) { dm.value = "abs"; dp.value = d; syncDm(); } };
+  }
   const paint = () => {
     const title = p ? p.title : nameInp.value.trim() || "Nouveau dossier";
     $("[data-prev]", m.el).style.setProperty("--fc", color);
@@ -134,13 +153,18 @@ function folderDialog({ p = null, parent_id = null } = {}) {
     const look = { color, ...(icon ? { icon } : {}), ...(proc ? { processus: proc } : {}) };
     if (p) {
       const full = await api(`/api/pages/${p.id}`);
-      await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content: { ...(full.content || {}), folder: look }, module: full.module || "" } });
-      m.close(); await loadTree(); if (state.pageId === p.id) route();
+      const folder = { ...look };
+      // L'emplacement disque est gardé (ou modifié dans cette fenêtre)
+      const old = full.content?.folder?.path;
+      if (dm) { const v = dp.value.trim(); folder.path = dm.value === "none" ? "-" : dm.value === "auto" ? "" : v; if ((dm.value === "nom" || dm.value === "abs") && !v) return toast("Indiquez le nom ou le chemin du dossier", true); }
+      else if (old) folder.path = old;
+      const r = await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: full.title, kind: "dossier", code: "", summary: full.summary || "", content: { ...(full.content || {}), folder }, module: full.module || "" } });
+      showDisk(r); m.close(); await loadTree(); if (state.pageId === p.id) route();
       return;
     }
     const t = nameInp.value.trim(); if (!t) { nameInp.focus(); return toast("Nom obligatoire", true); }
     const pid = +$("[data-p]", m.el).value || null;
-    await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] }, folder: look } } });
+    showDisk(await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] }, folder: look } } }));
     if (pid) state.collapsed.delete(pid);
     localStorage.setItem("collapsed", JSON.stringify([...state.collapsed]));
     m.close(); await loadTree(); toast(`Dossier « ${t} » créé : glissez-y vos pages`);
@@ -170,6 +194,7 @@ function folderItem(p, kids, open) {
 function folderMenu(p, anchor, ev) {
   document.querySelector(".ctx-menu")?.remove();
   const m = h(`<div class="ctx-menu">
+    ${isProjectOnDisk() ? `<button data-a="doc">📄 Nouveau document Word ici</button><button data-a="disk">📂 Ouvrir dans l'Explorateur</button><hr>` : ""}
     <button data-a="page">＋ Nouvelle page dans ce dossier</button><button data-a="sub">📁 Nouveau sous-dossier</button>
     <button data-a="ren">✎ Renommer</button><button data-a="look">🎨 Couleur et icône</button><button data-a="open">📄 Voir le contenu / exporter</button>
     <hr><button data-a="del" class="danger">🗑 Supprimer le dossier</button></div>`);
@@ -183,7 +208,9 @@ function folderMenu(p, anchor, ev) {
   m.onclick = async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
     close();
-    if (a === "page") newPageDialog({ parent_id: p.id });
+    if (a === "doc") newDocDialog({ parent_id: p.id });
+    else if (a === "disk") openOnPc({ page: p.id });
+    else if (a === "page") newPageDialog({ parent_id: p.id, classic: true });
     else if (a === "sub") newFolderDialog(p.id);
     else if (a === "ren") renameFolder(p);
     else if (a === "look") customizeFolder(p);
@@ -197,7 +224,7 @@ async function renameFolder(p) {
   const ok = async () => {
     const t = inp.value.trim(); if (!t) return;
     const full = await api(`/api/pages/${p.id}`);
-    await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: t, kind: "dossier", code: "", summary: full.summary || "", content: full.content, module: full.module || "" } });
+    showDisk(await api(`/api/pages/${p.id}`, { method: "PUT", json: { title: t, kind: "dossier", code: "", summary: full.summary || "", content: full.content, module: full.module || "" } }));
     m.close(); await loadTree(); if (state.pageId === p.id) route();
   };
   $("[data-ok]", m.el).onclick = ok;
@@ -205,7 +232,7 @@ async function renameFolder(p) {
 }
 async function deleteFolder(p) {
   const n = countIn(p.id);
-  if (!(await confirmBox(`Supprimer le dossier « ${p.title} » ?${n ? ` Les ${n} page(s) rangée(s) dedans ne sont pas supprimées : elles remontent d'un niveau.` : ""}`, "Supprimer le dossier"))) return;
+  if (!(await confirmBox(`Supprimer le dossier « ${p.title} » ?${n ? ` Les ${n} page(s) rangée(s) dedans ne sont pas supprimées : elles remontent d'un niveau.` : ""}${isProjectOnDisk() ? " Le dossier sur OneDrive n'est pas supprimé." : ""}`, "Supprimer le dossier"))) return;
   await api(`/api/pages/${p.id}`, { method: "DELETE" }); await loadTree();
   if (state.pageId === p.id) location.hash = p.parent_id ? `#/page/${p.parent_id}` : `#/space/${state.space}`;
 }
@@ -214,12 +241,13 @@ async function viewFolder(page) {
   const tp = state.tree.find((x) => x.id === page.id) || page;
   main.innerHTML = `<div class="wrap"><div class="doc folder-view">${crumbsHtml(page)}
     <div class="page-head"><h1 style="color:${folderColor(tp)}">${folderIcon(tp, true, 34)} ${esc(page.title)}</h1><div class="meta"><span class="kind k-dossier" style="background:${folderColor(tp)}">Dossier</span><span class="stamp">${countIn(page.id)} page(s) rangée(s)</span></div>
-    <div class="page-actions"><button class="btn primary" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button><button class="btn" data-a="look">🎨 Couleur et icône</button>
+    ${isProjectOnDisk() ? `<div class="disk-line">📁 OneDrive : <span class="mono">${esc(tp.disk ?? "pas de dossier sur disque")}</span></div>` : ""}
+    <div class="page-actions">${isProjectOnDisk() ? `<button class="btn primary" data-a="doc">📄 Nouveau document</button><button class="btn" data-a="disk">📂 Ouvrir le dossier</button>` : ""}<button class="btn ${isProjectOnDisk() ? "" : "primary"}" data-a="page">＋ Page ici</button><button class="btn" data-a="sub">📁 Sous-dossier</button><button class="btn" data-a="ren">✎ Renommer</button><button class="btn" data-a="look">🎨 Couleur et icône</button>
       <button class="btn" data-x="docx" title="Le dossier et toutes ses pages">⬇ Word</button><button class="btn" data-x="pdf">⬇ PDF</button><button class="btn" data-x="xlsx">⬇ Excel</button>
       <button class="btn ghost danger" data-a="del">🗑 Supprimer le dossier</button></div><div data-strip></div></div>
     ${kids.length ? `<div class="folder-list">${kids.map((k) => `<a class="folder-row" href="#/page/${k.id}">${k.kind === "dossier" ? `<span class="fico">${folderIcon(k)}</span>` : `<span class="kdot" style="background:${KIND_COLORS[k.kind] || "#94a3b8"}"></span>`}<b>${esc(k.title)}</b>${k.code ? `<span class="mono">${esc(k.code)}</span>` : ""}<span class="kind k-${esc(k.kind)}">${esc(k.kind === "dossier" ? `Dossier · ${countIn(k.id)}` : KINDS[k.kind] || k.kind)}</span></a>`).join("")}</div>`
       : `<p class="empty-hint">Dossier vide. Glissez des pages dessus dans le menu, ou créez-en une avec « ＋ Page ici ».</p>`}</div></div>`;
-  const act = { page: () => newPageDialog({ parent_id: page.id }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), look: () => customizeFolder(tp), del: () => deleteFolder(page) };
+  const act = { doc: () => newDocDialog({ parent_id: page.id }), disk: () => openOnPc({ page: page.id }), page: () => newPageDialog({ parent_id: page.id, classic: true }), sub: () => newFolderDialog(page.id), ren: () => renameFolder(page), look: () => customizeFolder(tp), del: () => deleteFolder(page) };
   $$("[data-a]", main).forEach((b) => (b.onclick = act[b.dataset.a]));
   $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("page", page.id, b.dataset.x)));
   docStrip(page, $("[data-strip]", main));
@@ -265,7 +293,7 @@ function dragAndDrop(el, p) {
     const siblings = state.tree.filter((x) => (x.parent_id ?? null) === (p.parent_id ?? null) && x.id !== dragId);
     const body = mode === "inside" ? { space_id: state.space, parent_id: p.id, position: 9999 }
       : { space_id: state.space, parent_id: p.parent_id ?? null, position: siblings.findIndex((x) => x.id === p.id) + (mode === "after" ? 1 : 0) };
-    try { await api(`/api/pages/${dragId}/move`, { method: "POST", json: body }); if (mode === "inside") state.collapsed.delete(p.id); await loadTree(); }
+    try { showDisk(await api(`/api/pages/${dragId}/move`, { method: "POST", json: body })); if (mode === "inside") state.collapsed.delete(p.id); await loadTree(); }
     catch (err) { toast(err.message, true); }
     dragId = null;
   });
@@ -288,25 +316,35 @@ function spaceDialog() {
           <div class="grow"><label class="lbl">Site (cartouche)</label><input class="input" data-site value="${esc(meta.site || "")}" placeholder="ex. DCI / BRI"></div>
           <div class="grow"><label class="lbl">Nature</label><input class="input" data-nat value="${esc(meta.nature || "")}" placeholder="Silver"></div>
           <div class="grow"><label class="lbl">Destination</label><input class="input" data-dest value="${esc(meta.destination || "")}" placeholder="${meta.type === "projet" ? "Gestion de projet" : "Documentation Silver"}"></div></div>
+        ${rootField("cur", meta.root || "", meta.url || "")}
         <div class="row" style="margin-top:10px"><button class="btn primary" data-ren>Enregistrer</button><button class="btn" data-tree title="Ajoute les dossiers Lancement, Suivi, Exécution, Surveillance et leurs sous-processus (les dossiers existants sont gardés)">🗂 Ajouter l'arborescence du processus</button><span class="grow"></span><button class="btn danger" data-del>Supprimer l'espace</button></div></div>` : ""}
       <div class="sp-box"><label class="lbl">Nouvel espace</label>
         <div class="row"><input class="input grow" data-new placeholder="Nom (ex. Migration ERP CYCLING)">
           <select class="input" data-nty style="width:auto"><option value="projet">Projet (arborescence du processus)</option><option value="doc">Documentation Silver</option></select></div>
-        <div class="row" style="margin-top:8px"><input class="input" data-nsite placeholder="Site (ex. DCI / BRI)"><input class="input" data-nnat placeholder="Nature (Silver)"><button class="btn primary" data-add>Créer</button></div></div>`,
+        <div class="row" style="margin-top:8px"><input class="input" data-nsite placeholder="Site (ex. DCI / BRI)"><input class="input" data-nnat placeholder="Nature (Silver)"></div>
+        <div data-nroot>${rootField("new", "", "")}</div>
+        <div class="row" style="margin-top:8px"><span class="grow"></span><button class="btn primary" data-add>Créer</button></div></div>`,
   });
+  wireRootField(m.el, "cur"); wireRootField(m.el, "new");
+  $("[data-nty]", m.el).onchange = () => ($("[data-nroot]", m.el).style.display = $("[data-nty]", m.el).value === "projet" ? "" : "none");
   $("[data-add]", m.el).onclick = async () => {
     const name = $("[data-new]", m.el).value.trim(); if (!name) return $("[data-new]", m.el).focus();
     const type = $("[data-nty]", m.el).value;
-    const r = await api("/api/spaces", { method: "POST", json: { name, color: type === "projet" ? "#00863d" : "#2563eb", meta: { type, site: $("[data-nsite]", m.el).value, nature: $("[data-nnat]", m.el).value }, process_tree: type === "projet" } });
+    const root = type === "projet" ? rootValue(m.el, "new") : {};
+    const r = await api("/api/spaces", { method: "POST", json: { name, color: type === "projet" ? "#00863d" : "#2563eb", meta: { type, site: $("[data-nsite]", m.el).value, nature: $("[data-nnat]", m.el).value, ...root }, process_tree: type === "projet" } });
     state.space = r.id; localStorage.setItem("space", r.id); m.close(); await loadSpaces(); await loadTree(); location.hash = `#/space/${r.id}`;
-    if (type === "projet") toast("Projet créé avec l'arborescence du processus");
+    if (r.disk) toast(r.disk, true);
+    else if (type === "projet") toast(root.root ? "Projet créé : l'arborescence du processus est aussi créée dans le dossier Teams" : "Projet créé avec l'arborescence du processus");
   };
   if (sp) {
-    const metaNow = () => ({ ...meta, type: $("[data-ty]", m.el).value, site: $("[data-site]", m.el).value, nature: $("[data-nat]", m.el).value, destination: $("[data-dest]", m.el).value });
-    $("[data-ren]", m.el).onclick = async () => { await api(`/api/spaces/${sp.id}`, { method: "PUT", json: { name: $("[data-n]", m.el).value, description: sp.description, color: $("[data-c]", m.el).value, meta: metaNow() } }); m.close(); await loadSpaces(); toast("Espace enregistré"); };
+    const metaNow = () => ({ ...meta, type: $("[data-ty]", m.el).value, site: $("[data-site]", m.el).value, nature: $("[data-nat]", m.el).value, destination: $("[data-dest]", m.el).value, root: "", url: "", ...rootValue(m.el, "cur") });
+    $("[data-ren]", m.el).onclick = async () => {
+      const r = await api(`/api/spaces/${sp.id}`, { method: "PUT", json: { name: $("[data-n]", m.el).value, description: sp.description, color: $("[data-c]", m.el).value, meta: metaNow() } });
+      m.close(); await loadSpaces(); await loadTree(); toast(r.disk || "Espace enregistré", !!r.disk); route();
+    };
     $("[data-tree]", m.el).onclick = async () => {
       const r = await api(`/api/spaces/${sp.id}/process-tree`, { method: "POST" });
-      await loadTree(); toast(r.created ? `${r.created} dossier(s) du processus ajoutés` : "L'arborescence du processus est déjà complète");
+      await loadTree(); toast(r.disk || (r.created ? `${r.created} dossier(s) du processus ajoutés` : "L'arborescence du processus est déjà complète"), !!r.disk);
     };
     $("[data-del]", m.el).onclick = async () => {
       if (!(await confirmBox(`Supprimer l'espace « ${sp.name} » et toutes ses pages (${sp.pages}) ?`, "Supprimer"))) return;
@@ -315,17 +353,48 @@ function spaceDialog() {
   }
 }
 
+/** Champ « Dossier OneDrive / Teams du projet » : bibliothèques synchronisées détectées, Parcourir…, chemin. */
+function rootField(key, root, url) {
+  return `<div class="root-field" data-rf="${key}"><label class="lbl">Dossier OneDrive / Teams du projet <small style="font-weight:400;color:var(--muted)">(documents Word et dossiers créés dedans ; vide = tout reste dans SilverDoc)</small></label>
+    <div class="row"><input class="input grow mono" data-root value="${esc(root)}" placeholder="ex. C:\\Users\\vous\\Hutchinson\\Migration CYCLING - Documents"><button class="btn" data-pick>Parcourir…</button><button class="btn" data-libs title="Équipes Teams synchronisées sur ce PC">☁ Équipes synchronisées</button></div>
+    <input type="hidden" data-url value="${esc(url)}"><div class="libs hidden" data-liblist></div></div>`;
+}
+function wireRootField(root, key) {
+  const box = $(`[data-rf="${key}"]`, root); if (!box) return;
+  const inp = $("[data-root]", box), url = $("[data-url]", box), list = $("[data-liblist]", box);
+  inp.oninput = () => (url.value = "");
+  $("[data-pick]", box).onclick = async () => { const d = await pickFolder(inp.value, "Dossier Teams / OneDrive du projet"); if (d) { inp.value = d; url.value = ""; } };
+  $("[data-libs]", box).onclick = async () => {
+    list.classList.remove("hidden"); list.innerHTML = `<p class="empty-hint">Recherche des équipes synchronisées…</p>`;
+    const libs = await api("/api/fs/onedrive").catch(() => []);
+    if (!libs.length) { list.innerHTML = `<p class="empty-hint">Aucune bibliothèque Teams synchronisée trouvée. Dans Teams, onglet <b>Fichiers</b>, cliquez <b>Synchroniser</b>, puis réessayez (ou utilisez Parcourir…).</p>`; return; }
+    list.innerHTML = libs.map((l, i) => `<button class="lib" data-i="${i}"><b>${esc(l.name)}</b><small class="mono">${esc(l.path)}</small></button>`).join("");
+    $$("[data-i]", list).forEach((b) => (b.onclick = async () => {
+      const l = libs[+b.dataset.i];
+      // Un sous-dossier de l'équipe peut être choisi ensuite avec Parcourir…
+      inp.value = l.path; url.value = l.url || ""; list.classList.add("hidden");
+    }));
+  };
+}
+function rootValue(root, key) {
+  const box = $(`[data-rf="${key}"]`, root); if (!box) return {};
+  const r = $("[data-root]", box).value.trim();
+  return r ? { root: r, url: $("[data-url]", box).value.trim() } : {};
+}
+
 // ---------- Nouvelle page ----------
-async function newPageDialog({ parent_id = null, kind = "", code = "", title = "" } = {}) {
+async function newPageDialog({ parent_id = null, kind = "", code = "", title = "", classic = false } = {}) {
   if (!state.space) return toast("Créez d'abord un espace", true);
+  // Projet sur OneDrive : on crée d'abord un vrai document Word (une page SilverDoc reste possible)
+  if (!classic && !kind && isProjectOnDisk()) return newDocDialog({ parent_id });
   const templates = await api("/api/templates");
   const parents = state.tree.slice().sort((a, b) => (b.kind === "dossier") - (a.kind === "dossier")).map((p) => `<option value="${p.id}" ${p.id === parent_id ? "selected" : ""}>${p.kind === "dossier" ? "📁 " : ""}${esc(p.title)}</option>`).join("");
   const m = modal({
     title: "Nouvelle page",
     body: `<label class="lbl">Titre</label><input class="input" data-t value="${esc(title)}" placeholder="ex. Saisie des commandes">
-      <div class="row"><div class="grow"><label class="lbl">Type</label><select class="input" data-k>${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+      <div class="row"><div class="grow"><label class="lbl">Type</label><select class="input" data-k>${Object.entries(KINDS).filter(([k]) => k !== "fichier").map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
       <div class="grow"><label class="lbl">Code</label><input class="input mono" data-c value="${esc(code)}" placeholder="ex. VTE010"></div></div>
-      <label class="lbl">Sections conseillées</label><select class="input" data-tpl><option value="">Aucune (page libre)</option>${templates.map((t) => `<option value="${t.id}" data-kind="${t.kind}">${esc(t.title)}</option>`).join("")}</select>
+      <label class="lbl">Sections conseillées</label><select class="input" data-tpl><option value="">Aucune (page libre)</option>${templates.filter((t) => t.kind !== "fichier").map((t) => `<option value="${t.id}" data-kind="${t.kind}">${esc(t.title)}</option>`).join("")}</select>
       <label class="lbl">Placer sous</label><select class="input" data-p><option value="">(racine de l'espace)</option>${parents}</select>`,
     footer: `<button class="btn primary" data-ok>Créer</button>`,
   });
@@ -342,6 +411,57 @@ async function newPageDialog({ parent_id = null, kind = "", code = "", title = "
   };
   $("[data-ok]", m.el).onclick = ok;
   $("[data-t]", m.el).onkeydown = (e) => { if (e.key === "Enter") ok(); };
+}
+
+// ---------- Nouveau document Word (projet sur OneDrive) ----------
+const CLASSES = [["C1", "Interne"], ["C2", "Restreint"], ["C3", "Confidentiel"], ["C4", "Secret"]];
+const STATUTS = ["Brouillon", "En relecture", "Validé", "Diffusé", "Obsolète"];
+const todayFr = () => new Date().toLocaleDateString("fr-FR");
+async function newDocDialog({ parent_id = null } = {}) {
+  if (!state.space) return toast("Créez d'abord un espace", true);
+  if (!isProjectOnDisk()) { toast("Définissez d'abord le dossier OneDrive / Teams du projet", true); return spaceDialog(); }
+  const models = await api("/api/files/models");
+  const folders = state.tree.filter((x) => x.kind === "dossier" && x.disk !== null);
+  const path = (f) => { const out = []; let cur = f; while (cur) { out.unshift(cur.title); cur = state.tree.find((x) => x.id === cur.parent_id); } return out.join(" › "); };
+  let sel = models[0] || null;
+  const m = modal({
+    title: "Nouveau document", wide: true,
+    body: `<p style="margin-top:0;color:var(--muted)">Un vrai fichier Word à la charte (couverture, historique, sommaire, cartouche) est créé dans le dossier Teams : toute l'équipe peut le modifier dans Word ou Teams, SilverDoc suit les modifications.</p>
+      <div class="model-grid">${models.map((x, i) => `<button class="model" data-m="${i}"><span class="mi">${iconById(x.icon) ? `<svg viewBox="0 0 24 24" width="26" height="26">${iconSvg(x.icon, 0, 0, 24, "#2b579a", 2)}</svg>` : "📄"}</span><b>${esc(x.title)}</b><small>${esc(x.summary || "")}</small></button>`).join("") || `<p class="empty-hint">Aucun modèle : créez-en dans Templates.</p>`}</div>
+      <div class="row" style="margin-top:12px"><div class="grow"><label class="lbl">Titre du document</label><input class="input" data-t></div>
+        <div class="grow"><label class="lbl">Dossier</label><select class="input" data-p><option value="">(racine du projet)</option>${folders.map((f) => `<option value="${f.id}">${esc(path(f))}</option>`).join("")}</select></div></div>
+      <div class="row"><div><label class="lbl">Classification</label><select class="input" data-cl>${CLASSES.map(([c, l]) => `<option value="${c}" ${c === "C2" ? "selected" : ""}>${c} - ${l}</option>`).join("")}</select></div>
+        <div class="grow"><label class="lbl">Validé par</label><input class="input" data-v placeholder="Nom du valideur"></div>
+        <div><label class="lbl">Statut</label><select class="input" data-st>${STATUTS.slice(0, 4).map((x) => `<option>${x}</option>`).join("")}</select></div></div>
+      <small class="disk-cur" data-where></small>`,
+    footer: `<button class="btn ghost" data-classic>Créer plutôt une page SilverDoc</button><span class="grow"></span><button class="btn primary" data-ok>Créer et ouvrir dans Word</button>`,
+  });
+  const t = $("[data-t]", m.el), pSel = $("[data-p]", m.el);
+  let titleTouched = false;
+  t.oninput = () => (titleTouched = true);
+  const where = () => { const f = state.tree.find((x) => x.id === +pSel.value); $("[data-where]", m.el).innerHTML = `Emplacement : <span class="mono">${esc(f ? f.disk : "racine du projet")}</span>`; };
+  pSel.onchange = where;
+  const pick = (i) => {
+    sel = models[i];
+    $$(".model", m.el).forEach((b) => b.classList.toggle("on", +b.dataset.m === i));
+    if (!titleTouched) t.value = /compte-rendu|ordre du jour/i.test(sel.title) ? `${sel.type_doc || sel.title} du ${todayFr()}` : sel.title === "Document vierge" ? "" : `${sel.title} - ${spaceOf()?.name || ""}`;
+    if (!parent_id && sel.dossier_cible) { const f = folders.find((x) => fold(x.title) === fold(sel.dossier_cible)); if (f) pSel.value = f.id; }
+    if (sel.classification) $("[data-cl]", m.el).value = sel.classification;
+    where();
+  };
+  $$(".model", m.el).forEach((b) => (b.onclick = () => pick(+b.dataset.m)));
+  if (parent_id) pSel.value = parent_id;
+  if (models.length) pick(0); else where();
+  $("[data-classic]", m.el).onclick = () => { m.close(); newPageDialog({ parent_id: +pSel.value || parent_id, classic: true }); };
+  $("[data-ok]", m.el).onclick = async () => {
+    const title = t.value.trim(); if (!title) { t.focus(); return toast("Titre obligatoire", true); }
+    const btn = $("[data-ok]", m.el); btn.disabled = true; btn.textContent = "Création…";
+    try {
+      const r = await api("/api/files/new", { method: "POST", json: { space_id: state.space, parent_id: +pSel.value || null, model_id: sel?.id || null, title, doc: { classification: $("[data-cl]", m.el).value, valideur: $("[data-v]", m.el).value, statut: $("[data-st]", m.el).value } } });
+      m.close(); await loadTree(); location.hash = `#/page/${r.id}`;
+      openOnPc({ page: r.id }); toast("Document créé : ouverture dans Word…");
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "Créer et ouvrir dans Word"; }
+  };
 }
 
 // Clic sur une référence non documentée → proposer la création
@@ -636,11 +756,20 @@ async function viewHome() {
   const recent = state.tree.slice(0, 0);
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Documentation SilverCS</h1><p style="color:var(--muted);font-size:17px;margin:0">Pages fonctionnelles, programmes, variables d'environnement, paramétrage et schéma de la base, au même endroit.</p></div>
     <div class="cards" style="margin-top:20px">
-      ${state.spaces.map((s) => `<a class="card" href="#/space/${s.id}" style="border-top:5px solid ${esc(s.color)};color:inherit;text-decoration:none"><h3>${esc(s.name)}</h3><p>${esc(s.description || "")}</p><small style="color:var(--muted)">${s.pages} page(s)</small></a>`).join("")}
+      ${state.spaces.map((s) => `<a class="card" data-sp="${s.id}" href="#/space/${s.id}" style="border-top:5px solid ${esc(s.color)};color:inherit;text-decoration:none"><h3>${s.meta?.root ? "☁ " : ""}${esc(s.name)}</h3><p>${esc(s.description || (s.meta?.type === "projet" ? `Projet${s.meta.site ? " · " + s.meta.site : ""}` : ""))}</p><small style="color:var(--muted)">${s.pages} élément(s)</small><div class="sp-badges"></div></a>`).join("")}
       <a class="card" href="#/db" style="border-top:5px solid #be185d;color:inherit;text-decoration:none"><h3>🗄️ Bases de données</h3><p>Schéma des tables, relations et chemins de jointure pour Crystal Reports.</p></a>
       <a class="card" href="#/import" style="border-top:5px solid #0f766e;color:inherit;text-decoration:none"><h3>⬆ Import</h3><p>Pages de documentation ou schéma de base de données, à partir d'un fichier produit par Copilot.</p></a>
     </div></div>`;
   void sp; void recent;
+  // Projets sur OneDrive : ce qui demande votre attention
+  if (state.spaces.some((x) => x.meta?.root)) {
+    const ov = await api("/api/files/overview").catch(() => []);
+    for (const o of ov) {
+      const el = $(`[data-sp="${o.space}"] .sp-badges`, main); if (!el) continue;
+      el.innerHTML = [o.root_ok ? "" : `<span class="tag bad">dossier introuvable</span>`, `<span class="tag">${o.docs} document(s)</span>`, o.changed ? `<span class="tag chg">${o.changed} modifié(s)</span>` : "",
+        o.locked ? `<span class="tag lock">${o.locked} ouvert(s)</span>` : "", o.statuts["En relecture"] ? `<span class="tag st-enrelecture">${o.statuts["En relecture"]} en relecture</span>` : "", o.to_adopt ? `<span class="tag info">${o.to_adopt} à rattacher</span>` : ""].join("");
+    }
+  }
 }
 
 async function viewSpace(id) {
@@ -650,6 +779,7 @@ async function viewSpace(id) {
   if (!sp) return viewHome();
   docLink(`#/space/${id}`);
   setLabel(sp.name);
+  if (sp.meta?.type === "projet") return viewProject(sp);
   const counts = {};
   state.tree.filter((p) => p.kind !== "dossier").forEach((p) => (counts[p.kind] = (counts[p.kind] || 0) + 1));
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>${esc(sp.name)}</h1><p style="color:var(--muted)">${esc(sp.description || "")}</p></div>
@@ -660,6 +790,139 @@ async function viewSpace(id) {
   $$("[data-x]", main).forEach((b) => (b.onclick = () => exportDoc("space", id, b.dataset.x)));
 }
 
+// ---------- Pilotage d'un projet (documents dans OneDrive / Teams) ----------
+const fmtTime = (sec) => (sec ? new Date(sec * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—");
+const statutClass = (x) => "st-" + fold(x || "Brouillon").replace(/[^a-z]/g, "");
+async function viewProject(sp) {
+  const meta = sp.meta || {};
+  main.innerHTML = `<div class="wrap proj"><div class="home-hero"><h1>${esc(sp.name)}</h1><p style="color:var(--muted)">${esc([meta.site, sp.description].filter(Boolean).join(" · "))}</p></div><div data-body><p class="empty-hint">Lecture du dossier du projet…</p></div></div>`;
+  const body = $("[data-body]", main);
+  if (!meta.root) {
+    body.innerHTML = `<div class="card proj-setup"><h3>☁ Associez le dossier Teams du projet</h3><p>Choisissez le dossier de l'équipe Teams synchronisé sur votre PC. SilverDoc y crée l'arborescence du processus, les documents Word à la charte, et suit les modifications de l'équipe.</p><button class="btn primary" data-set>Choisir le dossier Teams…</button></div>
+      <div class="page-actions" style="margin-top:14px"><button class="btn" data-new>+ Nouvelle page SilverDoc</button><button class="btn" data-x="docx">⬇ Word (tout l'espace)</button><button class="btn" data-x="pdf">⬇ PDF</button></div>`;
+    $("[data-set]", body).onclick = () => spaceDialog();
+    $("[data-new]", body).onclick = () => newPageDialog({ classic: true });
+    $$("[data-x]", body).forEach((b) => (b.onclick = () => exportDoc("space", sp.id, b.dataset.x)));
+    return;
+  }
+  const here = location.hash;
+  const v = await api(`/api/spaces/${sp.id}/files`);
+  if (location.hash !== here) return;
+  await loadTree();
+  if (location.hash !== here) return;
+  const docs = v.docs || [];
+  const n = (f) => docs.filter(f).length;
+  const filt = JSON.parse(sessionStorage.getItem(`projFilter${sp.id}`) || "{}");
+  body.innerHTML = `
+    <div class="proj-root ${v.root_ok ? "" : "bad"}">${v.root_ok ? "☁" : "⚠"} <span class="mono">${esc(v.root)}</span>${v.root_ok ? "" : ` <b>introuvable : OneDrive est-il démarré sur ce PC ?</b>`}</div>
+    <div class="page-actions"><button class="btn primary" data-a="new">📄 Nouveau document</button><button class="btn" data-a="explorer">📂 Ouvrir dans l'Explorateur</button>${v.url ? `<a class="btn" href="${esc(v.url)}" target="_blank" rel="noopener">🌐 SharePoint / Teams</a>` : ""}
+      <button class="btn" data-a="refresh">⟳ Actualiser</button><button class="btn ghost" data-a="seen" ${n((d) => d.changed) ? "" : "disabled"}>✓ Tout marquer comme vu</button>
+      <span class="grow"></span><button class="btn ghost" data-a="page">+ Page SilverDoc</button><button class="btn ghost" data-x="docx" title="Toutes les pages SilverDoc du projet">⬇ Word</button><button class="btn ghost" data-x="pdf">⬇ PDF</button></div>
+    <div class="kpis">
+      <div class="kpi"><b>${docs.length}</b><span>documents</span></div>
+      <div class="kpi warn"><b>${n((d) => d.changed)}</b><span>modifiés par l'équipe</span></div>
+      <div class="kpi"><b>${n((d) => d.locked_by)}</b><span>ouverts en ce moment</span></div>
+      ${STATUTS.slice(0, 4).map((x) => `<div class="kpi ${statutClass(x)}"><b>${n((d) => (d.statut || "Brouillon") === x)}</b><span>${x.toLowerCase()}</span></div>`).join("")}
+      <div class="kpi ${(v.orphan_files.length + v.orphan_dirs.length) ? "info" : ""}"><b>${v.orphan_files.length + v.orphan_dirs.length}</b><span>à rattacher</span></div>
+    </div>
+    <div class="row proj-filter"><input class="input grow" data-f="q" placeholder="Filtrer : titre, type, auteur…" value="${esc(filt.q || "")}">
+      <select class="input" data-f="st" style="width:auto"><option value="">Tous les statuts</option>${STATUTS.map((x) => `<option ${filt.st === x ? "selected" : ""}>${x}</option>`).join("")}</select>
+      <label class="chip-opt"><input type="checkbox" data-f="chg" ${filt.chg ? "checked" : ""}> Modifiés seulement</label></div>
+    <div data-list></div>
+    ${v.missing_dirs.length ? `<div class="card proj-box"><h3>📁 Dossiers absents de OneDrive (${v.missing_dirs.length})</h3><p>${v.missing_dirs.slice(0, 8).map((d) => `<span class="mono">${esc(d.rel)}</span>`).join(", ")}${v.missing_dirs.length > 8 ? "…" : ""}</p><button class="btn" data-a="sync">Créer les dossiers manquants</button></div>` : ""}
+    ${(v.orphan_files.length || v.orphan_dirs.length) ? `<div class="card proj-box"><h3>➕ Ajouté directement dans Teams / OneDrive</h3><p style="color:var(--muted)">Ces éléments ne sont pas encore suivis par SilverDoc. Cochez ceux à rattacher : les dossiers sont ajoutés au menu, les fichiers deviennent des documents suivis.</p>
+      <label class="chip-opt"><input type="checkbox" data-all checked> Tout cocher</label>
+      <div class="orphans">${v.orphan_dirs.map((d) => `<label><input type="checkbox" data-od="${esc(d.rel)}" checked> 📁 <span class="mono">${esc(d.rel)}</span></label>`).join("")}${v.orphan_files.map((f) => `<label><input type="checkbox" data-of="${esc(f.rel)}" checked> 📄 <span class="mono">${esc(f.rel)}</span> <small>${fmtTime(f.mtime)}</small></label>`).join("")}</div>
+      <div class="row"><button class="btn primary" data-a="adopt">Rattacher la sélection</button><button class="btn ghost" data-a="ignore" title="Ne plus proposer ces éléments">Ignorer la sélection</button></div></div>` : ""}`;
+  const list = $("[data-list]", body);
+  const paint = () => {
+    const q = fold($("[data-f=q]", body).value.trim()), st = $("[data-f=st]", body).value, chg = $("[data-f=chg]", body).checked;
+    sessionStorage.setItem(`projFilter${sp.id}`, JSON.stringify({ q: $("[data-f=q]", body).value, st, chg }));
+    const shown = docs.filter((d) => (!st || (d.statut || "Brouillon") === st) && (!chg || d.changed) && (!q || fold([d.title, d.type_doc, d.modified_by, d.rel, d.sous_processus].join(" ")).includes(q)));
+    const groups = [...PROCS.map(([k, l, c]) => [k, l, c]), ["", "Hors processus", "#64748b"]];
+    list.innerHTML = groups.map(([k, l, c]) => {
+      const g = shown.filter((d) => (d.processus || "") === k);
+      if (!g.length) return "";
+      return `<div class="proj-group" style="--pc:${c}"><h3>${esc(l)} <small>${g.length}</small></h3><table class="t proj-table"><tr><th>Document</th><th>Type</th><th>Version</th><th>Statut</th><th>Dernière modification</th><th></th></tr>
+        ${g.map((d) => `<tr class="${d.exists ? "" : "missing"} ${d.changed ? "changed" : ""}"><td><a href="#/page/${d.id}"><b>${esc(d.title)}</b></a>${d.sous_processus ? ` <small class="sub">${esc(d.sous_processus)}</small>` : ""}<br><small class="mono">${esc(d.rel || d.name || "")}</small>
+            ${d.exists ? "" : `<span class="tag bad">introuvable</span>`}${d.locked_by ? `<span class="tag lock">🔒 ouvert par ${esc(d.locked_by)}</span>` : ""}${d.changed ? `<span class="tag chg">modifié</span>` : ""}</td>
+          <td>${esc(d.type_doc || "")}</td><td><span class="ver">V${esc(d.version || "1.0")}</span></td>
+          <td><select class="input st-sel ${statutClass(d.statut)}" data-st="${d.id}">${STATUTS.map((x) => `<option ${(d.statut || "Brouillon") === x ? "selected" : ""}>${x}</option>`).join("")}</select></td>
+          <td>${fmtTime(d.mtime)}${d.modified_by ? `<br><small>${esc(d.modified_by)}</small>` : ""}</td>
+          <td class="acts">${d.exists ? `<button class="btn sm" data-open="${d.id}" title="Ouvrir dans Word">Ouvrir</button><button class="btn sm ghost" data-dir="${d.id}" title="Ouvrir le dossier">📂</button>` : ""}</td></tr>`).join("")}</table></div>`;
+    }).join("") || `<p class="empty-hint">${docs.length ? "Aucun document ne correspond au filtre." : "Aucun document pour l'instant : « 📄 Nouveau document » crée un Word à la charte dans le dossier Teams."}</p>`;
+    $$("[data-open]", list).forEach((b) => (b.onclick = () => openOnPc({ page: +b.dataset.open })));
+    $$("[data-dir]", list).forEach((b) => (b.onclick = () => openOnPc({ page: +b.dataset.dir, folder: true })));
+    $$("[data-st]", list).forEach((x) => (x.onchange = async () => {
+      await api(`/api/pages/${x.dataset.st}/doc`, { method: "PUT", json: { statut: x.value } });
+      const d = docs.find((y) => y.id === +x.dataset.st); if (d) d.statut = x.value;
+      x.className = `input st-sel ${statutClass(x.value)}`; toast(`Statut : ${x.value}`);
+    }));
+  };
+  $$("[data-f]", body).forEach((x) => (x.oninput = x.onchange = paint));
+  paint();
+  const act = {
+    new: () => newDocDialog(), page: () => newPageDialog({ classic: true }), explorer: () => openOnPc({ space: sp.id }), refresh: () => viewProject(sp),
+    seen: async () => { await api(`/api/spaces/${sp.id}/seen`, { method: "POST" }); viewProject(sp); },
+    sync: async () => { try { const r = await api(`/api/spaces/${sp.id}/sync-dirs`, { method: "POST" }); toast(`${r.created} dossier(s) créé(s)`); viewProject(sp); } catch (e) { toast(e.message, true); } },
+    adopt: async () => {
+      const dirs = $$("[data-od]:checked", body).map((x) => x.dataset.od), files = $$("[data-of]:checked", body).map((x) => x.dataset.of);
+      if (!dirs.length && !files.length) return toast("Rien de coché", true);
+      const r = await api(`/api/spaces/${sp.id}/adopt`, { method: "POST", json: { dirs, files } });
+      toast(`${r.folders} dossier(s) et ${r.files} document(s) rattaché(s)`); await loadTree(); viewProject(sp);
+    },
+    ignore: async () => {
+      const dirs = $$("[data-od]:checked", body).map((x) => x.dataset.od), files = $$("[data-of]:checked", body).map((x) => x.dataset.of);
+      if (!dirs.length && !files.length) return toast("Rien de coché", true);
+      await api(`/api/spaces/${sp.id}/ignore`, { method: "POST", json: { dirs, files } }); toast("Ces éléments ne seront plus proposés"); viewProject(sp);
+    },
+  };
+  $$("[data-a]", body).forEach((b) => (b.onclick = act[b.dataset.a]));
+  $$("[data-x]", body).forEach((b) => (b.onclick = () => exportDoc("space", sp.id, b.dataset.x)));
+  const all = $("[data-all]", body); if (all) all.onchange = () => $$("[data-od],[data-of]", body).forEach((x) => (x.checked = all.checked));
+}
+
+/** Page d'un document de projet : le fichier Word dans OneDrive et sa fiche. */
+async function viewFile(page) {
+  const f = await api(`/api/pages/${page.id}/file`);
+  const size = f.size ? (f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} Mo` : `${Math.ceil(f.size / 1024)} Ko`) : "";
+  const isDocx = /\.docx$/i.test(f.name || "");
+  main.innerHTML = `<div class="wrap"><div class="doc file-view">${crumbsHtml(page)}
+    <div class="page-head"><h1>${esc(page.title)}</h1><div class="meta"><span class="kind k-fichier">${isDocx ? "Document Word" : "Fichier"}</span>${f.changed ? `<span class="tag chg">modifié depuis votre dernière visite</span>` : ""}</div>
+      <div class="page-actions">${f.exists ? `<button class="btn primary" data-a="open">📝 Ouvrir dans ${isDocx ? "Word" : "l'application"}</button><button class="btn" data-a="dir">📂 Ouvrir le dossier</button>${f.web ? `<a class="btn" href="${esc(f.web)}" target="_blank" rel="noopener">🌐 Ouvrir dans le navigateur</a>` : ""}${isDocx ? `<button class="btn" data-a="pdf">⬇ PDF (par Word)</button>` : ""}` : ""}
+        <button class="btn ghost danger" data-a="del">🗑 Retirer de SilverDoc</button></div><div data-strip></div></div>
+    <div class="file-card ${f.exists ? "" : "bad"}">
+      <div><span class="lbl">Fichier</span><b class="mono">${esc(f.rel || f.path || f.name || "—")}</b></div>
+      ${f.exists ? `<div><span class="lbl">Dernière modification</span><b>${fmtTime(f.mtime)}</b>${f.modified_by ? ` par <b>${esc(f.modified_by)}</b>` : ""}</div><div><span class="lbl">Taille</span><b>${size}</b></div>` : `<div class="bad">⚠ Fichier introuvable dans OneDrive : il a peut-être été renommé ou déplacé dans Teams. Utilisez « Actualiser » sur le tableau de bord du projet pour le rattacher de nouveau.</div>`}
+      ${f.locked_by ? `<div class="lock">🔒 Ouvert en ce moment par <b>${esc(f.locked_by)}</b></div>` : ""}
+    </div>
+    ${f.text ? `<details class="file-text"><summary>Aperçu du texte (pour la recherche)</summary><pre>${esc(f.text)}</pre></details>` : ""}
+  </div></div>`;
+  const doc = $(".doc", main);
+  docStrip(page, $("[data-strip]", doc));
+  if (f.changed) api(`/api/pages/${page.id}/file/seen`, { method: "POST" }).catch(() => {});
+  const act = {
+    open: () => openOnPc({ page: page.id }), dir: () => openOnPc({ page: page.id, folder: true }),
+    pdf: async () => {
+      const where = await new Promise((res) => {
+        const m = modal({ title: "PDF du document", body: `<div class="dest-list"><button class="dest" data-d="ici"><b>📁 À côté du document (OneDrive)</b><small class="mono">${esc((f.rel || "").replace(/[^/]*$/, "") || "dossier du document")}</small></button><button class="dest" data-d="choisir"><b>📂 Un dossier de mon PC…</b></button></div><p style="color:var(--muted);font-size:13px">Le PDF est produit par Word installé sur ce PC.</p>`, onClose: () => res(null) });
+        $$("[data-d]", m.el).forEach((b) => (b.onclick = () => { res(b.dataset.d); m.el.remove(); }));
+      });
+      if (!where) return;
+      const dir = where === "choisir" ? await pickFolder(localStorage.getItem("lastExportDir") || "", "Dossier du PDF") : "";
+      if (where === "choisir" && !dir) return;
+      toast("Conversion en PDF par Word…");
+      try { const r = await api(`/api/pages/${page.id}/file/pdf`, { method: "POST", json: { dir: dir || "" } }); savedToast(r.path); } catch (e) { toast(e.message, true); }
+    },
+    del: async () => {
+      if (!(await confirmBox(`Retirer « ${page.title} » de SilverDoc ? Le fichier reste dans OneDrive / Teams (il sera proposé au rattachement).`, "Retirer"))) return;
+      await api(`/api/pages/${page.id}`, { method: "DELETE" }); await loadTree();
+      location.hash = page.parent_id ? `#/page/${page.parent_id}` : `#/space/${state.space}`;
+    },
+  };
+  $$("[data-a]", doc).forEach((b) => (b.onclick = act[b.dataset.a]));
+}
+
 // ---------- Fiche document (cartouche des exports) ----------
 
 /** Bandeau résumé de la fiche, sous le titre de la page. */
@@ -668,7 +931,7 @@ async function docStrip(page, host) {
   if (!r) return;
   const d = r.resolved, pc = PROCS.find((x) => x[0] === d.processus);
   const el = h(`<div class="doc-strip" title="Fiche document : alimente la couverture et le cartouche des exports Word / PDF">
-    <span class="ds-type">${esc(d.type_doc)}</span><span class="ds-ver">V${esc(d.version)}</span>
+    <span class="ds-type">${esc(d.type_doc)}</span><span class="ds-ver">V${esc(d.version)}</span><span class="ds-st ${statutClass(d.statut)}">${esc(d.statut || "Brouillon")}</span>
     <span class="ds-cls ds-${esc(d.classification)}">${esc(d.classification)}</span>
     ${pc ? `<span class="ds-proc" style="--pc:${pc[2]}">${esc(pc[1])}${d.sous_processus ? ` › ${esc(d.sous_processus)}` : ""}</span>` : ""}
     <span class="ds-val">${d.valideur ? `Validé par <b>${esc(d.valideur)}</b>` : `<i>Valideur à renseigner</i>`}</span>
@@ -687,6 +950,7 @@ function docSheetDialog(page, r) {
       <datalist id="dl-types">${r.types.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
       <div class="sheet-grid">
         ${f("type_doc", "Type de document", R.type_doc, "dl-types")}
+        <div><label class="lbl">Statut</label><select class="input" data-k="statut">${(r.statuts || STATUTS).map((x) => `<option ${R.statut === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>
         ${f("destination", "Destination (haut du cartouche)", R.destination)}
         ${f("valideur", "Validé par", "Nom du valideur")}
         <div><label class="lbl">Classification</label><select class="input" data-k="classification">${r.classifications.map((c) => `<option value="${c.code}" ${R.classification === c.code ? "selected" : ""}>${c.code} - ${esc(c.label)}</option>`).join("")}</select></div>
@@ -707,7 +971,7 @@ function docSheetDialog(page, r) {
     $$("[data-k]", m.el).forEach((x) => (body[x.dataset.k] = x.value));
     if (body.classification === "C2" && !d.classification) body.classification = ""; // reste « par défaut »
     await api(`/api/pages/${page.id}/doc`, { method: "PUT", json: body });
-    m.close(); toast("Fiche document enregistrée"); route();
+    m.close(); toast(page.kind === "fichier" ? "Fiche enregistrée (le cartouche du fichier Word sera mis à jour à la prochaine version)" : "Fiche document enregistrée"); route();
   };
   $("[data-ver]", m.el).onclick = () => { m.close(); newVersionDialog(page, R); };
 }
@@ -724,7 +988,8 @@ function newVersionDialog(page, d) {
     body: `<p style="margin-top:0">Version actuelle : <b>V${esc(d.version)}</b>. La nouvelle version est ajoutée à l'historique des modifications (page 2 des exports) avec la date du jour et votre nom.</p>
       <label class="lbl">Numéro</label><div class="row"><label class="chip-opt"><input type="radio" name="v" value="${minor}" checked> V${minor} <small>évolution</small></label><label class="chip-opt"><input type="radio" name="v" value="${major}"> V${major} <small>version majeure</small></label><label class="chip-opt"><input type="radio" name="v" value="autre"> Autre : <input class="input" data-other style="width:80px;padding:3px 6px"></label></div>
       <label class="lbl">Description de la modification</label><textarea class="input" rows="3" data-desc placeholder="ex. Ajout des règles de TVA intracommunautaire"></textarea>
-      <label class="lbl">Pages modifiées <small style="font-weight:400;color:var(--muted)">(facultatif)</small></label><input class="input" data-pages placeholder="ex. 4, 5">`,
+      <label class="lbl">Pages modifiées <small style="font-weight:400;color:var(--muted)">(facultatif)</small></label><input class="input" data-pages placeholder="ex. 4, 5">
+      ${page.kind === "fichier" ? `<p class="disk-cur" style="margin-top:12px">Le cartouche (version, date) et l'historique sont écrits dans le fichier Word. Il doit être fermé par tout le monde.</p><label class="chip-opt"><input type="checkbox" data-keep checked> Garder une copie de la version précédente dans le sous-dossier <b>_Versions</b></label>` : ""}`,
     footer: `<button class="btn primary" data-ok>Créer la version</button>`,
   });
   $("[data-other]", m.el).onfocus = () => ($("input[value=autre]", m.el).checked = true);
@@ -733,8 +998,9 @@ function newVersionDialog(page, d) {
     let v = $("input[name=v]:checked", m.el).value;
     if (v === "autre") v = $("[data-other]", m.el).value.trim();
     try {
-      const r = await api(`/api/pages/${page.id}/version`, { method: "POST", json: { version: v, description: $("[data-desc]", m.el).value, pages: $("[data-pages]", m.el).value } });
-      m.close(); toast(`Version V${r.version} créée`); route();
+      const keep = $("[data-keep]", m.el);
+      const r = await api(`/api/pages/${page.id}/version`, { method: "POST", json: { version: v, description: $("[data-desc]", m.el).value, pages: $("[data-pages]", m.el).value, keep_copy: keep ? keep.checked : false } });
+      m.close(); if (r.file) toast(r.file, true); else toast(`Version V${r.version} créée${page.kind === "fichier" ? " et écrite dans le fichier Word" : ""}`); route();
     } catch (e) { toast(e.message, true); }
   };
 }
@@ -751,6 +1017,7 @@ async function viewPage(id) {
   (page.breadcrumb || []).forEach((c) => state.collapsed.delete(c.id));
   main.scrollTop = 0;
   if (page.kind === "dossier") return viewFolder(page);
+  if (page.kind === "fichier" && !page.is_template) return viewFile(page);
   state.cleanup = renderPage(main, page, { scroller: main });
   setTimeout(() => showSearchHits(id), 0);
   const doc = $(".doc", main);
@@ -762,6 +1029,7 @@ async function viewPage(id) {
     <button class="btn ghost" data-hist>🕘 Historique</button><button class="btn ghost danger" data-del>🗑 Supprimer</button></div>`);
   $(".page-head", doc).appendChild(actions);
   if (!page.is_template) docStrip(page, actions);
+  else if (page.kind === "fichier") modelStrip(page, actions);
   $("[data-edit]", actions).onclick = () => (location.hash = `#/page/${id}/edit`);
   const sub = $("[data-sub]", actions); if (sub) sub.onclick = () => newPageDialog({ parent_id: id });
   $$("[data-x]", actions).forEach((b) => (b.onclick = () => exportDoc("page", id, b.dataset.x)));
@@ -773,10 +1041,26 @@ async function viewPage(id) {
   };
 }
 
+/** Réglages d'un modèle de document Word : type de document, dossier proposé, icône. */
+async function modelStrip(page, host) {
+  const r = await api(`/api/pages/${page.id}/doc`).catch(() => null); if (!r) return;
+  const d = r.doc || {};
+  const el = h(`<div class="doc-strip"><span>Modèle de document Word :</span><span class="ds-type">${esc(d.type_doc || "Documentation")}</span>${d.dossier_cible ? `<span>dossier proposé : <b>${esc(d.dossier_cible)}</b></span>` : ""}<span class="grow"></span><button class="btn sm" data-set>⚙ Réglages du modèle</button></div>`);
+  host.after(el);
+  $("[data-set]", el).onclick = () => {
+    const m = modal({ title: `Modèle « ${page.title} »`, body: `<datalist id="dl-types2">${r.types.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+      <label class="lbl">Type de document (cartouche)</label><input class="input" data-k="type_doc" list="dl-types2" value="${esc(d.type_doc || "")}">
+      <label class="lbl">Dossier proposé à la création <small style="font-weight:400;color:var(--muted)">(nom du dossier du projet, ex. Copil)</small></label><input class="input" data-k="dossier_cible" value="${esc(d.dossier_cible || "")}">
+      <label class="lbl">Classification par défaut</label><select class="input" data-k="classification"><option value="">C2 - Restreint (défaut)</option>${CLASSES.map(([c, l]) => `<option value="${c}" ${d.classification === c ? "selected" : ""}>${c} - ${l}</option>`).join("")}</select>
+      <p style="color:var(--muted);font-size:13px">Les sections se modifient avec « ✏️ Modifier ». Les consignes grisées des sections vides sont écrites en italique dans le document Word, pour guider le rédacteur.</p>`, footer: `<button class="btn primary" data-ok>Enregistrer</button>` });
+    $("[data-ok]", m.el).onclick = async () => { const b = {}; $$("[data-k]", m.el).forEach((x) => (b[x.dataset.k] = x.value)); await api(`/api/pages/${page.id}/doc`, { method: "PUT", json: b }); m.close(); route(); };
+  };
+}
+
 async function viewEdit(id) {
   $("#hl-bar")?.remove(); state.hl = null;
   const page = await api(`/api/pages/${id}`);
-  if (page.kind === "dossier") return viewPage(id);
+  if (page.kind === "dossier" || (page.kind === "fichier" && !page.is_template)) return viewPage(id);
   setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template); setLabel(`${page.title} (édition)`);
   state.pageId = id; renderTree();
   main.scrollTop = 0;
@@ -809,9 +1093,13 @@ async function historyDialog(page) {
 async function viewTemplates() {
   setNav("templates"); showSidebar(false); setLabel("Templates");
   const list = await api("/api/templates");
-  main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Templates de pages</h1><p style="color:var(--muted)">Une page type par sorte d'objet à documenter (menu, VE, programme…). Une nouvelle page peut partir d'un template : elle en copie la structure.</p></div>
+  const card = (t) => `<div class="card"><span class="kind k-${esc(t.kind)}">${esc(KINDS[t.kind] || t.kind)}</span><h3>${esc(t.title)}</h3><p>${esc(t.summary || "")}</p>
+      <div class="row"><a class="btn sm" href="#/page/${t.id}">Voir</a><a class="btn sm" href="#/page/${t.id}/edit">Modifier</a></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Templates</h1><p style="color:var(--muted)">Les <b>modèles de documents Word</b> servent à créer les documents des projets (compte-rendu, cahier des charges…) ; les <b>templates de pages</b> donnent la structure des pages de la documentation Silver.</p></div>
     <div class="page-actions"><button class="btn primary" data-new>+ Nouveau template</button></div>
-    <div class="cards" style="margin-top:18px">${list.map((t) => `<div class="card"><span class="kind k-${esc(t.kind)}">${esc(KINDS[t.kind] || t.kind)}</span><h3>${esc(t.title)}</h3><p>${esc(t.summary || "")}</p>
+    <h2 class="tpl-sec">📄 Modèles de documents Word (projets)</h2><div class="cards">${list.filter((t) => t.kind === "fichier").map(card).join("") || `<p class="empty-hint">Aucun modèle.</p>`}</div>
+    <h2 class="tpl-sec">📘 Templates de pages (documentation Silver)</h2>
+    <div class="cards" style="margin-top:18px">${list.filter((t) => t.kind !== "fichier").map((t) => `<div class="card"><span class="kind k-${esc(t.kind)}">${esc(KINDS[t.kind] || t.kind)}</span><h3>${esc(t.title)}</h3><p>${esc(t.summary || "")}</p>
       <div class="row"><a class="btn sm" href="#/page/${t.id}">Voir</a><a class="btn sm" href="#/page/${t.id}/edit">Modifier</a></div></div>`).join("")}</div></div>`;
   $("[data-new]", main).onclick = async () => {
     const m = modal({ title: "Nouveau template", body: `<label class="lbl">Nom</label><input class="input" data-t placeholder="ex. Traitement batch"><label class="lbl">Type des pages créées</label><select class="input" data-k>${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>`, footer: `<button class="btn primary" data-ok>Créer</button>` });

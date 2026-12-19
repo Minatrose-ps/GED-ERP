@@ -258,6 +258,7 @@ pub fn seed(conn: &Connection) -> anyhow::Result<()> {
             )?;
         }
     }
+    crate::fichiers::seed_models(conn)?;
     let s: i64 = conn.query_row("SELECT COUNT(*) FROM spaces", [], |r| r.get(0))?;
     if s == 0 {
         conn.execute(

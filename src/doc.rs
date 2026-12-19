@@ -44,8 +44,12 @@ pub const CLASSIFICATIONS: &[(&str, &str)] = &[
 pub const TYPES_DOC: &[&str] = &[
     "Cahier des charges", "Spécification fonctionnelle", "Spécification technique", "Compte-rendu",
     "Mode opératoire", "Procédure", "Note de cadrage", "Planning", "Plan de tests", "Recette",
-    "Présentation", "Documentation",
+    "Présentation", "Documentation", "Ordre du jour", "Note de décision", "Registre des risques",
+    "Demande de modification", "Plan de formation",
 ];
+
+/// Cycle de vie d'un document de projet.
+pub const STATUTS: &[&str] = &["Brouillon", "En relecture", "Validé", "Diffusé", "Obsolète"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -70,8 +74,10 @@ pub fn space_meta(c: &Connection, id: i64) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-fn folder_content(color: &str, icon: &str, processus: &str) -> String {
-    json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": {"color": color, "icon": icon, "processus": processus}}).to_string()
+fn folder_content(color: &str, icon: &str, processus: &str, disk: &str) -> String {
+    let mut f = json!({"color": color, "icon": icon, "processus": processus});
+    if !disk.is_empty() { f["path"] = json!(disk); }
+    json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": f}).to_string()
 }
 
 fn insert_folder(c: &Connection, space: i64, parent: Option<i64>, title: &str, content: &str, author: &str) -> rusqlite::Result<i64> {
@@ -89,21 +95,22 @@ pub fn create_process_tree(c: &Connection, space: i64, author: &str) -> R<usize>
     let find = |parent: Option<i64>, title: &str| -> rusqlite::Result<Option<i64>> {
         c.query_row("SELECT id FROM pages WHERE space_id=?1 AND parent_id IS ?2 AND kind='dossier' AND title=?3 COLLATE NOCASE", params![space, parent, title], |r| r.get(0)).optional()
     };
-    for (key, icon, subs) in PROCESS_TREE {
+    for (i, (key, icon, subs)) in PROCESS_TREE.iter().enumerate() {
         let (_, label, color) = proc_info(key).unwrap();
+        // Sur OneDrive, les dossiers des processus sont numérotés pour garder l'ordre : « 1 - Lancement »…
         let root = match find(None, label)? {
             Some(id) => id,
-            None => { n += 1; insert_folder(c, space, None, label, &folder_content(color, icon, key), author)? }
+            None => { n += 1; insert_folder(c, space, None, label, &folder_content(color, icon, key, &format!("{} - {label}", i + 1)), author)? }
         };
         for (title, icon, kids) in subs.iter() {
             let sub = match find(Some(root), title)? {
                 Some(id) => id,
-                None => { n += 1; insert_folder(c, space, Some(root), title, &folder_content(color, icon, key), author)? }
+                None => { n += 1; insert_folder(c, space, Some(root), title, &folder_content(color, icon, key, ""), author)? }
             };
             for (title, icon) in kids.iter() {
                 if find(Some(sub), title)?.is_none() {
                     n += 1;
-                    insert_folder(c, space, Some(sub), title, &folder_content(color, icon, key), author)?;
+                    insert_folder(c, space, Some(sub), title, &folder_content(color, icon, key, ""), author)?;
                 }
             }
         }
@@ -115,7 +122,8 @@ async fn add_process_tree(State(s): State<AppState>, Path(id): Path<i64>, header
     let c = s.db.lock().unwrap();
     c.query_row("SELECT id FROM spaces WHERE id=?1", [id], |r| r.get::<_, i64>(0)).map_err(|_| not_found())?;
     let n = create_process_tree(&c, id, &user_of(&headers))?;
-    Ok(Json(json!({"created": n})))
+    let disk = crate::fichiers::sync_dirs(&c, id).err();
+    Ok(Json(json!({"created": n, "disk": disk})))
 }
 
 // ---------- Fiche document ----------
@@ -171,7 +179,7 @@ pub fn resolve_doc(c: &Connection, id: i64) -> R<Value> {
     let processus = or(s(&d, "processus"), proc_auto);
     let sous = or(s(&d, "sous_processus"), sub_auto);
     let kind = p["kind"].as_str().unwrap_or("");
-    let type_doc = or(s(&d, "type_doc"), if kind == "procedure" { "Mode opératoire".into() } else if projet { "Cahier des charges".into() } else { "Documentation".into() });
+    let type_doc = or(s(&d, "type_doc"), if kind == "fichier" { "Document".into() } else if kind == "procedure" { "Mode opératoire".into() } else if projet { "Cahier des charges".into() } else { "Documentation".into() });
     let classification = { let x = s(&d, "classification"); if CLASSIFICATIONS.iter().any(|(k, _)| *k == x) { x } else { "C2".into() } };
     let created = fr_date(c, &s(&p, "created_at"));
     let redacteur = or(s(&d, "redacteur"), s(&p, "created_by"));
@@ -201,6 +209,7 @@ pub fn resolve_doc(c: &Connection, id: i64) -> R<Value> {
         "version": or(s(&d, "version"), "1.0".into()),
         "classification": classification,
         "classification_label": class_label(&classification),
+        "statut": or(s(&d, "statut"), "Brouillon".into()),
         "history": history,
         "space": c.query_row("SELECT name FROM spaces WHERE id=?1", [space], |r| r.get::<_, String>(0)).unwrap_or_default(),
     }))
@@ -236,10 +245,10 @@ async fn get_doc(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value
     let resolved = resolve_doc(&c, id)?;
     let classes: Vec<Value> = CLASSIFICATIONS.iter().map(|(k, l)| json!({"code": k, "label": l})).collect();
     let procs: Vec<Value> = PROCESSUS.iter().map(|(k, l, col)| json!({"key": k, "label": l, "color": col})).collect();
-    Ok(Json(json!({"doc": stored_doc(&c, id), "resolved": resolved, "classifications": classes, "processus": procs, "types": TYPES_DOC})))
+    Ok(Json(json!({"doc": stored_doc(&c, id), "resolved": resolved, "classifications": classes, "processus": procs, "types": TYPES_DOC, "statuts": STATUTS})))
 }
 
-const DOC_FIELDS: &[&str] = &["destination", "type_doc", "nature", "sous_nature", "valideur", "classification", "version", "processus", "sous_processus", "site", "redacteur"];
+const DOC_FIELDS: &[&str] = &["destination", "type_doc", "nature", "sous_nature", "valideur", "classification", "version", "processus", "sous_processus", "site", "redacteur", "statut", "dossier_cible", "icon"];
 
 /// Écrit les champs donnés de la fiche (un champ vide revient à la valeur par défaut). Sert aussi à l'import.
 pub fn merge_doc(c: &Connection, id: i64, b: &Value) -> R<()> {
@@ -274,7 +283,12 @@ struct VersionIn {
     description: String,
     #[serde(default)]
     pages: String,
+    /// Document Word : garder une copie de la version précédente dans _Versions
+    #[serde(default = "yes")]
+    keep_copy: bool,
 }
+
+fn yes() -> bool { true }
 
 /// « Nouvelle version » : ajoute une ligne à l'historique des modifications et change la version.
 async fn new_version(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(b): Json<VersionIn>) -> R<Json<Value>> {
@@ -288,7 +302,9 @@ async fn new_version(State(s): State<AppState>, Path(id): Path<i64>, headers: He
     match d["history"].as_array_mut() { Some(a) => a.push(entry), None => d["history"] = json!([entry]) }
     d["version"] = json!(v);
     if c.execute("UPDATE pages SET doc=?1 WHERE id=?2", params![d.to_string(), id])? == 0 { return Err(not_found()); }
-    Ok(Json(json!({"ok": true, "version": v})))
+    // Document Word d'un projet : le cartouche et l'historique sont écrits dans le fichier
+    let file = crate::fichiers::on_new_version(&c, id, b.keep_copy);
+    Ok(Json(json!({"ok": true, "version": v, "file": file})))
 }
 
 // ---------- Template d'export ----------

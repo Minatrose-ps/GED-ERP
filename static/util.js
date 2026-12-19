@@ -2,10 +2,10 @@
 
 export const KINDS = {
   libre: "Page", menu: "Menu", prog: "Programme", ve: "Variable d'environnement",
-  param: "Table de paramétrage", ecran: "Écran", procedure: "Procédure",
+  param: "Table de paramétrage", ecran: "Écran", procedure: "Procédure", fichier: "Document Word",
 };
-export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table", db: "BDD", dossier: "Dossier" };
-export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca", dossier: "#1e3a8a" };
+export const SHORT = { libre: "Page", page: "Page", menu: "Menu", prog: "Prog.", ve: "VE", param: "Param.", ecran: "Écran", procedure: "Proc.", table: "Table", db: "BDD", dossier: "Dossier", fichier: "Doc." };
+export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1", prog: "#15803d", ve: "#c2410c", param: "#7e22ce", ecran: "#0f766e", procedure: "#a16207", table: "#be185d", db: "#4338ca", dossier: "#1e3a8a", fichier: "#2b579a" };
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 /** Forme de recherche : minuscules sans accents, même longueur que le texte d'origine (« Désignation » → « designation »). */
@@ -258,8 +258,62 @@ export function download(url) {
   const a = document.createElement("a"); a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
 }
 
-/** Export : Word/Excel téléchargés ; PDF via le serveur (Edge/Chrome), sinon impression du navigateur. */
+/** Ouvre un fichier ou un dossier du poste (Word, Explorateur). */
+export async function openOnPc(json) {
+  try { await api("/api/fs/open", { method: "POST", json }); } catch (e) { toast(e.message, true); }
+}
+
+/** Fenêtre Windows de choix d'un dossier ; renvoie le chemin ou null. */
+export async function pickFolder(start = "", title = "Choisir un dossier") {
+  toast("Choisissez le dossier dans la fenêtre Windows…");
+  try { const r = await api("/api/fs/pick-folder", { method: "POST", json: { start, title } }); return r.path || null; }
+  catch (e) { toast(e.message.includes("Windows") ? "Choix de dossier disponible sous Windows : collez le chemin à la main." : e.message, true); return null; }
+}
+
+/** Projet sur OneDrive : l'export va dans le dossier du projet, un dossier au choix, ou est téléchargé. */
 export async function exportDoc(scope, id, fmt) {
+  const t = await api(`/api/export-target/${scope}/${id}`).catch(() => null);
+  if (t?.dir && t.root_ok) {
+    const label = { docx: "Word", pdf: "PDF", xlsx: "Excel" }[fmt] || fmt;
+    const choice = await new Promise((res) => {
+      const m = modal({
+        title: `Export ${label} : où l'enregistrer ?`,
+        body: `<div class="dest-list">
+          <button class="dest" data-d="projet"><b>📁 Dossier du projet (OneDrive / Teams)</b><small class="mono">${esc(t.rel || t.dir)}</small><small>Visible tout de suite par l'équipe dans Teams.</small></button>
+          <button class="dest" data-d="choisir"><b>📂 Un dossier de mon PC…</b><small>Choisir le dossier dans la fenêtre Windows.</small></button>
+          <button class="dest" data-d="dl"><b>⬇ Téléchargements</b><small>Comme avant, par le navigateur.</small></button></div>`,
+        onClose: () => res(null),
+      });
+      $$("[data-d]", m.el).forEach((b) => (b.onclick = () => { res(b.dataset.d); m.el.remove(); }));
+    });
+    if (!choice) return;
+    if (choice !== "dl") {
+      const dir = choice === "choisir" ? await pickFolder(localStorage.getItem("lastExportDir") || "", "Dossier où enregistrer l'export") : "";
+      if (choice === "choisir" && !dir) return;
+      if (dir) localStorage.setItem("lastExportDir", dir);
+      toast(`Export ${label} en cours…`);
+      try {
+        const r = await api(`/api/export-save/${scope}/${id}/${fmt}`, { method: "POST", json: { dir: dir || "" } });
+        savedToast(r.path);
+      } catch (e) { toast(e.message, true); }
+      return;
+    }
+  }
+  return exportDownload(scope, id, fmt);
+}
+
+/** Message « Enregistré dans … » avec ouverture du fichier ou du dossier. */
+export function savedToast(path) {
+  document.querySelector(".saved-toast")?.remove();
+  const el = h(`<div class="saved-toast"><span>✅ Enregistré : <b class="mono">${esc(path)}</b></span><button class="btn sm" data-o>Ouvrir</button><button class="btn sm" data-f>Dossier</button><button class="btn sm ghost" data-x>✕</button></div>`);
+  document.body.appendChild(el);
+  $("[data-o]", el).onclick = () => openOnPc({ path });
+  $("[data-f]", el).onclick = () => openOnPc({ path: path.replace(/[\\/][^\\/]*$/, "") });
+  $("[data-x]", el).onclick = () => el.remove();
+  setTimeout(() => el.remove(), 20000);
+}
+
+async function exportDownload(scope, id, fmt) {
   if (fmt !== "pdf") return download(`/api/export/${scope}/${id}/${fmt}`);
   toast("Génération du PDF…");
   const r = await fetch(`/api/export/${scope}/${id}/pdf`);
