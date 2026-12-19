@@ -200,7 +200,8 @@ pub fn locked_by(file: &FsPath) -> Option<String> {
         let n = e.file_name().to_string_lossy().to_string();
         let Some(rest) = n.strip_prefix("~$") else { continue };
         // Word nomme le verrou « ~$ » + le nom, en retirant 1 ou 2 caractères au début des noms longs
-        if !rest.is_empty() && (rest == name || ((rest.len() + 2 == name.len() || rest.len() + 1 == name.len()) && name.ends_with(rest))) {
+        let (rn, nn) = (rest.chars().count(), name.chars().count());
+        if !rest.is_empty() && (rest == name || ((rn + 2 == nn || rn + 1 == nn) && name.ends_with(rest))) {
             let bytes = std::fs::read(e.path()).unwrap_or_default();
             let len = *bytes.first().unwrap_or(&0) as usize;
             let who = bytes.get(1..1 + len).map(|b| String::from_utf8_lossy(b).trim().to_string()).filter(|s| !s.is_empty());
@@ -1154,6 +1155,10 @@ mod tests {
         std::fs::remove_file(root.join("1 - Lancement/~$ Copil 1.docx")).unwrap();
         std::fs::write(root.join("1 - Lancement/~$1.docx"), b"\x04Paul").unwrap();
         assert!(locked_by(&root.join("1 - Lancement/CR Copil 1.docx")).is_none());
+        // Nom commençant par des caractères accentués : verrou raccourci en caractères, pas en octets
+        std::fs::write(root.join("1 - Lancement/Étude préalable.docx"), b"x").unwrap();
+        std::fs::write(root.join("1 - Lancement/~$ude préalable.docx"), b"\x04Paul").unwrap();
+        assert_eq!(locked_by(&root.join("1 - Lancement/Étude préalable.docx")).as_deref(), Some("Paul"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
