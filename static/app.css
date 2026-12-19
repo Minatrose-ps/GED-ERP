@@ -1046,3 +1046,7 @@ mark.hl.cur { background: #fb923c; box-shadow: 0 0 0 3px #ea580c; }
 .doc-strip .ds-st { border-radius: 999px; padding: 0 8px; font-weight: 700; border: 1px solid currentColor; }
 .tpl-sec { font-size: 18px; margin: 22px 0 10px; }
 .proj-table th { text-align: left; }
+.proj-table { table-layout: fixed; }
+.proj-table th:nth-child(2) { width: 130px; } .proj-table th:nth-child(3) { width: 74px; } .proj-table th:nth-child(4) { width: 150px; } .proj-table th:nth-child(5) { width: 150px; } .proj-table th:nth-child(6) { width: 110px; }
+.proj-table td:first-child small.mono { word-break: break-all; }
+.st-sel { max-width: 140px; }
