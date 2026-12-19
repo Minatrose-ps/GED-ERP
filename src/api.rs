@@ -431,7 +431,8 @@ async fn create_page(State(s): State<AppState>, headers: HeaderMap, Json(mut b):
         return Err(bad("Espace obligatoire"));
     }
     let id = insert_page(&c, &b)?;
-    let disk = if b.kind.as_deref() == Some("dossier") { crate::fichiers::ensure_dir(&c, id).err() } else { None };
+    let kind: String = c.query_row("SELECT kind FROM pages WHERE id=?1", [id], |r| r.get(0))?;
+    let disk = if kind == "dossier" { crate::fichiers::ensure_dir(&c, id).err() } else { None };
     Ok(Json(json!({"id": id, "disk": disk})))
 }
 

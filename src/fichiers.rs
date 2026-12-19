@@ -199,7 +199,8 @@ pub fn locked_by(file: &FsPath) -> Option<String> {
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let n = e.file_name().to_string_lossy().to_string();
         let Some(rest) = n.strip_prefix("~$") else { continue };
-        if rest.len() + 2 >= name.len() && name.ends_with(rest) && !rest.is_empty() {
+        // Word nomme le verrou « ~$ » + le nom, en retirant 1 ou 2 caractères au début des noms longs
+        if !rest.is_empty() && (rest == name || ((rest.len() + 2 == name.len() || rest.len() + 1 == name.len()) && name.ends_with(rest))) {
             let bytes = std::fs::read(e.path()).unwrap_or_default();
             let len = *bytes.first().unwrap_or(&0) as usize;
             let who = bytes.get(1..1 + len).map(|b| String::from_utf8_lossy(b).trim().to_string()).filter(|s| !s.is_empty());
@@ -641,6 +642,9 @@ async fn adopt(State(s): State<AppState>, Path(space): Path<i64>, headers: Heade
         *created += 1;
         Ok(Some(c.last_insert_rowid()))
     }
+    // Chemins relatifs au dossier du projet uniquement (pas de « .. » ni de chemin absolu)
+    let inside = |r: &str| !r.is_empty() && FsPath::new(r).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if b.dirs.iter().chain(&b.files).any(|r| !inside(r)) { return Err(bad("Chemin hors du dossier du projet")); }
     let mut created = 0;
     let mut dirs = b.dirs.clone();
     dirs.sort();
@@ -1146,6 +1150,10 @@ mod tests {
         assert_eq!(v["orphan_dirs"][0]["rel"], "Divers");
         assert_eq!(v["orphan_files"][0]["rel"], "Divers/Planning.xlsx");
         assert_eq!(v["docs"][0]["locked_by"], "Paul");
+        // Le verrou d'un autre document au nom proche ne compte pas
+        std::fs::remove_file(root.join("1 - Lancement/~$ Copil 1.docx")).unwrap();
+        std::fs::write(root.join("1 - Lancement/~$1.docx"), b"\x04Paul").unwrap();
+        assert!(locked_by(&root.join("1 - Lancement/CR Copil 1.docx")).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

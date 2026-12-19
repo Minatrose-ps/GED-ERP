@@ -99,7 +99,16 @@ pub fn create_process_tree(c: &Connection, space: i64, author: &str) -> R<usize>
         let (_, label, color) = proc_info(key).unwrap();
         // Sur OneDrive, les dossiers des processus sont numérotés pour garder l'ordre : « 1 - Lancement »…
         let root = match find(None, label)? {
-            Some(id) => id,
+            // Dossier d'un projet créé avant le lien OneDrive : il reçoit son nom numéroté sur disque
+            Some(id) => {
+                let content: String = c.query_row("SELECT content FROM pages WHERE id=?1", [id], |r| r.get(0))?;
+                let mut v: Value = serde_json::from_str(&content).unwrap_or(json!({}));
+                if v["folder"].is_object() && v["folder"].get("path").is_none() {
+                    v["folder"]["path"] = json!(format!("{} - {label}", i + 1));
+                    c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![v.to_string(), id])?;
+                }
+                id
+            }
             None => { n += 1; insert_folder(c, space, None, label, &folder_content(color, icon, key, &format!("{} - {label}", i + 1)), author)? }
         };
         for (title, icon, kids) in subs.iter() {

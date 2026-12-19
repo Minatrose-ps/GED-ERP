@@ -421,6 +421,10 @@ async function newDocDialog({ parent_id = null } = {}) {
   if (!state.space) return toast("Créez d'abord un espace", true);
   if (!isProjectOnDisk()) { toast("Définissez d'abord le dossier OneDrive / Teams du projet", true); return spaceDialog(); }
   const models = await api("/api/files/models");
+  // Depuis une page (pas un dossier) : le document va dans le dossier qui la contient
+  let cur = state.tree.find((x) => x.id === parent_id);
+  while (cur && cur.kind !== "dossier") cur = state.tree.find((x) => x.id === cur.parent_id);
+  parent_id = cur ? cur.id : null;
   const folders = state.tree.filter((x) => x.kind === "dossier" && x.disk !== null);
   const path = (f) => { const out = []; let cur = f; while (cur) { out.unshift(cur.title); cur = state.tree.find((x) => x.id === cur.parent_id); } return out.join(" › "); };
   let sel = models[0] || null;
