@@ -295,6 +295,7 @@ async fn new_version(State(s): State<AppState>, Path(id): Path<i64>, headers: He
 
 pub fn default_template() -> Value {
     json!({
+        "name": "Cahier des charges",
         "colors": {"rouge": "#e30613", "navy": "#1f3a68", "bleu": "#156082", "lancement": "#f6610e", "suivi": "#faba00", "execution": "#00863d", "surveillance": "#2980b9"},
         "images": {"cover": null, "logo": null, "logo_header": null, "wmip": null, "lisere": null},
         "texts": {

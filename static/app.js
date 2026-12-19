@@ -476,12 +476,13 @@ async function renderBrand(conf) {
 
 async function settingsDialog() {
   const { conf } = await api("/api/settings/cartouche");
+  const tplName = (await api("/api/settings/template").catch(() => null))?.template?.name || "Cahier des charges";
   let logoId = conf.logo_id || null;
   const m = modal({
     title: "Réglages", wide: true,
     body: `<div class="set-grid">
         <div><label class="lbl">Template des exports Word et PDF</label>
-          <p style="margin:0 0 10px;color:var(--muted)">Un seul modèle à la charte « Cahier des charges » : couverture, historique, sommaire, cartouche processus et pied de page. Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
+          <p style="margin:0 0 10px;color:var(--muted)">Un seul modèle, « ${esc(tplName)} » (renommable dans l'éditeur) : couverture, historique, sommaire, cartouche processus et pied de page. Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
           <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button></div>
         <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>

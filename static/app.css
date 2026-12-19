@@ -987,3 +987,4 @@ mark.hl.cur { background: #fb923c; box-shadow: 0 0 0 3px #ea580c; }
 .te-img { display: grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: center; margin: 8px 0; }
 .te-img img { width: 70px; height: 46px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #f8fafc; }
 .te-img b { font-size: 13px; display: block; margin-bottom: 4px; }
+.te-name { width: 240px; padding: 4px 8px; font-weight: 700; color: #1f3a68; }

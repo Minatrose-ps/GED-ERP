@@ -19,7 +19,7 @@ export async function renderTemplateEditor(main) {
   let dirty = false, sel = "c_title";
   const d = sampleDoc();
   main.innerHTML = `<div class="te">
-    <div class="te-stage"><div class="te-bar"><b>Template d'export</b><span class="te-hint">Cliquez un élément pour le régler, glissez-le pour le déplacer (flèches : 0,5 mm, Maj+flèches : 5 mm).</span><span class="grow"></span>
+    <div class="te-stage"><div class="te-bar"><b>Template</b><input class="input te-name" data-name value="${esc(t.name || "")}" title="Nom du template (cliquez pour renommer)"><span class="te-hint">Cliquez un élément pour le régler, glissez-le pour le déplacer (flèches : 0,5 mm, Maj+flèches : 5 mm).</span><span class="grow"></span>
       <label class="te-zoom">Zoom <input type="range" min="0.4" max="1.2" step="0.05" value="${localStorage.getItem("teZoom") || 0.6}" data-zoom></label></div>
       <div class="te-pages"><div class="te-wrap"><div class="te-cap">Couverture</div><div class="te-scale"><div class="cdc"><section class="pg" data-p="cover"></section></div></div></div>
       <div class="te-wrap"><div class="te-cap">Pages suivantes</div><div class="te-scale"><div class="cdc"><section class="pg" data-p="page"></section></div></div></div></div></div>
@@ -33,6 +33,7 @@ export async function renderTemplateEditor(main) {
     </aside></div>`;
   const style = document.createElement("style"); main.appendChild(style);
   const zoom = $("[data-zoom]", main);
+  $("[data-name]", main).oninput = (e) => { t.name = e.target.value; dirty = true; };
   const applyZoom = () => { localStorage.setItem("teZoom", zoom.value); $$(".te-scale", main).forEach((s) => { s.style.transform = `scale(${zoom.value})`; s.parentElement.style.width = `${210 * PX_MM * zoom.value}px`; s.parentElement.style.height = `${297 * PX_MM * zoom.value + 24}px`; }); };
   zoom.oninput = applyZoom;
   const L = () => t.layout;
