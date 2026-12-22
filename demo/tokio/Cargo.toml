@@ -1,0 +1,5 @@
+[package]
+name = "tokio"
+version = "1.54.2"
+edition = "2024"
+description = "Remplaçant de tokio pour la démo : un seul fil, tout s'exécute tout de suite"
