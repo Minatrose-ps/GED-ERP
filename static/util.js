@@ -58,6 +58,7 @@ export async function api(path, opts = {}) {
   const r = await fetch(path, o).catch(() => { throw new Error("SilverDoc ne répond plus : relancez l'application."); });
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
+  if (r.status === 401 && data?.login) dispatchEvent(new Event("silverdoc:connexion")); // session expirée
   if (!r.ok) throw Object.assign(new Error((data && data.error) || `Erreur ${r.status}`), { status: r.status, data });
   return data;
 }

@@ -4,6 +4,7 @@
 mod annotate;
 mod api;
 mod cartouche;
+mod comptes;
 mod corbeille;
 mod db;
 mod doc;
@@ -77,7 +78,7 @@ fn embedded(h: &HeaderMap, mime: &'static str, body: &'static [u8]) -> Response 
     (head, body).into_response()
 }
 
-/// SilverDoc n'a pas de mot de passe : seule sa propre interface doit pouvoir lui parler. Un site
+/// Seule l'interface de SilverDoc doit pouvoir lui parler (les comptes sont contrôlés ensuite, voir `comptes`). Un site
 /// ouvert dans le même navigateur ne peut ni lire ni modifier la documentation.
 fn allowed(h: &HeaderMap, local_only: bool) -> bool {
     let text = |k: header::HeaderName| h.get(k).map(|v| v.to_str().unwrap_or("?"));
@@ -90,7 +91,11 @@ fn allowed(h: &HeaderMap, local_only: bool) -> bool {
 pub fn app(state: api::AppState, local_only: bool) -> Router {
     Router::new()
         .route("/", asset!("static/index.html", "text/html; charset=utf-8"))
-        .route("/print.html", asset!("static/print.html", "text/html; charset=utf-8"))
+        .route("/print.html", get(|h: HeaderMap, q: axum::extract::RawQuery| async move {
+            let mut r = embedded(&h, "text/html; charset=utf-8", include_bytes!("../static/print.html"));
+            if let Some(c) = comptes::render_cookie(q.0.as_deref()) { r.headers_mut().insert(header::SET_COOKIE, c); }
+            r
+        }))
         .route("/app.css", asset!("static/app.css", "text/css; charset=utf-8"))
         .route("/theme-doux.css", asset!("static/theme-doux.css", "text/css; charset=utf-8"))
         .route("/app.js", asset!("static/app.js", "text/javascript; charset=utf-8"))
@@ -109,6 +114,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .route("/corbeille.js", asset!("static/corbeille.js", "text/javascript; charset=utf-8"))
         .route("/brouillon.js", asset!("static/brouillon.js", "text/javascript; charset=utf-8"))
         .route("/nettoyage.js", asset!("static/nettoyage.js", "text/javascript; charset=utf-8"))
+        .route("/comptes.js", asset!("static/comptes.js", "text/javascript; charset=utf-8"))
         .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
@@ -138,8 +144,10 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .merge(update::routes())
         .merge(corbeille::routes())
         .merge(nettoyage::routes())
+        .merge(comptes::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), comptes::guard))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| async move {
             if allowed(req.headers(), local_only) { next.run(req).await } else { (StatusCode::FORBIDDEN, "Accès refusé").into_response() }
         }))
@@ -186,7 +194,7 @@ fn default_db_path() -> anyhow::Result<String> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
-        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --onglet             ouvre SilverDoc dans un onglet du navigateur (et non dans sa propre fenêtre)\n  --sans-fenetre       n'ouvre rien au démarrage (serveur seul)\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
+        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --onglet             ouvre SilverDoc dans un onglet du navigateur (et non dans sa propre fenêtre)\n  --retirer-comptes    supprime tous les comptes (mot de passe administrateur perdu)\n  --sans-fenetre       n'ouvre rien au démarrage (serveur seul)\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let _ = EXE.set(std::env::current_exe().unwrap_or_default());
@@ -219,6 +227,11 @@ async fn main() -> anyhow::Result<()> {
         Err(e) => fatal(&e.to_string()),
     };
     db::seed(&db.lock().unwrap())?;
+    if std::env::args().any(|a| a == "--retirer-comptes") {
+        let c = db.lock().unwrap();
+        db::backup(&c, &path, "avant-retrait-comptes")?;
+        say!("Comptes retirés : {}. SilverDoc s'ouvre de nouveau sans mot de passe.", comptes::clear(&c)?);
+    }
     corbeille::purge(&db.lock().unwrap())?;
     say!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
     match export::find_browser() {
@@ -232,7 +245,8 @@ async fn main() -> anyhow::Result<()> {
     if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {
         tokio::spawn(update::idle_watchdog(ping.clone(), db.clone()));
     }
-    axum::serve(listener, app(api::AppState { db, port, ping }, local)).await?;
+    let app = app(api::AppState { db, port, ping }, local);
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }
 

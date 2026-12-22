@@ -15,6 +15,7 @@ import "./projet.js";
 import "./fiche.js";
 import "./recherche.js";
 import { viewTrash } from "./corbeille.js";
+import { canEdit, start } from "./comptes.js";
 
 // ---------- Routeur ----------
 let lastHash = location.hash;
@@ -44,7 +45,7 @@ export async function route() {
   if (parts[0] !== "page") state.pageId = null;
   pushNav(); nav.label = "";
   try {
-    if (parts[0] === "page" && parts[2] === "edit") await viewEdit(+parts[1]);
+    if (parts[0] === "page" && parts[2] === "edit" && canEdit()) await viewEdit(+parts[1]);
     else if (parts[0] === "page") await viewPage(+parts[1]);
     else if (parts[0] === "space") await viewSpace(+parts[1]);
     else if (parts[0] === "corbeille") { markPage(null); await viewTrash(); }
@@ -72,4 +73,5 @@ async function checkLastDoc() {
   const p = await api(`/api/pages/${m[1]}`).catch(() => null);
   if (!p || p.is_template) docLink("");
 }
-(async () => { renderUser(); renderBrand(); await loadSpaces(); state.ready = loadTree(); await route(); checkLastDoc(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
+addEventListener("silverdoc:connecte", () => { renderUser(); renderBrand(); if (!state.spaces.length) return; loadTree(); if (!state.editor) route(); });
+(async () => { await start(); renderUser(); renderBrand(); await loadSpaces(); state.ready = loadTree(); await route(); checkLastDoc(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();

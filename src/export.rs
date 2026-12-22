@@ -1219,7 +1219,8 @@ async fn render_pdf(port: u16, route: &str) -> R<Vec<u8>> {
     std::fs::create_dir_all(&dir)?;
     let _clean = Temp(dir.clone()); // supprimé aussi quand l'export échoue
     let out = dir.join("out.pdf");
-    let url = format!("http://127.0.0.1:{port}/print.html#{route}");
+    let key = crate::comptes::RenderKey::new()?; // retirée à la fin de l'export
+    let url = format!("http://127.0.0.1:{port}/print.html?cle={}#{route}", key.as_str());
     let run = tokio::process::Command::new(&browser)
         .args([
             "--headless=new",
