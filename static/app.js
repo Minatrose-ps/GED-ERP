@@ -6,6 +6,7 @@ import { ICONS, ICON_CATS, iconById, iconSvg } from "./diagram-icons.js";
 import { openEditor } from "./editor.js";
 import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
 import { renderTemplateEditor } from "./tpleditor.js";
+import { backupDialog, watchBackup } from "./sauvegarde.js";
 
 const main = $("#main");
 const state = { spaces: [], space: null, tree: [], pageId: null, editor: null, cleanup: null, collapsed: new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")) };
@@ -634,7 +635,7 @@ async function settingsDialog() {
         <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>
       </div>`,
-    footer: `<button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+    footer: `<button class="btn" data-menu>🧭 Menu</button><button class="btn" data-bak>☁ Sauvegarde OneDrive</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
   $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
@@ -647,6 +648,7 @@ async function settingsDialog() {
   $("[data-tpl]", m.el).onclick = () => { m.close(); location.hash = "#/modele"; };
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
   $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
+  $("[data-bak]", m.el).onclick = () => { m.close(); backupDialog(); };
   renderLogo();
 }
 $("#settings").onclick = settingsDialog;
@@ -1302,5 +1304,5 @@ async function checkLastDoc() {
   const p = await api(`/api/pages/${m[1]}`).catch(() => null);
   if (!p || p.is_template) docLink("");
 }
-(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await checkLastDoc(); await route(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
+(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await checkLastDoc(); await route(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); watchBackup(); })();
 void download;

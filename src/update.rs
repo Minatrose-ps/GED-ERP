@@ -382,6 +382,7 @@ async fn bye(State(s): State<AppState>, body: String) -> Json<Value> {
 }
 
 fn shutdown(db: &crate::db::Db) -> ! {
+    crate::sauvegarde::a_la_fermeture(db);
     if let Ok(c) = db.lock() { let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"); }
     crate::say!("SilverDoc arrêté.");
     std::process::exit(0)
@@ -405,6 +406,9 @@ pub async fn idle_watchdog(win: Windows, db: crate::db::Db) {
         let (open, bye) = (g.0.len(), g.1);
         drop(g);
         if open == 0 && bye > 0 && t.saturating_sub(bye) >= AFTER_BYE {
+            // La sauvegarde peut durer : si une fenêtre a été rouverte entre-temps, on continue
+            crate::sauvegarde::a_la_fermeture(&db);
+            if !win.0.lock().unwrap().0.is_empty() { continue; }
             crate::say!("Dernière fenêtre fermée : arrêt de SilverDoc.");
             shutdown(&db);
         }

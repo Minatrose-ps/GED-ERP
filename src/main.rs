@@ -11,6 +11,7 @@ mod fichiers;
 mod import_pages;
 mod md;
 mod refs;
+mod sauvegarde;
 mod schema;
 mod templates;
 mod update;
@@ -74,6 +75,7 @@ pub fn app(state: api::AppState) -> Router {
         .route("/util.js", asset!("static/util.js", "text/javascript; charset=utf-8"))
         .route("/schema.js", asset!("static/schema.js", "text/javascript; charset=utf-8"))
         .route("/diagram.js", asset!("static/diagram.js", "text/javascript; charset=utf-8"))
+        .route("/sauvegarde.js", asset!("static/sauvegarde.js", "text/javascript; charset=utf-8"))
         .route("/slash.js", asset!("static/slash.js", "text/javascript; charset=utf-8"))
         .route("/diagram-icons.js", asset!("static/diagram-icons.js", "text/javascript; charset=utf-8"))
         .route("/cdc.js", asset!("static/cdc.js", "text/javascript; charset=utf-8"))
@@ -95,6 +97,7 @@ pub fn app(state: api::AppState) -> Router {
         .merge(doc::routes())
         .merge(fichiers::routes())
         .merge(update::routes())
+        .merge(sauvegarde::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
@@ -180,6 +183,7 @@ async fn main() -> anyhow::Result<()> {
     }
     if show { open_window(&url); }
     let ping = update::Windows::default();
+    tokio::spawn(sauvegarde::surveiller(db.clone()));
     // Arrêt automatique quand plus aucune fenêtre n'est ouverte (comme une application normale).
     let local = host == "127.0.0.1" || host == "localhost";
     if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {

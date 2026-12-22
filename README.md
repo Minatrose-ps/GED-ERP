@@ -86,6 +86,20 @@ Elles sont aussi téléchargeables depuis l'application (menus « Bases de donn�
 - Au premier lancement, chaque poste indique le nom de son utilisateur (modifiable en cliquant sur le nom en haut à droite). Il est enregistré avec chaque création, modification et version de l'historique ; c'est le « Last author » et le « Rédacteur » des exports.
 - Le bouton ⚙ Réglages ouvre l'éditeur du template d'export, le logo de la barre du haut, le menu et les mises à jour.
 
+## Sauvegarde sur OneDrive
+
+⚙ Réglages › **Sauvegarde OneDrive** : choisissez un dossier (un bouton propose votre OneDrive). SilverDoc y dépose une copie complète et vérifiée de la base et de la configuration, au démarrage, après vos modifications (toutes les 15 minutes au plus, réglable) et à la fermeture :
+
+```
+<dossier choisi>/SilverDoc/<nom du PC>/
+  SilverDoc-base.db     dernière sauvegarde (pages, images, schémas, réglages)
+  configuration.json    réglages et préférences d'affichage, lisibles
+  informations.json     date, poste, empreinte
+  historique/           une copie par jour d'utilisation (30 par défaut)
+```
+
+La base de travail reste dans `%APPDATA%\SilverDoc` : une base SQLite ouverte dans un dossier synchronisé peut être abîmée ou dédoublée. Rien n'est réécrit si rien n'a changé. Le jeton GitHub des mises à jour n'est jamais copié. **Restaurer** (même fenêtre, y compris depuis un autre PC) copie d'abord la base actuelle dans `backups/`. Le dossier choisi est propre au poste (`sauvegarde.json`, à côté de la base).
+
 ## Développement
 
 ```

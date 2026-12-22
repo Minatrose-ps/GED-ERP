@@ -69,7 +69,7 @@ pub fn fold_char(c: char) -> char {
 }
 
 /// Fonction SQL fold(texte) : recherches insensibles à la casse et aux accents.
-fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
+pub fn register_functions(conn: &Connection) -> rusqlite::Result<()> {
     use rusqlite::functions::FunctionFlags;
     conn.create_scalar_function("fold", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
         Ok(match ctx.get_raw(0) {
@@ -106,6 +106,15 @@ pub fn open(path: &str) -> anyhow::Result<Db> {
     }
     migrate_from(&conn, v)?;
     Ok(Arc::new(Mutex::new(conn)))
+}
+
+/// Met à niveau une copie à restaurer, avant de s'en servir (contrôle de version puis migrations).
+pub fn preparer(conn: &Connection) -> anyhow::Result<()> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !has_table(conn, "pages")? || v == 0 { anyhow::bail!("Ce fichier n'est pas une base SilverDoc"); }
+    if v > SCHEMA_VERSION { anyhow::bail!("Cette sauvegarde vient d'une version plus récente de SilverDoc : installez d'abord la dernière version"); }
+    register_functions(conn)?;
+    migrate_from(conn, v)
 }
 
 fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
