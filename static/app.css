@@ -1161,3 +1161,7 @@ button.kpi:hover { border-color: #fdba74; background: #fff7ed; }
 .acc-help { color: var(--muted); font-size: 13.5px; padding-left: 18px; }
 /* Compte lecteur : les commandes de modification sont masquées (le serveur les refuse de toute façon) */
 html.lecture :is(#new-page, #new-folder, #space-menu, #trash-link, #mainnav [data-nav="import"], .tree-item .add, .tree-item .more, .page-actions :is([data-edit], [data-sub], [data-del]), .doc-strip button, .set-tools [data-clean], .set-tools [data-trash]) { display: none !important; }
+.acc .avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+/* Liaison Microsoft 365 */
+.sp-box summary { cursor: pointer; font-weight: 600; }
+.m365-code { font-size: 26px; font-weight: 700; letter-spacing: .12em; margin: 8px 0; user-select: all; }

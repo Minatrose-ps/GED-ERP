@@ -10,6 +10,7 @@ mod db;
 mod doc;
 mod export;
 mod fichiers;
+mod graph;
 mod import_pages;
 mod md;
 mod nettoyage;
@@ -115,6 +116,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .route("/brouillon.js", asset!("static/brouillon.js", "text/javascript; charset=utf-8"))
         .route("/nettoyage.js", asset!("static/nettoyage.js", "text/javascript; charset=utf-8"))
         .route("/comptes.js", asset!("static/comptes.js", "text/javascript; charset=utf-8"))
+        .route("/m365.js", asset!("static/m365.js", "text/javascript; charset=utf-8"))
         .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
@@ -145,6 +147,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .merge(corbeille::routes())
         .merge(nettoyage::routes())
         .merge(comptes::routes())
+        .merge(graph::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), comptes::guard))
@@ -161,7 +164,7 @@ fn arg(name: &str) -> Option<String> {
 
 /// Dossier de données stable, indépendant du dossier où l'on décompresse le programme :
 /// une mise à jour (nouveau zip) retrouve donc toujours les mêmes données.
-fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> std::path::PathBuf {
     use std::path::PathBuf;
     if let Some(d) = std::env::var_os("SILVERDOC_DATA") { return PathBuf::from(d); }
     #[cfg(windows)]
@@ -245,6 +248,7 @@ async fn main() -> anyhow::Result<()> {
     if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {
         tokio::spawn(update::idle_watchdog(ping.clone(), db.clone()));
     }
+    tokio::spawn(graph::keep_in_sync(db.clone()));
     let app = app(api::AppState { db, port, ping }, local);
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())

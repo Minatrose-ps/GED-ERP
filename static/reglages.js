@@ -1,4 +1,5 @@
 // Utilisateur, logo et réglages.
+import { m365Dialog } from "./m365.js";
 import { $, $$, api, currentUser, esc, modal, setCurrentUser, toast, uploadImage } from "./util.js";
 import { appTheme, applyMenuPrefs, applyTheme, menuPrefs, resetSideWidth } from "./theme.js";
 import { renderTree } from "./arbre.js";
@@ -48,7 +49,7 @@ export async function settingsDialog() {
         <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>
       </div>
-      <label class="lbl">Entretien</label><div class="set-tools"><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><button class="btn" data-clean>🧹 Nettoyage de la base</button><button class="btn" data-trash>🗑 Corbeille</button>${isAdmin() ? `<button class="btn" data-acc>👥 Comptes</button>` : ""}</div>`,
+      <label class="lbl">Entretien</label><div class="set-tools"><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><button class="btn" data-clean>🧹 Nettoyage de la base</button><button class="btn" data-trash>🗑 Corbeille</button>${isAdmin() ? `<button class="btn" data-acc>👥 Comptes</button><button class="btn" data-m365>☁ Microsoft 365</button>` : ""}</div>`,
     footer: `<span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
@@ -62,6 +63,7 @@ export async function settingsDialog() {
   $("[data-tpl]", m.el).onclick = () => { m.close(); location.hash = "#/modele"; };
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
   const acc = $("[data-acc]", m.el); if (acc) acc.onclick = () => { m.close(); accountsDialog(); };
+  const ms = $("[data-m365]", m.el); if (ms) ms.onclick = () => { m.close(); m365Dialog(); };
   $("[data-clean]", m.el).onclick = () => { m.close(); cleanupDialog(); };
   $("[data-trash]", m.el).onclick = () => { m.close(); location.hash = "#/corbeille"; };
   $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };

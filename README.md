@@ -26,6 +26,7 @@ Puis ouvrir http://127.0.0.1:8080. Options :
 | `--host 127.0.0.1` | 127.0.0.1 | `0.0.0.0` pour donner l'accès aux collègues sur le réseau |
 | `--db FICHIER` | dossier de données (voir ci-dessous) | Fichier de données (pages, images, schémas) |
 | `--onglet` | | Ouvre SilverDoc dans un onglet du navigateur plutôt que dans sa propre fenêtre |
+| `--retirer-comptes` | | Supprime tous les comptes (mot de passe administrateur perdu) |
 | `--sans-fenetre` | | N'ouvre rien (serveur seul, par exemple sur un poste partagé) |
 
 Au lancement, SilverDoc s'ouvre dans **sa propre fenêtre** (mode application d'Edge ou de Chrome, sans onglets ni barre d'adresse), sinon dans le navigateur par défaut. Relancer SilverDoc alors qu'il tourne déjà rouvre simplement la fenêtre.
@@ -71,6 +72,10 @@ Variable d'environnement `SILVERDOC_BROWSER` : chemin d'Edge ou de Chrome pour l
 - **Exports** au template unique « Cahier des charges » (charte Hutchinson) : couverture (image en biais, type, titre sans version, Last author / Validated by / dates SilverDoc / version, classification, logo), historique des modifications, table des matières avec numéros de page, puis le contenu aux titres numérotés ; sur les pages suivantes le **cartouche processus** (logo IT PSS, site, destination, 4 cases du processus dont l'active en couleur, sous-processus, titre, nature, type, rédacteur, version, dates) et le pied (nom du document, classification, page n / N, logo « We make it possible », mention de propriété, liseré). PDF via Edge/Chrome (les longs tableaux sont coupés avec l'en-tête répété), Word au plus proche (sommaire Word mis à jour à l'ouverture). Excel : contenu, champs, dépendances ; schéma : tables, colonnes, relations avec la jointure SQL. Par page, par dossier ou pour un espace entier.
 - **Éditeur du template** (Réglages › « Ouvrir l'éditeur du template ») : aperçu A4 de la couverture et d'une page de contenu, chaque élément se **déplace à la souris** (ou aux flèches) et se règle au millimètre (position, largeur, taille du texte), marges du texte, hauteur du cartouche, couleurs (titres, processus…), images et logos (couverture, Hutchinson, IT PSS, We make it possible, liseré : par défaut ceux de la charte), et tous les textes. « Aperçu PDF » montre un document d'exemple de plusieurs pages.
 
+- **Filets de sécurité** : la suppression passe par une **corbeille** (30 jours, restauration à sa place) ; la saisie en cours est gardée en **brouillon** ; si quelqu'un d'autre a enregistré la page entre-temps, SilverDoc prévient avant d'écraser ; un réimport garde les blocs ajoutés à la main ; un export demande avant de remplacer un document existant ; un fichier renommé ou déplacé dans Teams reste rattaché à sa fiche.
+- **Nettoyage de la base** (⚙ Réglages) : efface les très anciennes versions et les images inutilisées, après aperçu et sauvegarde complète.
+- **Liaison Microsoft 365** (facultative) : un espace projet synchronisé avec son dossier Teams sans OneDrive, voir [docs/microsoft-365.md](docs/microsoft-365.md).
+
 ## Notices pour Copilot
 
 - [docs/notice-copilot-schema.md](docs/notice-copilot-schema.md) : générer le fichier de schéma (requête SQL Server prête à l'emploi + consignes d'enrichissement).
@@ -84,6 +89,8 @@ Elles sont aussi téléchargeables depuis l'application (menus « Bases de donn�
 ## Utilisateurs et historique
 
 - Au premier lancement, chaque poste indique le nom de son utilisateur (modifiable en cliquant sur le nom en haut à droite). Il est enregistré avec chaque création, modification et version de l'historique ; c'est le « Last author » et le « Rédacteur » des exports.
+- **Comptes et mots de passe** (facultatifs, ⚙ Réglages › 👥 Comptes) : trois rôles, lecteur, éditeur et administrateur. Sans compte, SilverDoc ne répond qu'au poste où il est installé. Pour donner l'accès aux collègues : créer d'abord son compte administrateur, puis lancer avec `--host 0.0.0.0`. Les échanges ne sont pas chiffrés : à garder sur le réseau interne, ou derrière un relais HTTPS.
+- Mot de passe administrateur perdu : `silverdoc --retirer-comptes` sur le poste (la documentation n'est pas touchée).
 - Le bouton ⚙ Réglages ouvre l'éditeur du template d'export, le logo de la barre du haut, le menu et les mises à jour.
 
 ## Développement
@@ -94,4 +101,4 @@ cargo run -- --open # lancer en local
 cargo build --release
 ```
 
-Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones), `static/` (interface : `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit la version Windows (installeur) à chaque push sur `main`, et les publie dans la Release « latest » (et dans une Release dédiée pour chaque tag `v*`).
+Structure : `src/` (serveur : `api.rs` pages et références, `schema.rs` bases de données, `import_pages.rs` import Copilot, `export.rs` Word/Excel/PDF, `annotate.rs` dessin des zones, `fichiers.rs` dossiers des projets, `corbeille.rs`, `nettoyage.rs`, `comptes.rs`, `graph.rs` liaison Microsoft 365), `static/` (interface, un module par écran ; `app.js` démarre l'ensemble ; tout nouveau fichier doit avoir sa route dans `main.rs` ; `viewer.js` lecture et panneau de capture, `editor.js` éditeur, `schema.js` schéma de base). La CI GitHub produit la version Windows (installeur) à chaque push sur `main`, et les publie dans la Release « latest » (et dans une Release dédiée pour chaque tag `v*`).

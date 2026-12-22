@@ -135,7 +135,7 @@ pub fn delete_space(c: &Connection, id: i64, author: &str) -> R<i64> {
         crate::db::keep_page_ids(c)?;
         c.execute("DELETE FROM spaces WHERE id=?1", [id])?;
         // Un futur espace peut recevoir le même identifiant : il ne doit pas hériter des éléments écartés
-        c.execute("DELETE FROM settings WHERE key=?1", [key])?;
+        c.execute("DELETE FROM settings WHERE key IN (?1, ?2)", [key, crate::graph::link_key(id)])?;
         Ok(t)
     })
 }

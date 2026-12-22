@@ -140,7 +140,7 @@ fn key(p: &FsPath) -> String {
 }
 
 /// Premier nom libre dans `dir` : « Titre.docx », puis « Titre (2).docx »…
-fn free_name(dir: &FsPath, stem: &str, ext: &str) -> String {
+pub fn free_name(dir: &FsPath, stem: &str, ext: &str) -> String {
     let ext = if ext.is_empty() { String::new() } else { format!(".{ext}") };
     let mut name = format!("{stem}{ext}");
     let mut i = 2;
