@@ -1,4 +1,5 @@
 // Bases de données : import, schéma visuel (cartes colorées, liens courbes), chemin de jointure.
+import { moveToTrash } from "./corbeille.js";
 import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS, fileDrop } from "./util.js";
 
 function askName(title, value = "") {
@@ -27,8 +28,8 @@ export async function renderDbList(main, current = (p) => p) {
     <div class="page-actions" style="margin-top:20px"><a class="btn primary" href="#/import/db">⬆ Importer ou mettre à jour un schéma</a></div></div>`;
   $$("[data-x]", main).forEach((b) => (b.onclick = () => download(`/api/export/db/${b.dataset.x}/xlsx`)));
   $$("[data-del]", main).forEach((b) => (b.onclick = async () => {
-    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ?`, "Supprimer"))) return;
-    await api(`/api/dbs/${b.dataset.del}`, { method: "DELETE" }); renderDbList(main);
+    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ? Elle reste 30 jours dans la corbeille.`, "Supprimer"))) return;
+    await moveToTrash(`/api/dbs/${b.dataset.del}`, `Base « ${b.dataset.name} »`); renderDbList(main);
   }));
 
 }

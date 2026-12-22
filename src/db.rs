@@ -33,7 +33,7 @@ pub const NEXT_PAGE_ID: &str = "(SELECT MAX(COALESCE((SELECT MAX(id) FROM pages)
 
 /// À appeler avant de supprimer des pages : retient le plus grand identifiant déjà donné.
 pub fn keep_page_ids(c: &Connection) -> rusqlite::Result<()> {
-    c.execute("INSERT INTO settings(key, value) SELECT 'max_page_id', CAST(MAX(id) AS TEXT) FROM pages WHERE true
+    c.execute("INSERT INTO settings(key, value) SELECT 'max_page_id', CAST(MAX(id) AS TEXT) FROM pages WHERE true HAVING MAX(id) IS NOT NULL
                ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(excluded.value AS INTEGER) > CAST(settings.value AS INTEGER)", [])?;
     Ok(())
 }
@@ -43,7 +43,7 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Migrations successives : la n-ième fait passer la base de la version n-1 à n.
 /// Ne JAMAIS modifier une migration publiée : en ajouter une nouvelle à la fin.
-const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS, V3_MODULES, V4_SCHEMAS_PERSO, V5_FICHE_DOC];
+const MIGRATIONS: &[&str] = &[BASE_SCHEMA, V2_AUTEURS, V3_MODULES, V4_SCHEMAS_PERSO, V5_FICHE_DOC, V6_CORBEILLE_COMPTES];
 
 /// v2 : auteurs (création, modification, révisions) et module de la page.
 const V2_AUTEURS: &str = r#"
@@ -78,6 +78,48 @@ ALTER TABLE db_modules ADD COLUMN custom INTEGER NOT NULL DEFAULT 0;
 const V5_FICHE_DOC: &str = r#"
 ALTER TABLE pages ADD COLUMN doc TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE spaces ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';
+"#;
+
+/// v6 : corbeille, brouillons, numéro de version des pages (alerte de modification simultanée), comptes.
+const V6_CORBEILLE_COMPTES: &str = r#"
+CREATE TABLE trash (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,             -- type de page, « dossier », « fichier », « espace » ou « base »
+  title TEXT NOT NULL,
+  space_id INTEGER,
+  space_name TEXT NOT NULL DEFAULT '',
+  pages INTEGER NOT NULL DEFAULT 0,
+  deleted_by TEXT NOT NULL DEFAULT '',
+  deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  payload TEXT NOT NULL           -- lignes supprimées, en JSON
+);
+CREATE TABLE drafts (
+  page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  user TEXT NOT NULL,
+  base_rev INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  saved_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(page_id, user)
+);
+ALTER TABLE pages ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+CREATE TRIGGER pages_rev AFTER UPDATE OF title, kind, code, summary, content, module ON pages
+WHEN new.kind<>'fichier' OR new.is_template=1
+BEGIN UPDATE pages SET rev=rev+1 WHERE id=new.id; END;
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password TEXT NOT NULL,         -- empreinte argon2id
+  role TEXT NOT NULL DEFAULT 'lecteur',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_login TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE sessions (
+  token TEXT PRIMARY KEY,         -- empreinte du jeton : la base seule ne permet pas de se connecter
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  seen_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 "#;
 
 /// Forme de recherche d'un texte : minuscules, sans accents (« Désignation » → « designation »).

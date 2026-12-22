@@ -113,11 +113,10 @@ async fn get_schema(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Sc
     Ok(Json(schema)) // mis en JSON une fois la base libérée
 }
 
-async fn delete_db(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
+async fn delete_db(State(s): State<AppState>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     backup_before_delete(&c)?;
-    c.execute("DELETE FROM dbs WHERE id=?1", [id])?;
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "trash": crate::corbeille::delete_db(&c, id, &crate::api::user_of(&headers))?})))
 }
 
 // ---------- Import ----------

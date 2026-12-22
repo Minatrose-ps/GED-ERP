@@ -1,7 +1,8 @@
 // Éditeur de page par blocs.
 import { attachSlash } from "./slash.js";
 import { diagramSvg, diagramPng, openDiagramEditor, emptyDiagram } from "./diagram.js";
-import { KINDS, SHORT, api, esc, h, $, $$, toast, modal, autocomplete, lookup, pickRef, uploadImage, confirmBox, refHtml } from "./util.js";
+import { KINDS, api, esc, h, $, $$, toast, modal, autocomplete, lookup, pickRef, uploadImage, confirmBox, refHtml } from "./util.js";
+import { draftNotice, editedData, resolveConflict, watchEditing } from "./brouillon.js";
 
 const BLOCK_TYPES = [
   ["heading", "Titre de section", "H2 / H3"],
@@ -92,22 +93,24 @@ function richTextarea(value, placeholder, onInput, { rows = 2, toolbar = true } 
  * Ouvre l'éditeur sur `page` (copie de travail) dans `root`.
  * Renvoie une fonction `isDirty()`.
  */
-export function openEditor(root, original, { onSaved, onCancel }) {
-  const page = structuredClone(original);
+/** `draft` : brouillon à reprendre ; `onRestart` : repartir de la page enregistrée ; `onCopied(id)` : saisie gardée dans une nouvelle page. */
+export function openEditor(root, original, { draft, onSaved, onCancel, onRestart, onCopied }) {
+  const page = Object.assign(structuredClone(original), draft?.data);
   page.content = page.content || { blocks: [], meta: {} };
   page.content.blocks = page.content.blocks || [];
   page.content.meta = Object.assign({ deps: [], tables: [] }, page.content.meta || {});
   const blocks = page.content.blocks;
-  let dirty = false, activeId = null;
-  const touch = () => { dirty = true; };
+  let dirty = !!draft, activeId = null, editing = null;
+  const touch = () => { dirty = true; editing?.touched(); };
 
   root.innerHTML = `<div class="editor">
     <div class="ed-bar">
-      <button class="btn primary" data-save>💾 Enregistrer</button><button class="btn" data-cancel>Annuler</button>
+      <button class="btn primary" data-save>💾 Enregistrer</button><button class="btn" data-cancel>Annuler</button><span class="ed-state" data-state aria-live="polite"></span>
       <span class="grow"></span>
       <button class="btn" data-md title="Convertir du Markdown (par ex. produit par Copilot) en blocs">📋 Coller du Markdown</button>
       ${page.is_template ? `<span class="kind k-libre">Template</span>` : ""}
     </div>
+    <div data-notice></div>
     <div class="ed-ident">
       <div class="ed-step"><i>1</i>Identité de la page</div>
       <input class="ed-title" data-title placeholder="Titre de la page">
@@ -130,6 +133,8 @@ export function openEditor(root, original, { onSaved, onCancel }) {
   $c.oninput = () => { page.code = $c.value; touch(); };
   $s.oninput = () => { page.summary = $s.value; touch(); };
   if (!page.title) setTimeout(() => $t.focus(), 50);
+  editing = watchEditing({ page, rev: draft ? draft.base_rev : original.rev, bar: $("[data-state]", root), notice: $("[data-notice]", root) });
+  if (draft) draftNotice($(".ed-ident", root).parentElement, original, draft, async () => { dirty = false; await editing.discard(); cleanup(); onRestart(); });
 
   // ---------- Dépendances déclarées ----------
   const renderDeps = () => {
@@ -592,19 +597,29 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     saving = true;
     try {
       while (pending.size) await Promise.all(pending);
-      await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: page.title, kind: page.kind, code: page.code, summary: page.summary, module: page.module || "", content: page.content } });
-      dirty = false; toast("Page enregistrée");
-      cleanup(); onSaved && onSaved();
-    } catch (e) { toast(e.message, true); }
+      await editing.settle();
+      const put = () => api(`/api/pages/${page.id}`, { method: "PUT", json: { ...editedData(page), base_rev: editing.rev() } });
+      let copied = null;
+      try { await put(); } catch (e) {
+        if (e.status !== 409) throw e;
+        const choice = await resolveConflict(page);
+        if (!choice) { editing.touched(); saving = false; return; }
+        if (choice.action === "copie") { copied = choice.id; await editing.discard(); } else { editing.rebase(choice.rev); await put(); }
+      }
+      dirty = false; toast(copied ? "Votre version est dans une nouvelle page" : "Page enregistrée");
+      cleanup();
+      if (copied) onCopied(copied); else onSaved && onSaved();
+    } catch (e) { editing.touched(); toast(e.message, true); }
     saving = false;
   };
   const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } };
   document.addEventListener("keydown", onKey);
-  const cleanup = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("paste", onPaste); };
+  const cleanup = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("paste", onPaste); editing.stop(); };
   $("[data-save]", root).onclick = save;
   $("[data-cancel]", root).onclick = async () => {
     if (dirty && !(await confirmBox("Abandonner les modifications non enregistrées ?", "Abandonner"))) return;
+    if (dirty) await editing.discard();
     dirty = false; cleanup(); onCancel && onCancel();
   };
-  return { isDirty: () => dirty, cleanup };
+  return { isDirty: () => dirty, flush: editing.flush, unsent: editing.unsent, cleanup };
 }

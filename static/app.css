@@ -1117,3 +1117,28 @@ mark.hl.cur { background: #fb923c; box-shadow: 0 0 0 3px #ea580c; }
 button.kpi { font: inherit; text-align: left; cursor: pointer; }
 button.kpi:hover { border-color: #fdba74; background: #fff7ed; }
 .proj .kpis { margin: 0 0 14px; }
+
+/* ---------- Corbeille ---------- */
+#trash-link { flex: none; display: flex; align-items: center; gap: 9px; padding: 9px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; text-decoration: none; }
+#trash-link:hover { color: var(--ink); }
+#trash-link .ni { display: inline-flex; }
+#trash-link svg { width: 17px; height: 17px; }
+#sidebar.hidden #trash-link { display: none; }
+.toast button { margin-left: 14px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.trash-list .folder-row { cursor: default; gap: 12px; }
+.trash-list .tr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.trash-list small { color: var(--muted); }
+.trash-list .tr-when { display: flex; flex-direction: column; text-align: right; font-size: 13px; color: var(--muted); }
+.trash-list .folder-row .kind { margin-left: 0; }
+
+/* ---------- Brouillon et modification simultanée ---------- */
+.ed-state { font-size: 12.5px; color: var(--muted); margin-left: 8px; }
+.ed-note { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: 14px; }
+.ed-note > span { flex: 1; }
+.ed-note .btn { flex: none; }
+.ed-note.warn { border-color: #f59e0b88; background: color-mix(in srgb, #f59e0b 14%, var(--panel)); }
+.conflict-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 14px 0; }
+.conflict-acts .btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 4px; padding: 12px 14px; height: auto; white-space: normal; }
+.conflict-acts small { color: var(--muted); font-weight: 400; }
+.conflict-prev { border-top: 1px solid var(--line); padding-top: 10px; }
+.conflict-prev summary { cursor: pointer; color: var(--muted); }

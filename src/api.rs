@@ -60,6 +60,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/pages", post(create_page))
         .route("/api/pages/{id}", get(get_page).put(update_page).delete(delete_page))
         .route("/api/pages/{id}/move", post(move_page))
+        .route("/api/pages/{id}/rev", get(page_rev))
+        .route("/api/pages/{id}/draft", get(get_draft).put(put_draft).delete(delete_draft))
         .route("/api/pages/{id}/revisions", get(list_revisions))
         .route("/api/revisions/{id}", get(get_revision))
         .route("/api/resolve", get(resolve_ref))
@@ -144,17 +146,10 @@ async fn update_space(State(s): State<AppState>, Path(id): Path<i64>, Json(b): J
     Ok(Json(json!({"ok": true, "disk": disk})))
 }
 
-async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
+async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     backup_before_delete(&c)?;
-    atomic(&c, || {
-        crate::db::keep_page_ids(&c)?;
-        c.execute("DELETE FROM spaces WHERE id=?1", [id])?;
-        // Un futur espace peut recevoir le même identifiant : il ne doit pas hériter des éléments écartés
-        c.execute("DELETE FROM settings WHERE key=?1", [format!("ignore_{id}")])?;
-        Ok(())
-    })?;
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "trash": crate::corbeille::delete_space(&c, id, &user_of(&headers))?})))
 }
 
 /// Copie de la base avant une suppression en masse (espace, base documentée) : elle reste récupérable.
@@ -214,7 +209,7 @@ async fn list_templates(State(s): State<AppState>) -> R<Json<Value>> {
 
 pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
     c.prepare_cached(
-        "SELECT id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, created_at, updated_at, created_by, updated_by, module FROM pages WHERE id=?1",
+        "SELECT id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, created_at, updated_at, created_by, updated_by, module, rev FROM pages WHERE id=?1",
     )?
     .query_row([id], |r| {
             let content: String = r.get(7)?;
@@ -224,7 +219,7 @@ pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
                 "summary": r.get::<_, String>(6)?, "content": serde_json::from_str::<Value>(&content).unwrap_or(json!({"blocks":[]})),
                 "is_template": r.get::<_, i64>(8)? == 1, "template_id": r.get::<_, Option<i64>>(9)?,
                 "created_at": r.get::<_, String>(10)?, "updated_at": r.get::<_, String>(11)?,
-                "created_by": r.get::<_, String>(12)?, "updated_by": r.get::<_, String>(13)?, "module": r.get::<_, String>(14)?,
+                "created_by": r.get::<_, String>(12)?, "updated_by": r.get::<_, String>(13)?, "module": r.get::<_, String>(14)?, "rev": r.get::<_, i64>(15)?,
             }))
         })
     .optional()
@@ -355,10 +350,12 @@ pub fn locate(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
     Ok(())
 }
 
-async fn get_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
+async fn get_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let mut p = page_row(&c, id)?.ok_or_else(not_found)?;
     enrich(&c, &mut p)?;
+    // Brouillon laissé par cette personne sur la page
+    p["draft_at"] = json!(c.query_row("SELECT saved_at FROM drafts WHERE page_id=?1 AND user=?2", params![id, user_of(&headers)], |r| r.get::<_, String>(0)).optional()?);
     Ok(Json(p))
 }
 
@@ -392,6 +389,9 @@ pub struct PageIn {
     pub template_id: Option<i64>,
     #[serde(default)]
     pub module: Option<String>,
+    /// Version de la page sur laquelle la modification a été faite : si elle a changé depuis, l'enregistrement est refusé.
+    #[serde(default)]
+    pub base_rev: Option<i64>,
     /// Utilisateur à l'origine de l'écriture (en-tête X-SilverDoc-User).
     #[serde(skip)]
     pub author: String,
@@ -495,28 +495,70 @@ pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
 async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(mut b): Json<PageIn>) -> R<Json<Value>> {
     b.author = user_of(&headers);
     let c = s.db.lock().unwrap();
-    atomic(&c, || {
-        let before = crate::fichiers::before_change(&c, id);
-        write_page(&c, id, &b)?;
+    let rev = save_page(&c, id, &b)?;
+    Ok(Json(json!({"ok": true, "rev": rev})))
+}
+
+/// Enregistre une page modifiée dans l'interface ; renvoie son nouveau numéro de version.
+fn save_page(c: &Connection, id: i64, b: &PageIn) -> R<i64> {
+    let rev = || -> R<(i64, String)> { c.query_row("SELECT rev, updated_by FROM pages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(not_found) };
+    atomic(c, || {
+        let (now, by) = rev()?;
+        if b.base_rev.is_some_and(|r| r != now) {
+            let who = if by.is_empty() { "quelqu'un d'autre".to_string() } else { by };
+            return Err(AppError(StatusCode::CONFLICT, format!("Cette page a été modifiée par {who} pendant que vous la modifiiez.")));
+        }
+        let before = crate::fichiers::before_change(c, id);
+        write_page(c, id, b)?;
         // Dossier impossible à renommer sur le disque : la page garde aussi son ancien nom
-        crate::fichiers::after_change(&c, id, before).map_err(bad)
-    })?;
+        crate::fichiers::after_change(c, id, before).map_err(bad)?;
+        if b.base_rev.is_some() { c.execute("DELETE FROM drafts WHERE page_id=?1 AND user=?2", params![id, b.author])?; }
+        Ok(rev()?.0)
+    })
+}
+
+async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    Ok(Json(json!({"ok": true, "trash": crate::corbeille::delete_page(&c, id, &user_of(&headers))?})))
+}
+
+/// Version actuelle d'une page (numéro, auteur) et autres personnes qui ont un brouillon récent dessus.
+async fn page_rev(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    let mut v = c.query_row("SELECT rev, updated_by, updated_at FROM pages WHERE id=?1", [id], |r| Ok(json!({"rev": r.get::<_, i64>(0)?, "updated_by": r.get::<_, String>(1)?, "updated_at": r.get::<_, String>(2)?})))
+        .optional()?.ok_or_else(not_found)?;
+    let others: Vec<String> = c.prepare_cached("SELECT user FROM drafts WHERE page_id=?1 AND user<>?2 AND saved_at > datetime('now','-10 minutes') ORDER BY user")?
+        .query_map(params![id, user_of(&headers)], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    v["editing"] = json!(others);
+    Ok(Json(v))
+}
+
+// ---------- Brouillons ----------
+
+async fn get_draft(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    let v = c.query_row("SELECT base_rev, data, saved_at FROM drafts WHERE page_id=?1 AND user=?2", params![id, user_of(&headers)], |r| {
+        Ok(json!({"base_rev": r.get::<_, i64>(0)?, "data": serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or(Value::Null), "saved_at": r.get::<_, String>(2)?}))
+    }).optional()?;
+    Ok(Json(v.unwrap_or(Value::Null)))
+}
+
+#[derive(Deserialize)]
+struct DraftIn { base_rev: i64, data: Value }
+
+/// Modifications en cours d'une page, gardées à part : la page elle-même ne change qu'à l'enregistrement.
+async fn put_draft(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(b): Json<DraftIn>) -> R<Json<Value>> {
+    let c = s.db.lock().unwrap();
+    if !c.prepare_cached("SELECT 1 FROM pages WHERE id=?1")?.exists([id])? { return Err(not_found()); }
+    c.execute(
+        "INSERT INTO drafts(page_id, user, base_rev, data) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(page_id, user) DO UPDATE SET base_rev=excluded.base_rev, data=excluded.data, saved_at=datetime('now')",
+        params![id, user_of(&headers), b.base_rev, b.data.to_string()],
+    )?;
     Ok(Json(json!({"ok": true})))
 }
 
-async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
-    // Supprimer un dossier ne supprime jamais les pages rangées dedans : elles remontent d'un niveau
-    let tx = c.unchecked_transaction()?;
-    crate::fichiers::before_delete(&c, id).map_err(bad)?;
-    crate::db::keep_page_ids(&c)?;
-    let folder: Option<(String, Option<i64>, Option<i64>)> = c.query_row("SELECT kind, parent_id, space_id FROM pages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-    if let Some(("dossier", parent, space)) = folder.as_ref().map(|(k, p, s)| (k.as_str(), *p, *s)) {
-        let base: i64 = c.query_row("SELECT COALESCE(MAX(position),0) FROM pages WHERE space_id IS ?1 AND parent_id IS ?2", params![space, parent], |r| r.get(0))?;
-        c.execute("UPDATE pages SET parent_id=?1, position=?3+position WHERE parent_id=?2", params![parent, id, base])?;
-    }
-    c.execute("DELETE FROM pages WHERE id=?1", [id])?;
-    tx.commit()?;
+async fn delete_draft(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
+    s.db.lock().unwrap().execute("DELETE FROM drafts WHERE page_id=?1 AND user=?2", params![id, user_of(&headers)])?;
     Ok(Json(json!({"ok": true})))
 }
 

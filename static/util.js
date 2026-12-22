@@ -58,7 +58,7 @@ export async function api(path, opts = {}) {
   const r = await fetch(path, o).catch(() => { throw new Error("SilverDoc ne répond plus : relancez l'application."); });
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((data && data.error) || `Erreur ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Erreur ${r.status}`), { status: r.status, data });
   return data;
 }
 
@@ -67,10 +67,13 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 
-export function toast(msg, err = false) {
-  const t = h(`<div class="toast ${err ? "err" : ""}">${esc(msg)}</div>`);
+/** Message bref en bas de l'écran. `action` : { label, run } ajoute un bouton (ex. « Annuler ») et le laisse plus longtemps. */
+export function toast(msg, err = false, action = null) {
+  document.querySelector(".toast")?.remove();
+  const t = h(`<div class="toast ${err ? "err" : ""}" role="status">${esc(msg)}${action ? `<button>${esc(action.label)}</button>` : ""}</div>`);
+  if (action) t.querySelector("button").onclick = () => { t.remove(); action.run(); };
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), err ? 6000 : 2600);
+  setTimeout(() => t.remove(), action ? 10000 : err ? 6000 : 2600);
 }
 
 // ---------- Références ----------
@@ -362,4 +365,19 @@ export function fileDrop(accept, label, onFile) {
   el.ondragleave = () => el.classList.remove("over");
   el.ondrop = (e) => { e.preventDefault(); el.classList.remove("over"); take(e.dataTransfer.files[0]); };
   return el;
+}
+
+/** Menu contextuel : [{ label, run, danger }] ou « - » pour un trait. */
+export function popMenu(anchor, items, ev) {
+  document.querySelector(".ctx-menu")?.remove();
+  const m = h(`<div class="ctx-menu">${items.map((x, i) => (x === "-" ? "<hr>" : `<button data-i="${i}" class="${x.danger ? "danger" : ""}">${x.label}</button>`)).join("")}</div>`);
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(ev ? ev.clientX : r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${Math.min(ev ? ev.clientY : r.bottom + 4, innerHeight - m.offsetHeight - 8)}px`;
+  const close = () => { m.remove(); document.removeEventListener("mousedown", out, true); };
+  const out = (e) => { if (!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener("mousedown", out, true));
+  addEventListener("hashchange", close, { once: true });
+  m.onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; close(); items[+b.dataset.i].run(); };
 }

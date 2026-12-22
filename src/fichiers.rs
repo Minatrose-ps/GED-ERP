@@ -656,6 +656,10 @@ fn ignored_list(c: &Connection, space: i64) -> HashSet<String> {
 pub fn add_ignored(c: &Connection, space: i64, rels: &[String]) {
     let mut l = ignored_list(c, space);
     l.extend(rels.iter().cloned());
+    save_ignored(c, space, l);
+}
+
+fn save_ignored(c: &Connection, space: i64, l: HashSet<String>) {
     let mut v: Vec<String> = l.into_iter().collect();
     v.sort();
     let _ = c.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![format!("ignore_{space}"), json!(v).to_string()]);
@@ -915,7 +919,7 @@ pub fn before_delete(c: &Connection, id: i64) -> Result<(), String> {
     let Some(n) = node(c, id) else { return Ok(()) };
     let Some(root) = space_root(c, n.space) else { return Ok(()) };
     let ids = |sql: &str| -> Vec<i64> { c.prepare(sql).and_then(|mut st| st.query_map([id], |r| r.get(0))?.collect()).unwrap_or_default() };
-    let place = |id: i64| folder_dir(c, id).or_else(|| file_path(c, id));
+    let place = |id: i64| place(c, id);
     let mut gone = vec![place(id)];
     if n.kind == "dossier" {
         // Les pages du dossier remontent d'un niveau : leurs fichiers et sous-dossiers aussi
@@ -938,6 +942,19 @@ pub fn before_delete(c: &Connection, id: i64) -> Result<(), String> {
     let rels: Vec<String> = gone.into_iter().flatten().filter(|p| p.exists() && p.starts_with(&root) && p != &root).map(|p| rel(&root, &p)).collect();
     if !rels.is_empty() { add_ignored(c, n.space, &rels); }
     Ok(())
+}
+
+/// Emplacement d'un dossier ou d'un document sur le disque.
+pub fn place(c: &Connection, id: i64) -> Option<PathBuf> { folder_dir(c, id).or_else(|| file_path(c, id)) }
+
+/// Élément sorti de la corbeille : il n'est plus écarté, et rejoint sa place si son dossier a changé entre-temps.
+pub fn restored(c: &Connection, id: i64, old: Option<&str>) -> Result<(), String> {
+    let (Some(n), Some(old)) = (node(c, id), old.map(PathBuf::from)) else { return Ok(()) };
+    let Some(root) = space_root(c, n.space) else { return Ok(()) };
+    let mut l = ignored_list(c, n.space);
+    if l.remove(&rel(&root, &old)) { save_ignored(c, n.space, l); }
+    let setting = n.content["folder"]["path"].as_str().unwrap_or("").to_string();
+    after_change(c, id, Some(Before { kind: n.kind, path: Some(old), setting }))
 }
 
 async fn seen(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {

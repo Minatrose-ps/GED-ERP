@@ -1,6 +1,6 @@
 // Éditeur du template d'export : aperçu A4 en direct (couverture + page de contenu),
 // éléments déplaçables à la souris, couleurs, images, textes et marges.
-import { api, esc, h, $, $$, toast, confirmBox, uploadImage } from "/util.js";
+import { api, esc, $, $$, toast, confirmBox, uploadImage } from "/util.js";
 import { cdcCss, coverHtml, headerHtml, footerHtml, sampleDoc } from "/cdc.js";
 
 const PX_MM = 96 / 25.4;

@@ -4,6 +4,7 @@
 mod annotate;
 mod api;
 mod cartouche;
+mod corbeille;
 mod db;
 mod doc;
 mod export;
@@ -92,6 +93,20 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .route("/app.css", asset!("static/app.css", "text/css; charset=utf-8"))
         .route("/theme-doux.css", asset!("static/theme-doux.css", "text/css; charset=utf-8"))
         .route("/app.js", asset!("static/app.js", "text/javascript; charset=utf-8"))
+        .route("/etat.js", asset!("static/etat.js", "text/javascript; charset=utf-8"))
+        .route("/theme.js", asset!("static/theme.js", "text/javascript; charset=utf-8"))
+        .route("/arbre.js", asset!("static/arbre.js", "text/javascript; charset=utf-8"))
+        .route("/dossiers.js", asset!("static/dossiers.js", "text/javascript; charset=utf-8"))
+        .route("/espaces.js", asset!("static/espaces.js", "text/javascript; charset=utf-8"))
+        .route("/pages.js", asset!("static/pages.js", "text/javascript; charset=utf-8"))
+        .route("/projet.js", asset!("static/projet.js", "text/javascript; charset=utf-8"))
+        .route("/fiche.js", asset!("static/fiche.js", "text/javascript; charset=utf-8"))
+        .route("/recherche.js", asset!("static/recherche.js", "text/javascript; charset=utf-8"))
+        .route("/reglages.js", asset!("static/reglages.js", "text/javascript; charset=utf-8"))
+        .route("/maj.js", asset!("static/maj.js", "text/javascript; charset=utf-8"))
+        .route("/import.js", asset!("static/import.js", "text/javascript; charset=utf-8"))
+        .route("/corbeille.js", asset!("static/corbeille.js", "text/javascript; charset=utf-8"))
+        .route("/brouillon.js", asset!("static/brouillon.js", "text/javascript; charset=utf-8"))
         .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
@@ -119,6 +134,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .merge(doc::routes())
         .merge(fichiers::routes())
         .merge(update::routes())
+        .merge(corbeille::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| async move {
@@ -200,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
         Err(e) => fatal(&e.to_string()),
     };
     db::seed(&db.lock().unwrap())?;
+    corbeille::purge(&db.lock().unwrap())?;
     say!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
     match export::find_browser() {
         Some(b) => say!("Export PDF via : {}", b.display()),
