@@ -22,6 +22,36 @@ async function loadTree() {
   state.tree = state.space ? await api(`/api/spaces/${state.space}/tree`) : [];
   renderTree();
 }
+// ---------- Thème de l'application (propre à chaque poste) ----------
+// « verre » : thème d'origine (barre du haut + arborescence). « doux » : blanc cassé en relief,
+// un seul menu latéral (navigation, recherche, espaces, réglages), repliable, avec mode nuit.
+const SEARCH_PH = $("#search").placeholder;
+function appTheme() { return localStorage.getItem("theme") === "doux" ? "doux" : "verre"; }
+function isCollapsed() { return document.documentElement.classList.contains("m-col"); }
+function setCollapsed(on) { localStorage.setItem("menuCol", on ? "1" : "0"); applyTheme(); }
+function applyTheme() {
+  const doux = appTheme() === "doux", cl = document.documentElement.classList;
+  cl.toggle("th-doux", doux);
+  cl.toggle("nuit", doux && localStorage.getItem("nuit") === "1");
+  cl.toggle("m-col", doux && localStorage.getItem("menuCol") === "1");
+  $("#nuit-btn").setAttribute("aria-pressed", String(cl.contains("nuit")));
+  if (doux) {
+    // Les éléments de la barre du haut rejoignent le menu latéral (mêmes boutons, mêmes actions)
+    $("#brand-slot").append($("#brand")); $("#back-slot").append($("#back"));
+    $("#search-slot").append($("#search-wrap")); $("#nav-slot").append($("#mainnav"));
+    $("#foot-slot").append($("#settings")); $("#user-row").append($("#user-chip"), $("#quit"));
+    $("#search").placeholder = "Rechercher…   Ctrl+K";
+  } else {
+    $("#topbar").append(...["#brand", "#back", "#mainnav", "#search-wrap", "#user-chip", "#settings", "#quit"].map((x) => $(x)));
+    $("#search").placeholder = SEARCH_PH;
+  }
+}
+applyTheme();
+$("#menu-col").onclick = () => setCollapsed(!isCollapsed());
+$("#menu-spaces").onclick = () => { if (isCollapsed()) setCollapsed(false); };
+$("#menu-search").onclick = () => { setCollapsed(false); $("#search").focus(); };
+$("#nuit-btn").onclick = () => { localStorage.setItem("nuit", localStorage.getItem("nuit") === "1" ? "0" : "1"); applyTheme(); };
+
 // ---------- Personnalisation du menu (propre à chaque poste) ----------
 const MENU_DEFAULT = { code: "below", dot: true, wrap: false, size: "normal", add: true };
 function menuPrefs() { return { ...MENU_DEFAULT, ...JSON.parse(localStorage.getItem("menuPrefs") || "{}") }; }
@@ -556,10 +586,10 @@ function showSearchHits(id) {
   $("[data-x]", bar).onclick = clear;
   setTimeout(() => go(1), 150);
 }
-document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.target.closest("textarea, .editor input")) { e.preventDefault(); search.focus(); search.select(); } });
+document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.target.closest("textarea, .editor input")) { e.preventDefault(); if (isCollapsed()) setCollapsed(false); search.focus(); search.select(); } });
 
 // ---------- Vues ----------
-function setNav(name) { $$("#topbar nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === name)); }
+function setNav(name) { $$("#mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === name)); }
 /** `canvas` : la vue gère elle-même son défilement (schéma) ; sinon la zone principale défile. */
 function showSidebar(on, canvas = false) { $("#sidebar").classList.toggle("hidden", !on); main.classList.toggle("full", canvas); }
 
@@ -578,7 +608,7 @@ function pushNav() {
 /** « Documentation » ramène à la dernière page de doc vue (jamais un template, jamais une page supprimée). */
 function docLink(hash) {
   if (hash !== undefined) { if (hash) localStorage.setItem("lastDoc", hash); else localStorage.removeItem("lastDoc"); }
-  $('#topbar nav a[data-nav="doc"]').setAttribute("href", localStorage.getItem("lastDoc") || "#/");
+  $('#mainnav a[data-nav="doc"]').setAttribute("href", localStorage.getItem("lastDoc") || "#/");
 }
 function renderBack() {
   const prev = nav.stack[nav.stack.length - 2];
@@ -617,7 +647,7 @@ $("#user-chip").onclick = () => askUser(true);
 /** Logo de la société dans la barre du haut (réglage du cartouche). */
 async function renderBrand(conf) {
   conf = conf || (await api("/api/settings/cartouche").catch(() => null))?.conf;
-  const logo = $("#topbar .logo");
+  const logo = $("#brand");
   logo.innerHTML = conf?.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><span>SilverDoc</span>` : `📘 <span>SilverDoc</span>`;
 }
 
@@ -627,7 +657,14 @@ async function settingsDialog() {
   let logoId = conf.logo_id || null;
   const m = modal({
     title: "Réglages", wide: true,
-    body: `<div class="set-grid">
+    body: `<label class="lbl" style="margin-top:0">Thème de l'application</label>
+      <div class="app-th-row">
+        <button type="button" class="app-th" data-th="verre"><span class="ath-mini ath-verre"><i></i><b></b><em></em></span><b>Verre lumineux</b><small>Le thème d'origine : barre du haut et arborescence</small></button>
+        <button type="button" class="app-th" data-th="doux"><span class="ath-mini ath-doux"><i></i><b></b><em></em></span><b>Doux</b><small>Blanc cassé en relief, un seul menu latéral repliable</small></button>
+        <label class="app-th-nuit"><input type="checkbox" data-nuit> Mode nuit <small>(thème Doux)</small></label>
+      </div>
+      <p class="app-th-note">Propre à ce poste, appliqué tout de suite.</p>
+      <div class="set-grid">
         <div><label class="lbl">Template des exports Word et PDF</label>
           <p style="margin:0 0 10px;color:var(--muted)">Un seul modèle, « ${esc(tplName)} » (renommable dans l'éditeur) : couverture, historique, sommaire, cartouche processus et pied de page. Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
           <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button></div>
@@ -648,6 +685,13 @@ async function settingsDialog() {
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
   $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
   renderLogo();
+  const renderTh = () => {
+    $$("[data-th]", m.el).forEach((b) => b.classList.toggle("on", b.dataset.th === appTheme()));
+    const n = $("[data-nuit]", m.el); n.checked = localStorage.getItem("nuit") === "1"; n.disabled = appTheme() !== "doux";
+  };
+  $$("[data-th]", m.el).forEach((b) => (b.onclick = () => { localStorage.setItem("theme", b.dataset.th); applyTheme(); renderTh(); }));
+  $("[data-nuit]", m.el).onchange = (e) => { localStorage.setItem("nuit", e.target.checked ? "1" : "0"); applyTheme(); };
+  renderTh();
 }
 $("#settings").onclick = settingsDialog;
 
@@ -774,8 +818,8 @@ async function updateDialog() {
   if (c.has_token && c.current.platform) check();
 }
 // Clic droit (ou Alt+clic) sur le logo de la barre : ouvre directement les réglages
-$("#topbar .logo").addEventListener("contextmenu", (e) => { e.preventDefault(); settingsDialog(); });
-$("#topbar .logo").addEventListener("click", (e) => { if (e.altKey) { e.preventDefault(); settingsDialog(); } });
+$("#brand").addEventListener("contextmenu", (e) => { e.preventDefault(); settingsDialog(); });
+$("#brand").addEventListener("click", (e) => { if (e.altKey) { e.preventDefault(); settingsDialog(); } });
 
 async function viewHome() {
   setNav("doc"); showSidebar(true); setLabel("Accueil");
