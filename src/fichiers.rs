@@ -190,7 +190,7 @@ pub fn sync_dirs(c: &Connection, space: i64) -> Result<usize, String> {
 // ---------- Vue d'ensemble d'un espace ----------
 
 /// Page d'un espace, avec ce qu'il faut pour la situer sur le disque et résumer sa fiche.
-struct Item { parent: Option<i64>, kind: String, title: String, setting: String, color: String, processus: String, name: String, mtime: i64, seen: i64, modified_by: String, to_read: bool, doc: String }
+struct Item { parent: Option<i64>, kind: String, title: String, setting: String, color: String, processus: String, name: String, mtime: i64, size: u64, seen: i64, modified_by: String, to_read: bool, doc: String }
 
 /// Toutes les pages d'un espace lues en une seule requête, et leur emplacement sur le disque
 /// (calculé une fois par dossier). Sert à tout ce qui porte sur l'espace entier.
@@ -201,7 +201,7 @@ impl Layout {
         let meta = crate::doc::space_meta(c, space);
         let mut st = c.prepare_cached(
             "SELECT id, parent_id, kind, title, x->>'$.folder.path', x->>'$.folder.color', x->>'$.folder.processus',
-                    x->>'$.file.name', x->>'$.file.mtime', x->>'$.file.seen', x->>'$.file.modified_by', x->>'$.file.a_lire', doc
+                    x->>'$.file.name', x->>'$.file.mtime', x->>'$.file.seen', x->>'$.file.modified_by', x->>'$.file.a_lire', doc, x->>'$.file.size'
              FROM (SELECT id, parent_id, kind, title, CASE WHEN kind IN ('dossier','fichier') AND json_valid(content) THEN content ELSE '{}' END AS x,
                           CASE WHEN kind='fichier' THEN doc ELSE '' END AS doc
                    FROM pages WHERE space_id=?1 AND is_template=0)",
@@ -213,7 +213,7 @@ impl Layout {
         let items = st.query_map([space], |r| {
             Ok((r.get(0)?, Item {
                 parent: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, setting: text(r, 4).trim().to_string(), color: text(r, 5), processus: text(r, 6),
-                name: text(r, 7).trim().to_string(), mtime: int(r, 8), seen: int(r, 9), modified_by: text(r, 10), to_read: int(r, 11) != 0, doc: text(r, 12),
+                name: text(r, 7).trim().to_string(), mtime: int(r, 8), seen: int(r, 9), modified_by: text(r, 10), to_read: int(r, 11) != 0, doc: text(r, 12), size: int(r, 13).max(0) as u64,
             }))
         })?.collect::<Result<_, _>>()?;
         Ok(Layout { root: root_of(&meta), meta, items, dirs: RefCell::default() })
@@ -243,6 +243,11 @@ impl Layout {
     pub fn shown(&self, id: i64) -> Option<(Option<String>, &str)> {
         let (root, it) = (self.root.as_ref()?, self.items.get(&id)?);
         Some((self.container(Some(id), 0).map(|d| rel(root, &d)), &it.setting))
+    }
+
+    /// Dossiers par emplacement : (identifiant, couleur, processus).
+    fn known(&self) -> HashMap<String, (i64, String, String)> {
+        self.folders().filter_map(|(id, d)| { let i = &self.items[&id]; Some((key(&d?), (id, i.color.clone(), i.processus.clone()))) }).collect()
     }
 
     /// Processus et sous-processus hérités des dossiers parents.
@@ -873,8 +878,7 @@ fn insert_tracked(c: &Connection, space: i64, parent: Option<i64>, title: &str, 
 
 /// Crée les dossiers et documents SilverDoc de chemins (relatifs à `root`) présents sur le disque.
 fn adopt_paths(c: &Connection, space: i64, root: &FsPath, lay: &Layout, dirs: &[String], files: &[String], author: &str) -> R<(usize, usize)> {
-    let known = lay.folders().filter_map(|(id, d)| { let i = &lay.items[&id]; Some((key(&d?), (id, i.color.clone(), i.processus.clone()))) }).collect();
-    let mut folders = Folders { c, space, root, author, known, created: 0 };
+    let mut folders = Folders { c, space, root, author, known: lay.known(), created: 0 };
     // Un même fichier n'est rattaché qu'une fois (doublons de la requête ou fichier déjà suivi)
     let mut tracked: HashSet<String> = lay.items.values().filter_map(|i| lay.file(i)).map(|f| key(&f)).collect();
     let mut dirs = dirs.to_vec();
@@ -898,6 +902,92 @@ fn adopt_paths(c: &Connection, space: i64, root: &FsPath, lay: &Layout, dirs: &[
     Ok((folders.created, docs))
 }
 
+/// Dossiers et documents renommés ou déplacés dans Teams : la page garde sa fiche, ses versions et ses liens,
+/// seul l'emplacement change. Un élément n'est reconnu que s'il n'y a aucun doute (un seul candidat).
+fn follow_renames(c: &Connection, space: i64, root: &FsPath, disk: &Disk, mut lay: Layout, author: &str) -> R<(usize, Layout)> {
+    let mut found = 0;
+    // Dossiers : le nouveau contient au moins la moitié de ce que contenait l'ancien. Les parents d'abord,
+    // puis l'espace est relu : le contenu d'un dossier renommé retrouve sa place avec lui.
+    loop {
+        let (new_dirs, _) = disk.orphans(c, space, root, &lay);
+        if new_dirs.is_empty() { break; }
+        let mut gone: Vec<(PathBuf, i64)> = lay.folders().filter_map(|(id, d)| Some((d?, id))).filter(|(d, id)| d.starts_with(root) && !d.exists() && !FsPath::new(&lay.items[id].setting).is_absolute()).collect();
+        gone.sort();
+        let names = |paths: &mut dyn Iterator<Item = &PathBuf>, dir: &FsPath| -> HashSet<String> {
+            paths.filter(|p| p.parent() == Some(dir)).filter_map(|p| Some(key(FsPath::new(p.file_name()?)))).collect()
+        };
+        let hit = gone.into_iter().find_map(|(dir, id)| {
+            let known: Vec<PathBuf> = lay.items.iter().filter(|(_, i)| i.parent == Some(id)).filter_map(|(k, i)| if i.kind == "dossier" { lay.container(Some(*k), 0) } else { lay.file(i) }).collect();
+            let known = names(&mut known.iter(), &dir);
+            if known.is_empty() { return None; }
+            let mut same: Vec<(usize, &PathBuf)> = new_dirs.iter().map(|d| {
+                let inside = names(&mut disk.dirs.iter().chain(disk.files.iter().map(|f| &f.path)), d);
+                (known.intersection(&inside).count(), *d)
+            }).filter(|(n, _)| n * 2 >= known.len() && *n > 0).collect();
+            same.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+            match same[..] { [(_, d)] => Some((id, dir, d.clone())), [(a, d), (b, _), ..] if a > b => Some((id, dir, d.clone())), _ => None }
+        });
+        let Some((id, old, new)) = hit else { break };
+        relocate(c, space, root, &lay, id, &old, &new, author)?;
+        found += 1;
+        lay = Layout::load(c, space)?;
+    }
+    // Documents : numéro de page écrit par SilverDoc dans le fichier Word, sinon même taille et même date
+    let gone: Vec<(i64, PathBuf)> = lay.items.iter().filter_map(|(id, i)| Some((*id, lay.file(i)?))).filter(|(_, p)| p.starts_with(root) && !p.exists()).collect();
+    if gone.is_empty() { return Ok((found, lay)); }
+    let (_, new_files) = disk.orphans(c, space, root, &lay);
+    let marks: Vec<Option<i64>> = new_files.iter().map(|f| {
+        if f.online || !is_docx(&f.path) { return None; }
+        docx_page_id(&std::fs::read(&f.path).ok()?)
+    }).collect();
+    let mut used = HashSet::new();
+    for (id, old) in &gone {
+        let it = &lay.items[id];
+        let alone = |ok: &dyn Fn(usize) -> bool| -> Option<usize> {
+            let mut m = (0..new_files.len()).filter(|i| ok(*i));
+            m.next().filter(|_| m.next().is_none())
+        };
+        let twin = |a: &Item, f: &DiskFile| f.mtime != 0 && f.size != 0 && f.mtime == a.mtime && f.size == a.size && f.path.extension().map(|e| e.to_ascii_lowercase()) == FsPath::new(&a.name).extension().map(|e| e.to_ascii_lowercase());
+        let hit = alone(&|i| marks[i] == Some(*id)).or_else(|| {
+            // Deux documents disparus aux mêmes taille et date ne se distinguent pas
+            if gone.iter().filter(|(o, _)| lay.items[o].mtime == it.mtime && lay.items[o].size == it.size).count() > 1 { return None; }
+            alone(&|i| marks[i].is_none() && twin(it, new_files[i]))
+        });
+        let Some(i) = hit.filter(|i| used.insert(*i)) else { continue };
+        relocate(c, space, root, &lay, *id, old, &new_files[i].path, author)?;
+        found += 1;
+    }
+    if found > 0 { lay = Layout::load(c, space)?; }
+    Ok((found, lay))
+}
+
+/// Numéro de page écrit par SilverDoc dans les propriétés d'un document Word.
+fn docx_page_id(data: &[u8]) -> Option<i64> {
+    let xml = read_zip_entry(data, "docProps/custom.xml")?;
+    let at = xml.find("name=\"SD_PageId\"")?;
+    tag_text(&xml[at..], "vt:lpwstr")?.parse().ok()
+}
+
+/// Suit un élément renommé ou déplacé de `old` vers `new` en dehors de SilverDoc.
+#[allow(clippy::too_many_arguments)]
+fn relocate(c: &Connection, space: i64, root: &FsPath, lay: &Layout, id: i64, old: &FsPath, new: &FsPath, author: &str) -> R<()> {
+    let text = |x: Option<&std::ffi::OsStr>| x.map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(mut n) = node(c, id) else { return Ok(()) };
+    let folder = n.kind == "dossier";
+    let (was, now) = if folder { (text(old.file_name()), text(new.file_name())) } else { (text(old.file_stem()), text(new.file_stem())) };
+    // Un titre choisi dans SilverDoc, différent du nom sur le disque, est gardé
+    let title = if safe_name(&n.title) == was { now.clone() } else { n.title.clone() };
+    if folder { n.content["folder"]["path"] = json!(if safe_name(&title) == now { "" } else { now.as_str() }); } else { n.content["file"]["name"] = json!(text(new.file_name())); }
+    if old.parent() != new.parent() {
+        let known = lay.known();
+        let parent = match new.parent() { Some(p) => Folders { c, space, root, author, known, created: 0 }.get(p)?.map(|f| f.0), None => None };
+        c.execute("UPDATE pages SET parent_id=?1, position=(SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id=?3 AND parent_id IS ?1) WHERE id=?2", params![parent, id, space])?;
+    }
+    c.execute("UPDATE pages SET title=?1, content=?2 WHERE id=?3", params![title, n.content.to_string(), id])?;
+    crate::log_line(&format!("Teams : « {} » suivi vers « {} » (espace {space})", rel(root, old), rel(root, new)));
+    Ok(())
+}
+
 /// Intègre directement les dossiers et documents créés à la main dans Teams / OneDrive (hors éléments
 /// écartés avec « Ignorer » ou supprimés dans SilverDoc). Renvoie le nombre d'ajouts et l'espace à jour.
 pub fn auto_adopt(c: &Connection, space: i64, disk: &Disk) -> R<(usize, Layout)> {
@@ -905,12 +995,21 @@ pub fn auto_adopt(c: &Connection, space: i64, disk: &Disk) -> R<(usize, Layout)>
     let Some(root) = lay.root.as_ref().filter(|_| disk.ok) else { return Ok((0, lay)) };
     let (dirs, files) = disk.orphans(c, space, root, &lay);
     if dirs.is_empty() && files.is_empty() { return Ok((0, lay)); }
-    let author = files.iter().filter(|f| !f.online && is_docx(&f.path)).find_map(|f| std::fs::read(&f.path).ok().map(|d| docx_last_author(&d)).filter(|a| !a.is_empty())).unwrap_or_else(|| "Teams".to_string());
-    let (dirs, files): (Vec<_>, Vec<_>) = (dirs.iter().map(|d| rel(root, d)).collect(), files.iter().map(|f| rel(root, &f.path)).collect());
-    let (a, b) = atomic(c, || adopt_paths(c, space, root, &lay, &dirs, &files, &author))?;
-    if a + b == 0 { return Ok((0, lay)); }
+    let author = author_of(&files);
+    let root = root.clone();
+    let (moved, lay) = atomic(c, || follow_renames(c, space, &root, disk, lay, &author))?;
+    let (dirs, files) = if moved > 0 { disk.orphans(c, space, &root, &lay) } else { (dirs, files) };
+    if dirs.is_empty() && files.is_empty() { return Ok((moved, lay)); }
+    let (dirs, files): (Vec<_>, Vec<_>) = (dirs.iter().map(|d| rel(&root, d)).collect(), files.iter().map(|f| rel(&root, &f.path)).collect());
+    let (a, b) = atomic(c, || adopt_paths(c, space, &root, &lay, &dirs, &files, &author))?;
+    if a + b == 0 { return Ok((moved, lay)); }
     crate::log_line(&format!("Teams : {a} dossier(s) et {b} document(s) intégrés dans l'espace {space}"));
-    Ok((a + b, Layout::load(c, space)?))
+    Ok((moved + a + b, Layout::load(c, space)?))
+}
+
+/// Auteur des nouveautés : celui du premier document Word lisible, sinon « Teams ».
+fn author_of(files: &[&DiskFile]) -> String {
+    files.iter().filter(|f| !f.online && is_docx(&f.path)).find_map(|f| std::fs::read(&f.path).ok().map(|d| docx_last_author(&d)).filter(|a| !a.is_empty())).unwrap_or_else(|| "Teams".to_string())
 }
 
 /// Avant la suppression d'un dossier ou d'un document dans SilverDoc : son contenu suit sur le disque,
@@ -1369,6 +1468,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn renamed_in_teams_keeps_the_sheet() {
+        let root = tmp("renomme");
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        c.execute("INSERT INTO spaces(id, name, meta) VALUES (1, 'P', ?1)", [json!({"type": "projet", "root": root.to_string_lossy()}).to_string()]).unwrap();
+        let old = |f: &str, days: u64| std::fs::File::options().write(true).open(root.join(f)).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86400 * days)).unwrap();
+        std::fs::create_dir_all(root.join("Copil/Archives")).unwrap();
+        for (f, d) in [("Copil/CR 1.txt", 1), ("Copil/CR 2.txt", 2), ("Copil/Archives/Vieux.txt", 3), ("Plan.txt", 4)] { std::fs::write(root.join(f), f).unwrap(); old(f, d); }
+        let look = || auto_adopt(&c, 1, &Disk::read(&root)).unwrap().0;
+        assert_eq!(look(), 6);
+        let id = |t: &str| c.query_row("SELECT id FROM pages WHERE title=?1", [t], |r| r.get::<_, i64>(0)).unwrap();
+        let (copil, cr1, vieux, plan) = (id("Copil"), id("CR 1"), id("Vieux"), id("Plan"));
+        let count = || c.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get::<_, i64>(0)).unwrap();
+        // Document renommé, puis déplacé
+        std::fs::rename(root.join("Plan.txt"), root.join("Planning.txt")).unwrap();
+        assert_eq!((look(), count(), id("Planning")), (1, 6, plan));
+        std::fs::rename(root.join("Planning.txt"), root.join("Copil/Archives/Planning.txt")).unwrap();
+        assert_eq!((look(), count()), (1, 6));
+        assert_eq!(file_path(&c, plan).unwrap(), root.join("Copil/Archives/Planning.txt"));
+        // Dossier renommé : tout ce qu'il contient suit, même un document renommé en même temps
+        std::fs::rename(root.join("Copil"), root.join("Comité : pilotage")).unwrap_or_else(|_| std::fs::rename(root.join("Copil"), root.join("Comité pilotage")).unwrap());
+        let dir = if root.join("Comité pilotage").is_dir() { "Comité pilotage" } else { "Comité : pilotage" };
+        std::fs::rename(root.join(dir).join("CR 1.txt"), root.join(dir).join("CR 01.txt")).unwrap();
+        assert_eq!((look(), count(), id(dir), id("CR 01")), (2, 6, copil, cr1));
+        assert!(file_path(&c, vieux).unwrap().is_file() && folder_dir(&c, copil).unwrap().is_dir());
+        // Dossier déplacé dans un nouveau dossier
+        std::fs::create_dir(root.join("2026")).unwrap();
+        std::fs::rename(root.join(dir), root.join("2026").join(dir)).unwrap();
+        look();
+        assert_eq!((count(), c.query_row("SELECT parent_id FROM pages WHERE id=?1", [copil], |r| r.get::<_, i64>(0)).unwrap()), (7, id("2026")));
+        assert_eq!(look(), 0);
+        // Deux fichiers identiques : aucun moyen de choisir, le nouveau est intégré à part
+        std::fs::remove_file(root.join("2026").join(dir).join("CR 2.txt")).unwrap();
+        for f in ["A.txt", "B.txt"] { std::fs::write(root.join(f), "Copil/CR 2.txt").unwrap(); old(f, 2); }
+        look();
+        assert_eq!(count(), 9);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn word_document_renamed_and_edited_is_recognised() {
+        let root = tmp("renomme-word");
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        c.execute("INSERT INTO spaces(id, name, meta) VALUES (1, 'P', ?1)", [json!({"type": "projet", "root": root.to_string_lossy()}).to_string()]).unwrap();
+        let id = insert_tracked(&c, 1, None, "Mon titre à moi", "fichier", &json!({"blocks": [], "file": {"name": "CR.docx"}}), "Nico").unwrap();
+        std::fs::write(root.join("CR.docx"), crate::export::build_docx_page(&c, id).unwrap()).unwrap();
+        refresh_file(&c, id, &root.join("CR.docx"));
+        let data = rewrite_docx(&std::fs::read(root.join("CR.docx")).unwrap(), |n, x| (n == "word/document.xml").then(|| x.replace("</w:body>", "<w:p><w:r><w:t>ajout</w:t></w:r></w:p></w:body>"))).unwrap();
+        std::fs::remove_file(root.join("CR.docx")).unwrap();
+        std::fs::write(root.join("Compte-rendu.docx"), &data).unwrap();
+        assert_eq!(auto_adopt(&c, 1, &Disk::read(&root)).unwrap().0, 1);
+        assert_eq!(file_path(&c, id).unwrap(), root.join("Compte-rendu.docx"));
+        assert_eq!(c.query_row("SELECT title FROM pages", [], |r| r.get::<_, String>(0)).unwrap(), "Mon titre à moi");
+        // Une copie du document n'est pas prise pour l'original
+        std::fs::copy(root.join("Compte-rendu.docx"), root.join("Copie.docx")).unwrap();
+        auto_adopt(&c, 1, &Disk::read(&root)).unwrap();
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
