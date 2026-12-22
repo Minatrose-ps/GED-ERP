@@ -69,6 +69,7 @@ pub fn app(state: api::AppState) -> Router {
         .route("/app.css", asset!("static/app.css", "text/css; charset=utf-8"))
         .route("/theme-doux.css", asset!("static/theme-doux.css", "text/css; charset=utf-8"))
         .route("/app.js", asset!("static/app.js", "text/javascript; charset=utf-8"))
+        .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
         .route("/util.js", asset!("static/util.js", "text/javascript; charset=utf-8"))

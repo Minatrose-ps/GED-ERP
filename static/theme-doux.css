@@ -210,3 +210,60 @@ html.th-doux .app-th.on { box-shadow: var(--up-s), 0 0 0 2px var(--accent); }
   html.th-doux #sidebar { display: none !important; }
   html.th-doux .doc, html.th-doux .wrap { box-shadow: none; background: #fff; }
 }
+
+/* =====================================================================
+   Effets (static/effects.js) : sobres, rapides, coupés si l'utilisateur
+   a demandé de réduire les animations. Seuls transform, opacity et
+   clip-path sont animés : pas de flou, pas de boucle, rien en continu.
+   ===================================================================== */
+#nav-ind { display: none; }
+html.th-doux #mainnav { position: relative; }
+html.th-doux #mainnav a { z-index: 1; transition: color .2s ease; }
+html.th-doux #nav-ind { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 42px; border-radius: 14px; box-shadow: var(--up-s); opacity: 0; pointer-events: none;
+  transition: transform .42s cubic-bezier(.34, 1.36, .5, 1), height .3s ease, opacity .2s ease; will-change: transform; }
+/* Trait lumineux de l'onglet actif (« glow line ») */
+html.th-doux #nav-ind::before { content: ""; position: absolute; left: 4px; top: 50%; width: 3px; height: 0; border-radius: 3px; background: var(--accent); box-shadow: 0 0 10px 1px var(--accent);
+  transform: translateY(-50%); opacity: 0; transition: height .3s ease, opacity .25s ease; }
+html.th-doux #nav-ind.is-active::before { height: 18px; opacity: .9; }
+html.th-doux #nav-ind.no-anim, html.th-doux #nav-ind.no-anim::before { transition: none; }
+html.th-doux #mainnav.has-ind a.active { box-shadow: none; }
+html.th-doux.m-col #nav-ind::before { left: 2px; }
+
+/* Icônes : léger soulèvement au survol, petit rebond quand l'onglet devient actif */
+html.th-doux #mainnav .ni, html.th-doux .mt-item .ni, html.th-doux #settings .ni { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1), color .2s ease; }
+html.th-doux #mainnav a:hover .ni, html.th-doux .mt-item:hover .ni, html.th-doux #settings:hover .ni { transform: translateY(-1px); }
+html.th-doux #mainnav a.active .ni { animation: fx-pop .38s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes fx-pop { 0% { transform: scale(.82); } 100% { transform: scale(1); } }
+
+/* Boutons et cartes : enfoncement au clic, lueur discrète sur l'action principale */
+html.th-doux .btn { transition: transform .12s ease, box-shadow .2s ease, color .2s ease; }
+html.th-doux .btn:active { transform: scale(.98); }
+html.th-doux .btn.primary:hover { box-shadow: var(--up-s), 0 8px 20px -8px var(--accent); }
+html.th-doux .card, html.th-doux .folder-row { transition: transform .2s ease, box-shadow .2s ease; }
+html.th-doux .tree-item { transition: background-color .15s ease, box-shadow .2s ease; }
+html.th-doux .input, html.th-doux #search { transition: box-shadow .2s ease; }
+html.th-doux .user-chip .avatar { transition: transform .25s ease; }
+html.th-doux #user-row:hover .avatar { transform: scale(1.05); }
+html.th-doux .sw span { transition: left .32s cubic-bezier(.34, 1.56, .64, 1), background .2s; }
+
+/* Bulles du menu replié : apparition glissée */
+html.th-doux.m-col [data-tip]:hover::after, html.th-doux.m-col [data-tip]:focus-visible::after { animation: fx-tip .16s ease-out; }
+@keyframes fx-tip { from { opacity: 0; transform: translate(-4px, -50%); } }
+
+/* Entrée de chaque écran, fenêtres et listes flottantes */
+html.th-doux .fx-in { animation: fx-in .24s cubic-bezier(.2, .7, .3, 1); }
+@keyframes fx-in { from { opacity: 0; transform: translateY(8px); } }
+html.th-doux .modal { animation: fx-modal .2s cubic-bezier(.2, .7, .3, 1); }
+@keyframes fx-modal { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+html.th-doux #search-results:not(.hidden), html.th-doux .ctx-menu, html.th-doux .add-menu { animation: fx-drop .16s ease-out; }
+@keyframes fx-drop { from { opacity: 0; transform: translateY(-4px); } }
+
+/* Changement de thème ou mode nuit : révélation circulaire (View Transitions) */
+html.fx-vt::view-transition-old(root), html.fx-vt::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  html.th-doux #nav-ind, html.th-doux #nav-ind::before, html.th-doux .btn, html.th-doux .card, html.th-doux .tree-item, html.th-doux .ni, html.th-doux .sw span { transition: none !important; }
+  html.th-doux .fx-in, html.th-doux .modal, html.th-doux #search-results, html.th-doux .ctx-menu, html.th-doux .add-menu,
+  html.th-doux #mainnav a.active .ni, html.th-doux.m-col [data-tip]:hover::after { animation: none !important; }
+  html.th-doux .btn:active { transform: none; }
+}
