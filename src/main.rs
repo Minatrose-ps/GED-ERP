@@ -46,14 +46,14 @@ pub static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::n
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::get,
 };
 
 macro_rules! asset {
     ($path:literal, $mime:literal) => {
-        get(|| async { ([(header::CONTENT_TYPE, $mime), (header::CACHE_CONTROL, "no-cache")], include_str!(concat!("../", $path))) })
+        get(|h: HeaderMap| async move { embedded(&h, $mime, include_bytes!(concat!("../", $path))) })
     };
 }
 
@@ -63,7 +63,29 @@ macro_rules! bin {
     };
 }
 
-pub fn app(state: api::AppState) -> Router {
+/// Fichier de l'interface, embarqué dans le programme. Le navigateur redemande à chaque fois s'il a
+/// changé (mise à jour) et garde sa copie si l'empreinte est la même.
+fn embedded(h: &HeaderMap, mime: &'static str, body: &'static [u8]) -> Response {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    body.hash(&mut hash);
+    let tag = format!("\"{:x}\"", hash.finish());
+    let head = [(header::CONTENT_TYPE, mime.to_string()), (header::CACHE_CONTROL, "no-cache".into()), (header::ETAG, tag.clone())];
+    if h.get(header::IF_NONE_MATCH).is_some_and(|t| t.as_bytes() == tag.as_bytes()) { return (StatusCode::NOT_MODIFIED, head).into_response(); }
+    (head, body).into_response()
+}
+
+/// SilverDoc n'a pas de mot de passe : seule sa propre interface doit pouvoir lui parler. Un site
+/// ouvert dans le même navigateur ne peut ni lire ni modifier la documentation.
+fn allowed(h: &HeaderMap, local_only: bool) -> bool {
+    let text = |k: header::HeaderName| h.get(k).map(|v| v.to_str().unwrap_or("?"));
+    let host = text(header::HOST).unwrap_or("");
+    let name = if let Some(v6) = host.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    if local_only && !["127.0.0.1", "localhost", "::1", ""].contains(&name.to_ascii_lowercase().as_str()) { return false; }
+    text(header::ORIGIN).is_none_or(|o| o.split_once("://").is_some_and(|(_, o)| o.eq_ignore_ascii_case(host)))
+}
+
+pub fn app(state: api::AppState, local_only: bool) -> Router {
     Router::new()
         .route("/", asset!("static/index.html", "text/html; charset=utf-8"))
         .route("/print.html", asset!("static/print.html", "text/html; charset=utf-8"))
@@ -99,6 +121,9 @@ pub fn app(state: api::AppState) -> Router {
         .merge(update::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| async move {
+            if allowed(req.headers(), local_only) { next.run(req).await } else { (StatusCode::FORBIDDEN, "Accès refusé").into_response() }
+        }))
         .with_state(state)
 }
 
@@ -187,7 +212,7 @@ async fn main() -> anyhow::Result<()> {
     if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {
         tokio::spawn(update::idle_watchdog(ping.clone(), db.clone()));
     }
-    axum::serve(listener, app(api::AppState { db, port, ping })).await?;
+    axum::serve(listener, app(api::AppState { db, port, ping }, local)).await?;
     Ok(())
 }
 
@@ -214,4 +239,25 @@ pub fn open_path(target: &str) {
     let _ = std::process::Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_its_own_interface_is_allowed() {
+        let ask = |host: &str, origin: Option<&str>, local: bool| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin { h.insert(header::ORIGIN, o.parse().unwrap()); }
+            allowed(&h, local)
+        };
+        assert!(ask("127.0.0.1:8080", None, true) && ask("localhost:8080", Some("http://localhost:8080"), true));
+        assert!(!ask("localhost:8080", Some("https://exemple.com"), true) && !ask("localhost:8080", Some("null"), true));
+        // Nom de domaine étranger pointant vers ce poste
+        assert!(!ask("piege.exemple.com:8080", None, true));
+        // Ouvert volontairement au réseau : tout nom de machine, mais toujours depuis sa propre interface
+        assert!(ask("serveur-doc:8080", Some("http://serveur-doc:8080"), false) && !ask("serveur-doc:8080", Some("http://autre"), false));
+    }
 }

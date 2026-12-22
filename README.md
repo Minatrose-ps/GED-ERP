@@ -42,7 +42,7 @@ Mettre à jour : **⚙ Réglages › 🔄 Mises à jour › Installer et redéma
 À la main, c'est toujours possible : fermer SilverDoc, remplacer le programme par la nouvelle version, relancer.
 
 Garde-fous :
-- **Sauvegarde à chaque démarrage** dans `backups/` (les 20 dernières sont gardées).
+- **Sauvegarde au démarrage**, dès que quelque chose a changé, dans `backups/` (les 20 dernières sont gardées).
 - La base porte un **numéro de version de schéma**. Si une nouvelle version de SilverDoc doit la faire évoluer, une **copie complète est faite avant** (`backups/…_avant-migration-vX-vers-vY.db`), puis la migration s'applique dans une transaction. Si la sauvegarde échoue, SilverDoc s'arrête sans rien toucher.
 - Une version **plus ancienne** de SilverDoc refuse d'ouvrir une base créée par une version plus récente (pas de corruption possible en revenant en arrière par erreur).
 - Une ancienne base `silverdoc.db` posée à côté du programme (versions ≤ 0.1) est recopiée automatiquement au premier lancement.

@@ -1,13 +1,14 @@
 //! Documentation des bases de données : import JSON, consultation, mise en page du schéma.
-use crate::api::{AppState, R, bad, not_found};
+use crate::api::{AppState, R, atomic, backup_before_delete, bad, not_found};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     routing::{get, post, put},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -47,30 +48,35 @@ async fn list_dbs(State(s): State<AppState>) -> R<Json<Value>> {
     Ok(Json(json!(rows)))
 }
 
-pub fn load_schema(c: &Connection, id: i64) -> R<Value> {
+#[derive(Serialize)]
+pub struct Column { id: i64, name: String, #[serde(rename = "type")] ty: String, nullable: bool, pk: bool, label: String, description: String }
+
+#[derive(Serialize)]
+pub struct Table { id: i64, name: String, schema: String, label: String, description: String, module: String, color: String, x: Option<f64>, y: Option<f64>, columns: Vec<Column> }
+
+#[derive(Serialize)]
+pub struct Schema { db: Value, tables: Vec<Table>, relations: Vec<Value>, modules: Vec<Value> }
+
+pub fn load_schema(c: &Connection, id: i64) -> R<Schema> {
     let db = c
         .query_row("SELECT id, name, description, engine, imported_at FROM dbs WHERE id=?1", [id], |r| {
             Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?, "engine": r.get::<_, String>(3)?, "imported_at": r.get::<_, String>(4)?}))
         })
         .optional()?
         .ok_or_else(not_found)?;
-    let mut st = c.prepare("SELECT id, name, schema_name, label, description, module, color, x, y FROM db_tables WHERE db_id=?1 ORDER BY name")?;
-    let mut tables: Vec<Value> = st
+    let mut st = c.prepare_cached("SELECT id, name, schema_name, label, description, module, color, x, y FROM db_tables WHERE db_id=?1 ORDER BY name")?;
+    let mut tables: Vec<Table> = st
         .query_map([id], |r| {
-            Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "schema": r.get::<_, String>(2)?, "label": r.get::<_, String>(3)?,
-                      "description": r.get::<_, String>(4)?, "module": r.get::<_, String>(5)?, "color": r.get::<_, String>(6)?,
-                      "x": r.get::<_, Option<f64>>(7)?, "y": r.get::<_, Option<f64>>(8)?, "columns": []}))
+            Ok(Table { id: r.get(0)?, name: r.get(1)?, schema: r.get(2)?, label: r.get(3)?, description: r.get(4)?, module: r.get(5)?, color: r.get(6)?, x: r.get(7)?, y: r.get(8)?, columns: vec![] })
         })?
         .collect::<Result<_, _>>()?;
-    let mut st = c.prepare("SELECT id, name, data_type, nullable, pk, label, description FROM db_columns WHERE table_id=?1 ORDER BY position, id")?;
-    for t in tables.iter_mut() {
-        let cols: Vec<Value> = st
-            .query_map([t["id"].as_i64().unwrap()], |r| {
-                Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "type": r.get::<_, String>(2)?, "nullable": r.get::<_, i64>(3)? == 1,
-                          "pk": r.get::<_, i64>(4)? == 1, "label": r.get::<_, String>(5)?, "description": r.get::<_, String>(6)?}))
-            })?
-            .collect::<Result<_, _>>()?;
-        t["columns"] = json!(cols);
+    // Toutes les colonnes en une requête, rangées ensuite dans leur table
+    let place: HashMap<i64, usize> = tables.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut st = c.prepare_cached("SELECT table_id, id, name, data_type, nullable, pk, label, description FROM db_columns WHERE table_id IN (SELECT id FROM db_tables WHERE db_id=?1) ORDER BY table_id, position, id")?;
+    let mut rows = st.query([id])?;
+    while let Some(r) = rows.next()? {
+        let col = Column { id: r.get(1)?, name: r.get(2)?, ty: r.get(3)?, nullable: r.get(4)?, pk: r.get(5)?, label: r.get(6)?, description: r.get(7)? };
+        if let Some(&i) = place.get(&r.get(0)?) { tables[i].columns.push(col); }
     }
     let mut st = c.prepare("SELECT id, name, from_table, from_columns, to_table, to_columns, kind, cardinality, description FROM db_relations WHERE db_id=?1 ORDER BY id")?;
     let rels: Vec<Value> = st
@@ -92,23 +98,24 @@ pub fn load_schema(c: &Connection, id: i64) -> R<Value> {
         .collect::<Result<_, _>>()?;
     let mut extra: Vec<(String, String)> = vec![];
     for t in &tables {
-        let (m, col) = (t["module"].as_str().unwrap_or(""), t["color"].as_str().unwrap_or(""));
+        let (m, col) = (t.module.as_str(), t.color.as_str());
         if !m.is_empty() && !modules.iter().any(|x| x["name"] == m) && !extra.iter().any(|x| x.0 == m) {
             extra.push((m.to_string(), col.to_string()));
         }
     }
     extra.sort();
     modules.extend(extra.into_iter().map(|(n, col)| json!({"name": n, "color": col, "description": "", "view": null})));
-    Ok(json!({"db": db, "tables": tables, "relations": rels, "modules": modules}))
+    Ok(Schema { db, tables, relations: rels, modules })
 }
 
-async fn get_schema(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
-    Ok(Json(load_schema(&c, id)?))
+async fn get_schema(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Schema>> {
+    let schema = load_schema(&s.db.lock().unwrap(), id)?;
+    Ok(Json(schema)) // mis en JSON une fois la base libérée
 }
 
 async fn delete_db(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
+    backup_before_delete(&c)?;
     c.execute("DELETE FROM dbs WHERE id=?1", [id])?;
     Ok(Json(json!({"ok": true})))
 }
@@ -148,8 +155,7 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
     }
     let tables = data.get("tables").and_then(Value::as_array).ok_or_else(|| bad("Clé \"tables\" manquante ou invalide"))?;
     let mut warnings: Vec<String> = vec![];
-    c.execute_batch("BEGIN")?;
-    let res = (|| -> R<Value> {
+    atomic(c, || {
         let existing: Option<i64> = c.query_row("SELECT id FROM dbs WHERE name=?1", [name], |r| r.get(0)).optional()?;
         if let (Some(id), true) = (existing, replace) {
             c.execute("DELETE FROM dbs WHERE id=?1", [id])?;
@@ -166,6 +172,21 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                 c.execute("INSERT INTO dbs(name, description, engine) VALUES (?1, ?2, ?3)", params![name, s(dbv, &["description"]), s(dbv, &["engine"])])?;
                 c.last_insert_rowid()
             }
+        };
+        // Commentaires et cardinalités saisis dans SilverDoc sur les relations : gardés après le réimport
+        let mut typed: HashMap<(String, String, String), (String, String)> = HashMap::new();
+        for r in c.prepare("SELECT from_table, from_columns, to_table, cardinality, description FROM db_relations WHERE db_id=?1 AND (description<>'' OR cardinality<>'n-1')")?
+            .query_map([db_id], |r| Ok(((r.get::<_, String>(0)?.to_uppercase(), r.get(1)?, r.get::<_, String>(2)?.to_uppercase()), (r.get(3)?, r.get(4)?))))? {
+            let (k, v) = r?;
+            typed.insert(k, v);
+        }
+        let mut add_rel = c.prepare("INSERT INTO db_relations(db_id, name, from_table, from_columns, to_table, to_columns, kind, cardinality, description) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")?;
+        let mut relation = |v: &Value, kind: &str, from: &str, from_cols: &[String], to: &str, to_cols: &[String]| -> rusqlite::Result<usize> {
+            let from_cols = json!(from_cols).to_string();
+            let (card, descr) = typed.get(&(from.to_uppercase(), from_cols.clone(), to.to_uppercase())).map(|(a, b)| (a.as_str(), b.as_str())).unwrap_or_default();
+            let card = [card, s(v, &["cardinality"])].into_iter().find(|x| !x.is_empty() && *x != "n-1").unwrap_or("n-1");
+            let descr = if descr.is_empty() { s(v, &["description"]) } else { descr };
+            add_rel.execute(params![db_id, s(v, &["name"]), from, from_cols, to, json!(to_cols).to_string(), kind, card, descr])
         };
         let mut module_colors = std::collections::HashMap::new();
         // Ordre des modules : celui du tableau "modules" (menu de l'outil de modélisation)
@@ -213,16 +234,17 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
             } else {
                 String::new()
             };
-            c.execute(
+            c.prepare_cached(
                 "INSERT INTO db_tables(db_id, name, schema_name, label, description, module, color) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(db_id, name) DO UPDATE SET schema_name=excluded.schema_name,
                    label=CASE WHEN label='' THEN excluded.label ELSE label END,
                    description=CASE WHEN description='' THEN excluded.description ELSE description END,
                    module=CASE WHEN excluded.module<>'' THEN excluded.module ELSE module END,
                    color=CASE WHEN color='' THEN excluded.color ELSE color END",
+            )?.execute(
                 params![db_id, tname, s(t, &["schema"]), s(t, &["label"]), s(t, &["description"]), module, color],
             )?;
-            let tid: i64 = c.query_row("SELECT id FROM db_tables WHERE db_id=?1 AND name=?2", params![db_id, tname], |r| r.get(0))?;
+            let tid: i64 = c.prepare_cached("SELECT id FROM db_tables WHERE db_id=?1 AND name=?2")?.query_row(params![db_id, tname], |r| r.get(0))?;
             n_tables += 1;
             let pk_list: Vec<String> = str_list(t.get("primary_key")).iter().map(|x| x.to_uppercase()).collect();
             let mut keep = vec![];
@@ -232,18 +254,19 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                     continue;
                 }
                 let pk = b(col, &["pk", "primary_key", "is_pk"], false) || pk_list.contains(&cname.to_uppercase());
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO db_columns(table_id, name, data_type, nullable, pk, label, description, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(table_id, name) DO UPDATE SET data_type=excluded.data_type, nullable=excluded.nullable, pk=excluded.pk, position=excluded.position,
                        label=CASE WHEN label='' THEN excluded.label ELSE label END,
                        description=CASE WHEN description='' THEN excluded.description ELSE description END",
+                )?.execute(
                     params![tid, cname, s(col, &["type", "data_type"]), b(col, &["nullable", "is_nullable"], true) as i64, pk as i64, s(col, &["label"]), s(col, &["description"]), pos as i64],
                 )?;
                 keep.push(cname.to_string());
                 n_cols += 1;
             }
             // Colonnes disparues de la base : supprimées
-            let mut st = c.prepare("SELECT id, name FROM db_columns WHERE table_id=?1")?;
+            let mut st = c.prepare_cached("SELECT id, name FROM db_columns WHERE table_id=?1")?;
             let existing_cols: Vec<(i64, String)> = st.query_map([tid], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
             for (cid, cname) in existing_cols {
                 if !keep.iter().any(|k| k == &cname) {
@@ -251,7 +274,7 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                 }
             }
             // Clés étrangères déclarées : remplacées à chaque import
-            c.execute("DELETE FROM db_relations WHERE db_id=?1 AND from_table=?2 AND kind='fk'", params![db_id, tname])?;
+            c.prepare_cached("DELETE FROM db_relations WHERE db_id=?1 AND from_table=?2 AND kind='fk'")?.execute(params![db_id, tname])?;
             for fk in t.get("foreign_keys").and_then(Value::as_array).into_iter().flatten() {
                 let refs = fk.get("references");
                 let to_table = refs.map(|r| s(r, &["table"])).filter(|x| !x.is_empty()).unwrap_or_else(|| s(fk, &["ref_table", "to_table", "references_table"]));
@@ -261,10 +284,7 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                     warnings.push(format!("Clé étrangère incomplète ignorée sur {tname}"));
                     continue;
                 }
-                c.execute(
-                    "INSERT INTO db_relations(db_id, name, from_table, from_columns, to_table, to_columns, kind, cardinality, description) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'fk', ?7, ?8)",
-                    params![db_id, s(fk, &["name"]), tname, json!(from_cols).to_string(), to_table, json!(to_cols).to_string(), if s(fk, &["cardinality"]).is_empty() { "n-1" } else { s(fk, &["cardinality"]) }, s(fk, &["description"])],
-                )?;
+                relation(fk, "fk", tname, &from_cols, to_table, &to_cols)?;
                 n_rels += 1;
             }
         }
@@ -276,14 +296,10 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
                 warnings.push("Relation logique incomplète ignorée".into());
                 continue;
             }
-            c.execute(
-                "DELETE FROM db_relations WHERE db_id=?1 AND kind='logique' AND from_table=?2 AND to_table=?3 AND from_columns=?4",
+            c.prepare_cached("DELETE FROM db_relations WHERE db_id=?1 AND kind='logique' AND from_table=?2 AND to_table=?3 AND from_columns=?4")?.execute(
                 params![db_id, ft, tt, json!(fc).to_string()],
             )?;
-            c.execute(
-                "INSERT INTO db_relations(db_id, name, from_table, from_columns, to_table, to_columns, kind, cardinality, description) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'logique', ?7, ?8)",
-                params![db_id, s(r, &["name"]), ft, json!(fc).to_string(), tt, json!(tc).to_string(), if s(r, &["cardinality"]).is_empty() { "n-1" } else { s(r, &["cardinality"]) }, s(r, &["description"])],
-            )?;
+            relation(r, "logique", ft, &fc, tt, &tc)?;
             n_rels += 1;
         }
         for (m, tname) in also {
@@ -309,18 +325,15 @@ pub fn import_schema(c: &Connection, data: &Value, replace: bool) -> R<Value> {
             warnings.push(format!("Table référencée absente de l'import : {}", missing?));
         }
         Ok(json!({"db_id": db_id, "tables": n_tables, "columns": n_cols, "relations": n_rels, "warnings": warnings}))
-    })();
-    match &res {
-        Ok(_) => c.execute_batch("COMMIT")?,
-        Err(_) => c.execute_batch("ROLLBACK")?,
-    }
-    res
+    })
 }
 
 async fn import(State(st): State<AppState>, Query(q): Query<ImportQ>, body: String) -> R<Json<Value>> {
     let data: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| bad(format!("JSON invalide : {e}")))?;
     let c = st.db.lock().unwrap();
-    Ok(Json(import_schema(&c, &data, q.mode.as_deref() == Some("replace"))?))
+    let replace = q.mode.as_deref() == Some("replace");
+    if replace { backup_before_delete(&c)?; }
+    Ok(Json(import_schema(&c, &data, replace)?))
 }
 
 // ---------- Édition ----------
@@ -332,11 +345,11 @@ struct LayoutIn {
 
 async fn save_layout(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<LayoutIn>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    c.execute_batch("BEGIN")?;
-    for (tid, x, y) in b.positions {
-        c.execute("UPDATE db_tables SET x=?1, y=?2 WHERE id=?3 AND db_id=?4", params![x, y, tid, id])?;
-    }
-    c.execute_batch("COMMIT")?;
+    atomic(&c, || {
+        let mut st = c.prepare("UPDATE db_tables SET x=?1, y=?2 WHERE id=?3 AND db_id=?4")?;
+        for (tid, x, y) in b.positions { st.execute(params![x, y, tid, id])?; }
+        Ok(())
+    })?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -465,7 +478,7 @@ async fn table_usages(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<
     let mut st = c.prepare(
         "SELECT p.id, p.title, p.kind, p.code, group_concat(DISTINCT CASE WHEN r.usage<>'' THEN r.usage END), group_concat(DISTINCT CASE WHEN instr(r.target,'.')>0 THEN substr(r.target, instr(r.target,'.')+1) END)
          FROM page_refs r JOIN pages p ON p.id=r.page_id
-         WHERE p.is_template=0 AND r.kind='table' AND (r.target=?1 COLLATE NOCASE OR r.target LIKE ?1 || '.%')
+         WHERE p.is_template=0 AND r.kind='table' AND (r.target=?1 COLLATE NOCASE OR substr(r.target, 1, length(?1)+1)=?1 || '.' COLLATE NOCASE)
          GROUP BY p.id ORDER BY p.kind, p.title",
     )?;
     let rows: Vec<Value> = st
@@ -497,6 +510,19 @@ mod tests {
     }
 
     #[test]
+    fn reimport_keeps_relation_descriptions() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        let data: Value = serde_json::from_str(include_str!("../docs/exemple-schema.json")).unwrap();
+        import_schema(&c, &data, false).unwrap();
+        let id: i64 = c.query_row("SELECT id FROM db_relations WHERE kind='fk' ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
+        c.execute("UPDATE db_relations SET description='saisie à la main' WHERE id=?1", [id]).unwrap();
+        import_schema(&c, &data, false).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM db_relations WHERE description='saisie à la main'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
     fn modules_keep_import_order_and_secondary_tables() {
         let db = crate::db::open_memory().unwrap();
         let c = db.lock().unwrap();
@@ -505,7 +531,7 @@ mod tests {
                        {"name": "Z", "module": "Zeta", "also_in": ["Alpha"], "columns": [{"name": "ID"}]},
                        {"name": "B", "module": "Beta", "columns": [{"name": "ID"}]}]});
         let r = import_schema(&c, &data, false).unwrap();
-        let s = load_schema(&c, r["db_id"].as_i64().unwrap()).unwrap();
+        let s = serde_json::to_value(load_schema(&c, r["db_id"].as_i64().unwrap()).unwrap()).unwrap();
         let names: Vec<&str> = s["modules"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Zeta", "Alpha", "Beta"]);
         assert_eq!(s["modules"][1]["view"]["pins"], json!(["Z"]));

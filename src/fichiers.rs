@@ -8,14 +8,18 @@
 //!   sa page parente (`content.file.name`). SilverDoc garde la fiche (type, version, statut…),
 //!   suit les modifications faites par les autres (date, auteur, texte pour la recherche) et
 //!   met à jour le cartouche du .docx à chaque « Nouvelle version ».
-use crate::api::{AppState, R, bad, not_found, user_of};
+use crate::api::{AppState, R, atomic, bad, not_found, user_of};
+use crate::db::Db;
 use axum::{Json, Router, extract::{Path, State}, http::HeaderMap, routing::{get, post}};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use crate::db::NEXT_PAGE_ID;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -54,8 +58,11 @@ fn node(c: &Connection, id: i64) -> Option<Node> {
 
 /// Dossier racine du projet, s'il est défini.
 pub fn space_root(c: &Connection, space: i64) -> Option<PathBuf> {
-    let m = crate::doc::space_meta(c, space);
-    m["root"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+    root_of(&crate::doc::space_meta(c, space))
+}
+
+fn root_of(meta: &Value) -> Option<PathBuf> {
+    meta["root"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
 }
 
 /// Dossier sur disque où vont les éléments rangés sous `parent` (une page ou la racine).
@@ -71,11 +78,14 @@ fn container_dir(c: &Connection, parent: Option<i64>, space: i64, depth: usize) 
 }
 
 fn folder_dir_n(c: &Connection, n: &Node, depth: usize) -> Option<PathBuf> {
-    let setting = n.content["folder"]["path"].as_str().unwrap_or("").trim().to_string();
+    folder_path(n.content["folder"]["path"].as_str().unwrap_or("").trim(), &n.title, || container_dir(c, n.parent, n.space, depth + 1))
+}
+
+/// Emplacement d'un dossier : « - » aucun, chemin absolu, sinon sous-dossier (nom choisi ou titre) de celui du parent.
+fn folder_path(setting: &str, title: &str, parent: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     if setting == "-" { return None; }
-    if !setting.is_empty() && FsPath::new(&setting).is_absolute() { return Some(PathBuf::from(setting)); }
-    let parent = container_dir(c, n.parent, n.space, depth + 1)?;
-    Some(parent.join(if setting.is_empty() { safe_name(&n.title) } else { setting }))
+    if !setting.is_empty() && FsPath::new(setting).is_absolute() { return Some(PathBuf::from(setting)); }
+    Some(parent()?.join(if setting.is_empty() { safe_name(title) } else { setting.to_string() }))
 }
 
 /// Dossier sur disque d'une page « dossier ».
@@ -109,8 +119,39 @@ pub fn export_dir(c: &Connection, page: Option<i64>, space: Option<i64>) -> Opti
     }
 }
 
-fn mtime(p: &FsPath) -> i64 {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+fn mtime_of(m: &std::fs::Metadata) -> i64 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Fichier OneDrive « en ligne uniquement » : le lire déclencherait son téléchargement.
+#[cfg(windows)]
+fn online_only(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+    m.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+#[cfg(not(windows))]
+fn online_only(_: &std::fs::Metadata) -> bool { false }
+
+/// Forme de comparaison d'un chemin : Windows ne distingue pas les majuscules.
+fn key(p: &FsPath) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s.into_owned() }
+}
+
+/// Premier nom libre dans `dir` : « Titre.docx », puis « Titre (2).docx »…
+fn free_name(dir: &FsPath, stem: &str, ext: &str) -> String {
+    let ext = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    let mut name = format!("{stem}{ext}");
+    let mut i = 2;
+    while dir.join(&name).exists() { name = format!("{stem} ({i}){ext}"); i += 1; }
+    name
+}
+
+/// Écrit un fichier en entier ou pas du tout : une coupure ne laisse jamais un document à moitié écrit.
+pub fn write_whole(path: &FsPath, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!("~silverdoc-{}.tmp", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })
 }
 
 /// Fichiers temporaires et dossiers techniques ignorés.
@@ -133,17 +174,89 @@ pub fn ensure_dir(c: &Connection, id: i64) -> Result<Option<PathBuf>, String> {
 pub fn sync_dirs(c: &Connection, space: i64) -> Result<usize, String> {
     let Some(root) = space_root(c, space) else { return Ok(0) };
     if !root.is_dir() { return Err(format!("Dossier du projet introuvable : {}", root.display())); }
-    let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='dossier' AND is_template=0").and_then(|mut st| st.query_map([space], |r| r.get(0))?.collect()).map_err(|e| e.to_string())?;
+    let lay = Layout::load(c, space).map_err(|e| e.to_string())?;
+    let mut dirs: Vec<PathBuf> = lay.folders().filter_map(|(_, d)| d).collect();
+    dirs.sort(); // parents d'abord
     let mut n = 0;
-    for id in ids {
-        if let Some(d) = folder_dir(c, id) {
-            if !d.exists() {
-                std::fs::create_dir_all(&d).map_err(|e| format!("Création du dossier {} impossible : {e}", d.display()))?;
-                n += 1;
-            }
+    for d in dirs {
+        if !d.exists() {
+            std::fs::create_dir_all(&d).map_err(|e| format!("Création du dossier {} impossible : {e}", d.display()))?;
+            n += 1;
         }
     }
     Ok(n)
+}
+
+// ---------- Vue d'ensemble d'un espace ----------
+
+/// Page d'un espace, avec ce qu'il faut pour la situer sur le disque et résumer sa fiche.
+struct Item { parent: Option<i64>, kind: String, title: String, setting: String, color: String, processus: String, name: String, mtime: i64, seen: i64, modified_by: String, to_read: bool, doc: String }
+
+/// Toutes les pages d'un espace lues en une seule requête, et leur emplacement sur le disque
+/// (calculé une fois par dossier). Sert à tout ce qui porte sur l'espace entier.
+pub struct Layout { root: Option<PathBuf>, meta: Value, items: BTreeMap<i64, Item>, dirs: RefCell<HashMap<i64, Option<PathBuf>>> }
+
+impl Layout {
+    pub fn load(c: &Connection, space: i64) -> rusqlite::Result<Layout> {
+        let meta = crate::doc::space_meta(c, space);
+        let mut st = c.prepare_cached(
+            "SELECT id, parent_id, kind, title, x->>'$.folder.path', x->>'$.folder.color', x->>'$.folder.processus',
+                    x->>'$.file.name', x->>'$.file.mtime', x->>'$.file.seen', x->>'$.file.modified_by', x->>'$.file.a_lire', doc
+             FROM (SELECT id, parent_id, kind, title, CASE WHEN kind IN ('dossier','fichier') AND json_valid(content) THEN content ELSE '{}' END AS x,
+                          CASE WHEN kind='fichier' THEN doc ELSE '' END AS doc
+                   FROM pages WHERE space_id=?1 AND is_template=0)",
+        )?;
+        let text = |r: &rusqlite::Row, i: usize| -> String {
+            match r.get_ref(i) { Ok(rusqlite::types::ValueRef::Text(t)) => String::from_utf8_lossy(t).into_owned(), _ => String::new() }
+        };
+        let int = |r: &rusqlite::Row, i: usize| r.get_ref(i).ok().and_then(|v| v.as_i64().ok()).unwrap_or(0);
+        let items = st.query_map([space], |r| {
+            Ok((r.get(0)?, Item {
+                parent: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, setting: text(r, 4).trim().to_string(), color: text(r, 5), processus: text(r, 6),
+                name: text(r, 7).trim().to_string(), mtime: int(r, 8), seen: int(r, 9), modified_by: text(r, 10), to_read: int(r, 11) != 0, doc: text(r, 12),
+            }))
+        })?.collect::<Result<_, _>>()?;
+        Ok(Layout { root: root_of(&meta), meta, items, dirs: RefCell::default() })
+    }
+
+    /// Dossier disque des éléments rangés sous `parent` (une page, ou la racine de l'espace).
+    fn container(&self, parent: Option<i64>, depth: usize) -> Option<PathBuf> {
+        if depth > 40 { return None; }
+        let Some(id) = parent else { return self.root.clone() };
+        if let Some(d) = self.dirs.borrow().get(&id) { return d.clone(); }
+        let it = self.items.get(&id)?;
+        let d = if it.kind == "dossier" { folder_path(&it.setting, &it.title, || self.container(it.parent, depth + 1)) } else { self.container(it.parent, depth + 1) };
+        self.dirs.borrow_mut().insert(id, d.clone());
+        d
+    }
+
+    fn folders(&self) -> impl Iterator<Item = (i64, Option<PathBuf>)> + '_ {
+        self.items.iter().filter(|(_, i)| i.kind == "dossier").map(|(id, _)| (*id, self.container(Some(*id), 0)))
+    }
+
+    fn file(&self, it: &Item) -> Option<PathBuf> {
+        if it.kind != "fichier" || it.name.is_empty() { return None; }
+        Some(self.container(it.parent, 0)?.join(&it.name))
+    }
+
+    /// Emplacement d'un dossier affiché dans l'arbre (relatif au projet) et réglage saisi.
+    pub fn shown(&self, id: i64) -> Option<(Option<String>, &str)> {
+        let (root, it) = (self.root.as_ref()?, self.items.get(&id)?);
+        Some((self.container(Some(id), 0).map(|d| rel(root, &d)), &it.setting))
+    }
+
+    /// Processus et sous-processus hérités des dossiers parents.
+    fn process(&self, id: i64) -> (String, String) {
+        let mut chain = vec![];
+        let mut cur = Some(id);
+        while let Some(it) = cur.and_then(|i| self.items.get(&i)) {
+            chain.push((it.title.as_str(), it.kind == "dossier", it.processus.as_str()));
+            cur = it.parent;
+            if chain.len() > 30 { break; }
+        }
+        chain.reverse();
+        crate::doc::process_in(&chain)
+    }
 }
 
 /// État disque d'une page avant modification (pour suivre un renommage ou un déplacement).
@@ -159,35 +272,51 @@ pub fn before_change(c: &Connection, id: i64) -> Option<Before> {
 }
 
 /// Après un renommage, un déplacement ou un changement d'emplacement : le dossier (ou le fichier)
-/// suit sur le disque. Rien n'est jamais supprimé. Renvoie un message à afficher si besoin.
-pub fn after_change(c: &Connection, id: i64, before: Option<Before>) -> Option<String> {
-    let b = before?;
-    let n = node(c, id)?;
-    space_root(c, n.space).filter(|r| r.is_dir())?;
+/// suit sur le disque. Rien n'est jamais supprimé. En cas d'erreur, l'appelant annule la modification :
+/// SilverDoc et le disque restent d'accord.
+pub fn after_change(c: &Connection, id: i64, before: Option<Before>) -> Result<(), String> {
+    let (Some(b), Some(mut n)) = (before, node(c, id)) else { return Ok(()) };
+    if !space_root(c, n.space).is_some_and(|r| r.is_dir()) { return Ok(()); }
     if b.kind == "dossier" && n.kind == "dossier" {
-        let new = folder_dir_n(c, &n, 0)?;
+        let Some(new) = folder_dir_n(c, &n, 0) else { return Ok(()) };
+        let create = |d: &FsPath| std::fs::create_dir_all(d).map_err(|e| format!("Création du dossier {} impossible : {e}", d.display()));
         let setting = n.content["folder"]["path"].as_str().unwrap_or("").to_string();
-        if b.path.as_ref() == Some(&new) { if !new.exists() { let _ = std::fs::create_dir_all(&new); } return None; }
-        match b.path {
-            // Renommé ou déplacé dans SilverDoc : le dossier est renommé / déplacé sur le disque
-            Some(old) if setting == b.setting && old.is_dir() && !new.exists() => {
-                if let Some(p) = new.parent() { let _ = std::fs::create_dir_all(p); }
-                if let Err(e) = std::fs::rename(&old, &new) {
-                    return Some(format!("Le dossier {} n'a pas pu être renommé sur OneDrive ({e}). Un fichier est peut-être ouvert.", old.display()));
-                }
-                None
-            }
-            _ => std::fs::create_dir_all(&new).err().map(|e| format!("Création du dossier {} impossible : {e}", new.display())),
+        let Some(old) = b.path.filter(|old| *old != new && setting == b.setting && old.is_dir()) else { return create(&new) };
+        // Renommé ou déplacé dans SilverDoc : le dossier est renommé / déplacé sur le disque
+        let mut target = new;
+        if target.exists() && key(&target) != key(&old) {
+            // Un autre dossier porte déjà ce nom à cet endroit : on ne mélange pas leurs contenus
+            let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else { return Ok(()) };
+            let name = free_name(dir, &name.to_string_lossy(), "");
+            target = dir.join(&name);
+            n.content["folder"]["path"] = json!(name);
+            set_content(c, id, &n.content)?;
         }
+        if let Some(p) = target.parent() { create(p)?; }
+        std::fs::rename(&old, &target).map_err(|e| format!("Le dossier {} n'a pas pu être renommé ou déplacé sur OneDrive ({e}). Un de ses fichiers est peut-être ouvert : fermez-le et recommencez.", old.display()))
     } else if b.kind == "fichier" {
-        let (Some(old), Some(new)) = (b.path, file_path_n(c, &n)) else { return None };
-        if old == new || !old.is_file() || new.exists() { return None; }
-        if let Some(who) = locked_by(&old) { return Some(format!("« {} » est ouvert par {who} : le fichier reste à son ancien emplacement.", n.title)); }
-        if let Some(p) = new.parent() { let _ = std::fs::create_dir_all(p); }
-        std::fs::rename(&old, &new).err().map(|e| format!("Déplacement du fichier impossible : {e}"))
+        let (Some(old), Some(new)) = (b.path, file_path_n(c, &n)) else { return Ok(()) };
+        if old == new || !old.is_file() { return Ok(()); }
+        if let Some(who) = locked_by(&old) { return Err(format!("« {} » est ouvert par {who} : il doit être fermé pour être déplacé.", n.title)); }
+        let Some(dir) = new.parent().map(FsPath::to_path_buf) else { return Ok(()) };
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Création du dossier {} impossible : {e}", dir.display()))?;
+        let mut target = new;
+        if target.exists() && key(&target) != key(&old) {
+            // Un autre document a déjà ce nom dans le dossier d'arrivée
+            let part = |x: Option<&std::ffi::OsStr>| x.map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = free_name(&dir, &part(target.file_stem()), &part(target.extension()));
+            target = dir.join(&name);
+            n.content["file"]["name"] = json!(name);
+            set_content(c, id, &n.content)?;
+        }
+        std::fs::rename(&old, &target).map_err(|e| format!("Déplacement du fichier impossible : {e}"))
     } else {
-        None
+        Ok(())
     }
+}
+
+fn set_content(c: &Connection, id: i64, content: &Value) -> Result<(), String> {
+    c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![content.to_string(), id]).map(|_| ()).map_err(|e| e.to_string())
 }
 
 // ---------- Fichiers Word ----------
@@ -195,20 +324,23 @@ pub fn after_change(c: &Connection, id: i64, before: Option<Before>) -> Option<S
 /// Le fichier est-il ouvert dans Word / Excel sur un poste synchronisé ? (fichier verrou « ~$… »)
 pub fn locked_by(file: &FsPath) -> Option<String> {
     let name = file.file_name()?.to_string_lossy().to_string();
-    let dir = file.parent()?;
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let n = e.file_name().to_string_lossy().to_string();
-        let Some(rest) = n.strip_prefix("~$") else { continue };
-        // Word nomme le verrou « ~$ » + le nom, en retirant 1 ou 2 caractères au début des noms longs
-        let (rn, nn) = (rest.chars().count(), name.chars().count());
-        if !rest.is_empty() && (rest == name || ((rn + 2 == nn || rn + 1 == nn) && name.ends_with(rest))) {
-            let bytes = std::fs::read(e.path()).unwrap_or_default();
-            let len = *bytes.first().unwrap_or(&0) as usize;
-            let who = bytes.get(1..1 + len).map(|b| String::from_utf8_lossy(b).trim().to_string()).filter(|s| !s.is_empty());
-            return Some(who.unwrap_or_else(|| "un autre utilisateur".into()));
-        }
+    for e in std::fs::read_dir(file.parent()?).ok()?.flatten() {
+        if is_lock_of(&e.file_name().to_string_lossy(), &name) { return Some(lock_owner(&e.path())); }
     }
     None
+}
+
+/// Word nomme le verrou « ~$ » + le nom, en retirant 1 ou 2 caractères au début des noms longs.
+fn is_lock_of(lock: &str, name: &str) -> bool {
+    let Some(rest) = lock.strip_prefix("~$") else { return false };
+    let (rn, nn) = (rest.chars().count(), name.chars().count());
+    !rest.is_empty() && (rest == name || ((rn + 2 == nn || rn + 1 == nn) && name.ends_with(rest)))
+}
+
+fn lock_owner(lock: &FsPath) -> String {
+    let bytes = std::fs::read(lock).unwrap_or_default();
+    let len = *bytes.first().unwrap_or(&0) as usize;
+    bytes.get(1..1 + len).map(|b| String::from_utf8_lossy(b).trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "un autre utilisateur".into())
 }
 
 fn read_zip_entry(data: &[u8], name: &str) -> Option<String> {
@@ -377,18 +509,17 @@ pub fn rewrite_docx(data: &[u8], edit: impl Fn(&str, String) -> Option<String>) 
         let mut w = zip::ZipWriter::new(&mut buf);
         let o: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for i in 0..z.len() {
-            let mut f = z.by_index(i)?;
-            let name = f.name()?.to_string();
-            let mut bytes = Vec::new();
-            f.read_to_end(&mut bytes)?;
-            if f.is_dir() { w.add_directory(name, o)?; continue; }
-            if name.ends_with(".xml") {
-                if let Ok(xml) = String::from_utf8(bytes.clone()) {
-                    if let Some(x) = edit(&name, xml) { bytes = x.into_bytes(); }
-                }
+            let name = z.by_index(i)?.name()?.to_string();
+            let changed = if name.ends_with(".xml") {
+                let mut xml = String::new();
+                // Une partie qui n'est pas du texte UTF-8 est gardée telle quelle
+                z.by_index(i)?.read_to_string(&mut xml).ok().and_then(|_| edit(&name, xml))
+            } else { None };
+            match changed {
+                Some(x) => { w.start_file(name, o)?; w.write_all(x.as_bytes())?; }
+                // Partie inchangée (images…) : recopiée sans être décompressée puis recompressée
+                None => w.raw_copy_file(z.by_index_raw(i)?)?,
             }
-            w.start_file(name, o)?;
-            w.write_all(&bytes)?;
         }
         w.finish()?;
     }
@@ -409,30 +540,64 @@ pub fn doc_props(d: &Value) -> Vec<(&'static str, String)> {
 }
 
 /// Relit un fichier modifié hors de SilverDoc : date, auteur, texte (pour la recherche).
-/// Renvoie true si quelque chose a changé.
-fn refresh_file(c: &Connection, id: i64, path: &FsPath) -> bool {
-    let Some(n) = node(c, id) else { return false };
-    let m = mtime(path);
-    if m == 0 || n.content["file"]["mtime"].as_i64() == Some(m) { return false; }
-    let mut content = n.content.clone();
-    let is_docx = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+/// Renvoie la nouvelle date et l'auteur si quelque chose a changé.
+fn refresh_file(c: &Connection, id: i64, path: &FsPath) -> Option<(i64, String)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mut content = node(c, id)?.content;
+    let (m, online) = (mtime_of(&meta), online_only(&meta));
+    let to_read = content["file"]["a_lire"].as_bool() == Some(true);
+    if m == 0 || (content["file"]["mtime"].as_i64() == Some(m) && (!to_read || online)) { return None; }
+    let read = if online || !is_docx(path) { None } else { std::fs::read(path).ok() };
+    apply_read(c, id, &mut content, m, meta.len(), read.as_deref(), online && is_docx(path))
+}
+
+fn is_docx(p: &FsPath) -> bool { p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) }
+
+/// Note dans la page ce qui vient d'être lu. `later` : contenu en ligne, à lire quand il sera téléchargé.
+fn apply_read(c: &Connection, id: i64, content: &mut Value, m: i64, size: u64, data: Option<&[u8]>, later: bool) -> Option<(i64, String)> {
     let mut author = String::new();
-    if is_docx {
-        if let Ok(data) = std::fs::read(path) {
-            author = docx_last_author(&data);
-            content["file"]["text"] = json!(docx_text(&data));
-        }
+    if let Some(data) = data {
+        author = docx_last_author(data);
+        content["file"]["text"] = json!(docx_text(data));
     }
     content["file"]["mtime"] = json!(m);
-    content["file"]["size"] = json!(std::fs::metadata(path).map(|x| x.len()).unwrap_or(0));
-    if !author.is_empty() { content["file"]["modified_by"] = json!(author); }
+    content["file"]["size"] = json!(size);
+    // Auteur de la dernière modification encore inconnu : ne pas laisser celui de la précédente
+    if !author.is_empty() || later { content["file"]["modified_by"] = json!(author); }
+    if later { content["file"]["a_lire"] = json!(true); } else if let Some(f) = content["file"].as_object_mut() { f.remove("a_lire"); }
     if content["file"]["seen"].as_i64().is_none() { content["file"]["seen"] = json!(m); }
-    let by = if author.is_empty() { n.content["file"]["modified_by"].as_str().unwrap_or("").to_string() } else { author };
-    let _ = c.execute(
+    let by = content["file"]["modified_by"].as_str().unwrap_or("").to_string();
+    c.execute(
         "UPDATE pages SET content=?1, updated_at=datetime(?2, 'unixepoch'), updated_by=CASE WHEN ?3='' THEN updated_by ELSE ?3 END WHERE id=?4",
         params![content.to_string(), m, by, id],
-    );
-    true
+    ).ok()?;
+    Some((m, by))
+}
+
+/// Lit en arrière-plan les documents Word qui n'étaient qu'en ligne (OneDrive les télécharge) :
+/// l'interface n'attend jamais le réseau.
+fn read_online_later(db: &Db) {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    struct Done;
+    impl Drop for Done { fn drop(&mut self) { BUSY.store(false, Ordering::SeqCst); } }
+    if BUSY.swap(true, Ordering::SeqCst) { return; }
+    let db = db.clone();
+    std::thread::spawn(move || {
+        let _done = Done;
+        let jobs: Vec<(i64, PathBuf)> = {
+            let c = db.lock().unwrap();
+            let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE is_template=0 AND kind='fichier' AND json_valid(content) AND content->>'$.file.a_lire'=1")
+                .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+            ids.into_iter().filter_map(|id| Some((id, file_path(&c, id)?))).collect()
+        };
+        for (id, path) in jobs {
+            let (Ok(data), Ok(meta)) = (std::fs::read(&path), std::fs::metadata(&path)) else { continue };
+            let c = db.lock().unwrap();
+            // Déplacé ou renommé entre-temps : il sera relu au prochain passage
+            if file_path(&c, id).as_deref() != Some(&path) { continue; }
+            if let Some(mut n) = node(&c, id) { apply_read(&c, id, &mut n.content, mtime_of(&meta), meta.len(), Some(&data), false); }
+        }
+    });
 }
 
 fn mark_seen(c: &Connection, id: i64) {
@@ -453,7 +618,7 @@ pub fn on_new_version(c: &Connection, id: i64, keep_copy: bool) -> Option<String
     if !path.is_file() { return Some("Fichier introuvable : la version est notée dans SilverDoc seulement.".into()); }
     if let Some(who) = locked_by(&path) { return Some(format!("Le document est ouvert par {who} : la version est notée dans SilverDoc, le cartouche du fichier sera à jour à la prochaine version (ou fermez-le et recommencez).")); }
     let d = crate::doc::resolve_doc(c, id).ok()?;
-    let data = std::fs::read(&path).ok()?;
+    let data = match std::fs::read(&path) { Ok(d) => d, Err(e) => return Some(format!("Lecture du fichier impossible ({e}) : la version est notée dans SilverDoc seulement.")) };
     let hist = d["history"].as_array().and_then(|a| a.last()).cloned().unwrap_or(json!({}));
     let g = |k: &str| hist[k].as_str().unwrap_or("").to_string();
     let (date, ver, aut, desc, pages) = (g("date"), g("version"), g("auteur"), g("description"), g("pages"));
@@ -462,14 +627,16 @@ pub fn on_new_version(c: &Connection, id: i64, keep_copy: bool) -> Option<String
         let dir = path.parent()?.join("_Versions");
         let prev = d["history"].as_array().and_then(|a| a.len().checked_sub(2).and_then(|i| a.get(i))).and_then(|h| h["version"].as_str()).unwrap_or("1.0").to_string();
         let stem = path.file_stem()?.to_string_lossy().to_string();
-        if std::fs::create_dir_all(&dir).is_ok() { let _ = std::fs::copy(&path, dir.join(format!("{stem} V{prev}.docx"))); }
+        // Sans copie de l'ancienne version, le fichier n'est pas modifié
+        let copy = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(free_name(&dir, &safe_name(&format!("{stem} V{prev}")), "docx")), &data));
+        if let Err(e) = copy { return Some(format!("Copie de la version précédente impossible ({e}) : le fichier n'a pas été modifié, la version est notée dans SilverDoc seulement.")); }
     }
     let mut props = doc_props(&d);
     // Date de modification = date de la nouvelle version
     for p in props.iter_mut() { if p.0 == "SD_Updated" { p.1 = date.clone(); } }
     match patch_docx(&data, &props, Some([&date, &ver, &aut, &desc, &pages])) {
         Ok(out) => {
-            if let Err(e) = std::fs::write(&path, out) { return Some(format!("Écriture du fichier impossible : {e}")); }
+            if let Err(e) = write_whole(&path, &out) { return Some(format!("Écriture du fichier impossible : {e}")); }
             refresh_file(c, id, &path);
             mark_seen(c, id);
             None
@@ -515,91 +682,122 @@ fn rel(root: &FsPath, p: &FsPath) -> String {
     p.strip_prefix(root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().to_string())
 }
 
-/// Parcours du dossier projet : dossiers et fichiers (sans les fichiers temporaires).
-fn walk(dir: &FsPath, depth: usize, dirs: &mut Vec<PathBuf>, files: &mut Vec<PathBuf>) {
-    if depth > 8 || dirs.len() + files.len() > 5000 { return; }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let name = e.file_name().to_string_lossy().to_string();
-        if ignored(&name) { continue; }
-        let p = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_dir() => { dirs.push(p.clone()); walk(&p, depth + 1, dirs, files); }
-            Ok(_) => files.push(p),
-            Err(_) => {}
+/// Contenu d'un dossier projet, lu en un seul parcours.
+pub struct Disk { ok: bool, dirs: Vec<PathBuf>, files: Vec<DiskFile>, locks: HashMap<PathBuf, Vec<String>> }
+struct DiskFile { path: PathBuf, mtime: i64, size: u64, online: bool }
+
+impl Disk {
+    pub fn read(root: &FsPath) -> Disk {
+        let mut d = Disk { ok: root.is_dir(), dirs: vec![], files: vec![], locks: HashMap::new() };
+        if d.ok { d.walk(root, 0); }
+        d
+    }
+
+    /// Dossiers et fichiers, sans les fichiers temporaires.
+    fn walk(&mut self, dir: &FsPath, depth: usize) {
+        if depth > 8 || self.dirs.len() + self.files.len() > 5000 { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("~$") { self.locks.entry(dir.to_path_buf()).or_default().push(name); continue; }
+            if ignored(&name) { continue; }
+            let Ok(t) = e.file_type() else { continue };
+            let path = e.path();
+            if t.is_dir() { self.dirs.push(path.clone()); self.walk(&path, depth + 1); continue; }
+            let meta = if t.is_symlink() { std::fs::metadata(&path) } else { e.metadata() };
+            if let Ok(m) = meta { self.files.push(DiskFile { path, mtime: mtime_of(&m), size: m.len(), online: online_only(&m) }); }
         }
     }
+
+    fn locked_by(&self, file: &FsPath) -> Option<String> {
+        let (dir, name) = (file.parent()?, file.file_name()?.to_string_lossy());
+        self.locks.get(dir)?.iter().find(|l| is_lock_of(l, &name)).map(|l| lock_owner(&dir.join(l)))
+    }
+
+    /// Éléments du dossier qui ne sont ni suivis dans SilverDoc, ni écartés.
+    fn orphans(&self, c: &Connection, space: i64, root: &FsPath, lay: &Layout) -> (Vec<&PathBuf>, Vec<&DiskFile>) {
+        let dirs: HashSet<String> = lay.folders().filter_map(|(_, d)| d).map(|d| key(&d)).collect();
+        let files: HashSet<String> = lay.items.values().filter_map(|i| lay.file(i)).map(|f| key(&f)).collect();
+        let ign: HashSet<String> = ignored_list(c, space).iter().map(|r| key(&root.join(r))).collect();
+        // Écarté lui-même, ou rangé dans un dossier écarté
+        let skip = |p: &FsPath| !ign.is_empty() && p.ancestors().take_while(|a| *a != root).any(|a| ign.contains(&key(a)));
+        (
+            self.dirs.iter().filter(|d| !dirs.contains(&key(d)) && !skip(d)).collect(),
+            self.files.iter().filter(|f| !files.contains(&key(&f.path)) && !skip(&f.path)).collect(),
+        )
+    }
+}
+
+/// Lit le dossier d'un espace projet sans bloquer la base (un dossier réseau peut être lent).
+pub fn read_disk(db: &Db, space: i64) -> Option<Disk> {
+    let root = space_root(&db.lock().unwrap(), space)?;
+    Some(tokio::task::block_in_place(|| Disk::read(&root)))
 }
 
 /// État d'un espace projet : documents suivis, éléments à rattacher, éléments manquants.
 /// Les dossiers et documents ajoutés dans Teams sont d'abord intégrés automatiquement.
-pub fn scan(c: &Connection, space: i64) -> R<Value> {
-    auto_adopt(c, space);
-    scan_once(c, space)
-}
-
-fn scan_once(c: &Connection, space: i64) -> R<Value> {
-    let meta = crate::doc::space_meta(c, space);
-    let Some(root) = space_root(c, space) else {
+pub fn scan(c: &Connection, space: i64, disk: Option<&Disk>) -> R<Value> {
+    let Some(disk) = disk else {
+        let meta = crate::doc::space_meta(c, space);
         return Ok(json!({"root": null, "projet": meta["type"] == "projet"}));
     };
-    let ok = root.is_dir();
-    let mut known_dirs: HashMap<PathBuf, i64> = HashMap::new();
-    let mut missing_dirs = vec![];
-    let folders: Vec<(i64, String)> = c.prepare("SELECT id, title FROM pages WHERE space_id=?1 AND kind='dossier' AND is_template=0")?.query_map([space], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    for (id, title) in &folders {
-        if let Some(d) = folder_dir(c, *id) {
-            if ok && !d.is_dir() { missing_dirs.push(json!({"id": id, "title": title, "rel": rel(&root, &d)})); }
-            known_dirs.insert(d, *id);
+    atomic(c, || {
+        let lay = auto_adopt(c, space, disk)?.1;
+        let Some(root) = lay.root.as_ref() else { return Ok(json!({"root": null, "projet": lay.meta["type"] == "projet"})) };
+        let missing_dirs: Vec<Value> = if !disk.ok { vec![] } else {
+            let there: HashSet<&PathBuf> = disk.dirs.iter().collect();
+            lay.folders().filter_map(|(id, d)| d.map(|d| (id, d))).filter(|(_, d)| !there.contains(d) && !d.is_dir())
+                .map(|(id, d)| json!({"id": id, "title": lay.items[&id].title, "rel": rel(root, &d)})).collect()
+        };
+        let there: HashMap<&FsPath, &DiskFile> = disk.files.iter().map(|f| (f.path.as_path(), f)).collect();
+        let mut docs = vec![];
+        for (&id, it) in lay.items.iter().filter(|(_, i)| i.kind == "fichier") {
+            let path = lay.file(it);
+            // Hors du dossier du projet (emplacement personnalisé) : le fichier est regardé directement
+            let found = path.as_ref().and_then(|p| match there.get(p.as_path()) {
+                Some(f) => Some((f.mtime, f.online)),
+                None => std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (mtime_of(&m), online_only(&m))),
+            });
+            let (mut m, mut by) = (it.mtime, it.modified_by.clone());
+            if let (Some(p), Some((t, online))) = (&path, found) {
+                if t != it.mtime || (it.to_read && !online) { if let Some((a, b)) = refresh_file(c, id, p) { (m, by) = (a, b); } }
+            }
+            let exists = found.is_some();
+            let lock = path.as_ref().filter(|_| exists).and_then(|p| if there.contains_key(p.as_path()) { disk.locked_by(p) } else { locked_by(p) });
+            let d = crate::doc::summary(&serde_json::from_str(&it.doc).unwrap_or(Value::Null), &lay.meta, &it.kind, lay.process(id));
+            let seen = if it.seen == 0 { m } else { it.seen };
+            docs.push(json!({
+                "id": id, "title": it.title, "parent_id": it.parent, "name": it.name, "rel": path.as_ref().map(|p| rel(root, p)),
+                "exists": exists, "mtime": m, "modified_by": by, "changed": exists && m > seen, "locked_by": lock,
+                "version": d["version"], "statut": d["statut"], "type_doc": d["type_doc"], "processus": d["processus"], "sous_processus": d["sous_processus"],
+                "classification": d["classification"], "valideur": d["valideur"],
+            }));
         }
-    }
-    let files: Vec<i64> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='fichier' AND is_template=0")?.query_map([space], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    let mut known_files: HashSet<PathBuf> = HashSet::new();
-    let mut docs = vec![];
-    for id in files {
-        let path = file_path(c, id);
-        let exists = path.as_ref().is_some_and(|p| p.is_file());
-        if let Some(p) = path.as_ref().filter(|_| exists) { refresh_file(c, id, p); }
-        let n = node(c, id).ok_or_else(not_found)?;
-        let d = crate::doc::resolve_doc(c, id)?;
-        let f = &n.content["file"];
-        let m = f["mtime"].as_i64().unwrap_or(0);
-        docs.push(json!({
-            "id": id, "title": n.title, "parent_id": n.parent, "name": f["name"], "rel": path.as_ref().map(|p| rel(&root, p)),
-            "exists": exists, "mtime": m, "modified_by": f["modified_by"], "changed": exists && m > f["seen"].as_i64().unwrap_or(0),
-            "locked_by": path.as_ref().filter(|_| exists).and_then(|p| locked_by(p)),
-            "version": d["version"], "statut": d["statut"], "type_doc": d["type_doc"], "processus": d["processus"], "sous_processus": d["sous_processus"],
-            "classification": d["classification"], "valideur": d["valideur"],
-        }));
-        if let Some(p) = path { known_files.insert(p); }
-    }
-    let (mut dirs, mut disk_files) = (vec![], vec![]);
-    if ok { walk(&root, 0, &mut dirs, &mut disk_files); }
-    let ign = ignored_list(c, space);
-    let skip = |p: &PathBuf| { let r = rel(&root, p); ign.contains(&r) || ign.iter().any(|i| r.starts_with(&format!("{i}/"))) };
-    let orphan_dirs: Vec<Value> = dirs.iter().filter(|d| !known_dirs.contains_key(*d) && !skip(d)).map(|d| json!({"rel": rel(&root, d)})).collect();
-    let orphan_files: Vec<Value> = disk_files.iter().filter(|f| !known_files.contains(*f) && !skip(f)).map(|f| json!({"rel": rel(&root, f), "mtime": mtime(f), "size": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)})).collect();
-    Ok(json!({
-        "projet": meta["type"] == "projet", "root": root.to_string_lossy(), "root_ok": ok, "url": meta["url"],
-        "docs": docs, "orphan_dirs": orphan_dirs, "orphan_files": orphan_files, "missing_dirs": missing_dirs,
-    }))
+        let (dirs, files) = disk.orphans(c, space, root, &lay);
+        Ok(json!({
+            "projet": lay.meta["type"] == "projet", "root": root.to_string_lossy(), "root_ok": disk.ok, "url": lay.meta["url"], "docs": docs, "missing_dirs": missing_dirs,
+            "orphan_dirs": dirs.iter().map(|d| json!({"rel": rel(root, d)})).collect::<Vec<_>>(),
+            "orphan_files": files.iter().map(|f| json!({"rel": rel(root, &f.path), "mtime": f.mtime, "size": f.size})).collect::<Vec<_>>(),
+        }))
+    })
 }
 
 async fn space_files(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
-    Ok(Json(scan(&c, id)?))
+    let disk = read_disk(&s.db, id);
+    let v = scan(&s.db.lock().unwrap(), id, disk.as_ref())?;
+    if disk.is_some() { read_online_later(&s.db); }
+    Ok(Json(v))
 }
 
 async fn overview(State(s): State<AppState>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
-    let ids: Vec<i64> = c.prepare("SELECT id FROM spaces ORDER BY position, id")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = s.db.lock().unwrap().prepare("SELECT id FROM spaces ORDER BY position, id")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut out = vec![];
     for id in ids {
-        if space_root(&c, id).is_none() { continue; }
-        let v = scan(&c, id)?;
-        let docs = v["docs"].as_array().cloned().unwrap_or_default();
+        let Some(disk) = read_disk(&s.db, id) else { continue };
+        let v = scan(&s.db.lock().unwrap(), id, Some(&disk))?;
+        let docs = v["docs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         out.push(json!({
             "space": id, "root_ok": v["root_ok"], "docs": docs.len(),
             "changed": docs.iter().filter(|d| d["changed"] == true).count(),
@@ -609,6 +807,7 @@ async fn overview(State(s): State<AppState>) -> R<Json<Value>> {
             "statuts": docs.iter().fold(json!({}), |mut acc, d| { let k = d["statut"].as_str().unwrap_or("Brouillon").to_string(); acc[&k] = json!(acc[&k].as_u64().unwrap_or(0) + 1); acc }),
         }));
     }
+    if !out.is_empty() { read_online_later(&s.db); }
     Ok(Json(json!(out)))
 }
 
@@ -634,96 +833,111 @@ async fn adopt(State(s): State<AppState>, Path(space): Path<i64>, headers: Heade
     // Chemins relatifs au dossier du projet uniquement (pas de « .. » ni de chemin absolu)
     let inside = |r: &str| !r.is_empty() && FsPath::new(r).components().all(|c| matches!(c, std::path::Component::Normal(_)));
     if b.dirs.iter().chain(&b.files).any(|r| !inside(r)) { return Err(bad("Chemin hors du dossier du projet")); }
-    let (folders, files) = adopt_paths(&c, space, &root, &b.dirs, &b.files, &author)?;
+    let (folders, files) = atomic(&c, || adopt_paths(&c, space, &root, &Layout::load(&c, space)?, &b.dirs, &b.files, &author))?;
     Ok(Json(json!({"folders": folders, "files": files})))
 }
 
-/// Crée les dossiers et documents SilverDoc de chemins (relatifs à `root`) présents sur le disque.
-fn adopt_paths(c: &Connection, space: i64, root: &FsPath, dirs: &[String], files: &[String], author: &str) -> R<(usize, usize)> {
-    // Dossier SilverDoc correspondant à un dossier disque (créé au besoin, parents d'abord)
-    fn folder_for(c: &Connection, space: i64, root: &FsPath, d: &FsPath, author: &str, created: &mut usize) -> R<Option<i64>> {
-        if d == root { return Ok(None); }
-        let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='dossier' AND is_template=0")?.query_map([space], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        if let Some(id) = ids.into_iter().find(|id| folder_dir(c, *id).as_deref() == Some(d)) { return Ok(Some(id)); }
-        let parent = match d.parent() { Some(p) if p.starts_with(root) => folder_for(c, space, root, p, author, created)?, _ => None };
+/// Dossiers SilverDoc d'un projet, retrouvés par leur emplacement sur le disque et créés au besoin.
+struct Folders<'a> { c: &'a Connection, space: i64, root: &'a FsPath, author: &'a str, known: HashMap<String, (i64, String, String)>, created: usize }
+
+impl Folders<'_> {
+    /// (identifiant, couleur, processus) du dossier `d`, parents créés d'abord. None pour la racine du projet.
+    fn get(&mut self, d: &FsPath) -> R<Option<(i64, String, String)>> {
+        if d == self.root { return Ok(None); }
+        if let Some(f) = self.known.get(&key(d)) { return Ok(Some(f.clone())); }
+        let parent = match d.parent() { Some(p) if p.starts_with(self.root) => self.get(p)?, _ => None };
         let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         // Le titre reprend le nom du dossier ; s'il n'est pas un nom « sûr », l'emplacement est mémorisé tel quel
-        let setting = if safe_name(&name) == name { String::new() } else { name.clone() };
-        let pc = parent.and_then(|p| node(c, p)).map(|n| n.content["folder"].clone()).unwrap_or(json!({}));
-        let folder = json!({"color": pc["color"].as_str().unwrap_or("#1e3a8a"), "processus": pc["processus"].as_str().unwrap_or(""), "path": setting});
-        c.execute(
-            "INSERT INTO pages(space_id, parent_id, title, kind, content, created_by, updated_by, position) VALUES (?1, ?2, ?3, 'dossier', ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
-            params![space, parent, name, json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": folder}).to_string(), author],
-        )?;
-        *created += 1;
-        Ok(Some(c.last_insert_rowid()))
+        let setting = if safe_name(&name) == name { "" } else { name.as_str() };
+        let (pid, color, processus) = match parent { Some((i, c, p)) => (Some(i), c, p), None => (None, String::new(), String::new()) };
+        let color = if color.is_empty() { "#1e3a8a".to_string() } else { color };
+        let content = json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": {"color": color, "processus": processus, "path": setting}});
+        let id = insert_tracked(self.c, self.space, pid, &name, "dossier", &content, self.author)?;
+        self.created += 1;
+        let f = (id, color, processus);
+        self.known.insert(key(d), f.clone());
+        Ok(Some(f))
     }
-    let mut created = 0;
+}
+
+fn insert_tracked(c: &Connection, space: i64, parent: Option<i64>, title: &str, kind: &str, content: &Value, author: &str) -> rusqlite::Result<i64> {
+    c.prepare_cached(&format!(
+        "INSERT INTO pages(id, space_id, parent_id, title, kind, content, created_by, updated_by, position) VALUES ({NEXT_PAGE_ID}, ?1, ?2, ?3, ?6, ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))"
+    ))?.execute(params![space, parent, title, content.to_string(), author, kind])?;
+    Ok(c.last_insert_rowid())
+}
+
+/// Crée les dossiers et documents SilverDoc de chemins (relatifs à `root`) présents sur le disque.
+fn adopt_paths(c: &Connection, space: i64, root: &FsPath, lay: &Layout, dirs: &[String], files: &[String], author: &str) -> R<(usize, usize)> {
+    let known = lay.folders().filter_map(|(id, d)| { let i = &lay.items[&id]; Some((key(&d?), (id, i.color.clone(), i.processus.clone()))) }).collect();
+    let mut folders = Folders { c, space, root, author, known, created: 0 };
+    // Un même fichier n'est rattaché qu'une fois (doublons de la requête ou fichier déjà suivi)
+    let mut tracked: HashSet<String> = lay.items.values().filter_map(|i| lay.file(i)).map(|f| key(&f)).collect();
     let mut dirs = dirs.to_vec();
     dirs.sort();
     dirs.dedup();
-    // Un même fichier n'est rattaché qu'une fois (doublons de la requête ou fichier déjà suivi)
-    let tracked: HashSet<PathBuf> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='fichier' AND is_template=0")?.query_map([space], |r| r.get::<_, i64>(0))?.filter_map(|x| x.ok()).filter_map(|id| file_path(c, id)).collect();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
     for r in &dirs {
         let d = root.join(r);
-        if d.is_dir() && d.starts_with(root) { folder_for(c, space, root, &d, author, &mut created)?; }
+        if d.is_dir() && d.starts_with(root) { folders.get(&d)?; }
     }
     let mut docs = 0;
     for r in files {
         let f = root.join(r);
-        if !f.is_file() || !f.starts_with(root) || tracked.contains(&f) || !seen.insert(f.clone()) { continue; }
-        let parent = match f.parent() { Some(p) => folder_for(c, space, root, p, author, &mut created)?, None => None };
+        if !f.is_file() || !f.starts_with(root) || !tracked.insert(key(&f)) { continue; }
+        let parent = match f.parent() { Some(p) => folders.get(p)?.map(|x| x.0), None => None };
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let title = f.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
-        c.execute(
-            "INSERT INTO pages(space_id, parent_id, title, kind, content, created_by, updated_by, position) VALUES (?1, ?2, ?3, 'fichier', ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
-            params![space, parent, title, json!({"blocks": [], "meta": {"deps": [], "tables": []}, "file": {"name": name}}).to_string(), author],
-        )?;
-        let id = c.last_insert_rowid();
+        let id = insert_tracked(c, space, parent, &title, "fichier", &json!({"blocks": [], "meta": {"deps": [], "tables": []}, "file": {"name": name}}), author)?;
         refresh_file(c, id, &f);
-        mark_seen(c, id);
         docs += 1;
     }
-    Ok((created, docs))
+    Ok((folders.created, docs))
 }
 
-/// Intègre directement les dossiers et documents créés à la main dans Teams / OneDrive
-/// (hors éléments écartés avec « Ignorer » ou supprimés dans SilverDoc). Renvoie le nombre d'éléments ajoutés.
-pub fn auto_adopt(c: &Connection, space: i64) -> usize {
-    let Some(root) = space_root(c, space).filter(|r| r.is_dir()) else { return 0 };
-    let Ok(v) = scan_once(c, space) else { return 0 };
-    let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x["rel"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
-    let (dirs, files) = (list("orphan_dirs"), list("orphan_files"));
-    if dirs.is_empty() && files.is_empty() { return 0; }
-    let author = files.iter().find_map(|f| std::fs::read(root.join(f)).ok().map(|d| docx_last_author(&d)).filter(|a| !a.is_empty())).unwrap_or_else(|| "Teams".to_string());
-    match adopt_paths(c, space, &root, &dirs, &files, &author) {
-        Ok((a, b)) => { if a + b > 0 { crate::log_line(&format!("Teams : {a} dossier(s) et {b} document(s) intégrés dans l'espace {space}")); } a + b }
-        Err(_) => 0,
-    }
+/// Intègre directement les dossiers et documents créés à la main dans Teams / OneDrive (hors éléments
+/// écartés avec « Ignorer » ou supprimés dans SilverDoc). Renvoie le nombre d'ajouts et l'espace à jour.
+pub fn auto_adopt(c: &Connection, space: i64, disk: &Disk) -> R<(usize, Layout)> {
+    let lay = Layout::load(c, space)?;
+    let Some(root) = lay.root.as_ref().filter(|_| disk.ok) else { return Ok((0, lay)) };
+    let (dirs, files) = disk.orphans(c, space, root, &lay);
+    if dirs.is_empty() && files.is_empty() { return Ok((0, lay)); }
+    let author = files.iter().filter(|f| !f.online && is_docx(&f.path)).find_map(|f| std::fs::read(&f.path).ok().map(|d| docx_last_author(&d)).filter(|a| !a.is_empty())).unwrap_or_else(|| "Teams".to_string());
+    let (dirs, files): (Vec<_>, Vec<_>) = (dirs.iter().map(|d| rel(root, d)).collect(), files.iter().map(|f| rel(root, &f.path)).collect());
+    let (a, b) = atomic(c, || adopt_paths(c, space, root, &lay, &dirs, &files, &author))?;
+    if a + b == 0 { return Ok((0, lay)); }
+    crate::log_line(&format!("Teams : {a} dossier(s) et {b} document(s) intégrés dans l'espace {space}"));
+    Ok((a + b, Layout::load(c, space)?))
 }
 
 /// Avant la suppression d'un dossier ou d'un document dans SilverDoc : son contenu suit sur le disque,
 /// et l'élément, qui reste dans Teams (rien n'est jamais supprimé du disque), n'est plus réintégré.
-pub fn before_delete(c: &Connection, id: i64) {
-    let Some(n) = node(c, id) else { return };
-    let Some(root) = space_root(c, n.space) else { return };
-    let path = match n.kind.as_str() {
-        "dossier" => folder_dir(c, id),
-        "fichier" => file_path(c, id),
-        _ => None,
-    };
+pub fn before_delete(c: &Connection, id: i64) -> Result<(), String> {
+    let Some(n) = node(c, id) else { return Ok(()) };
+    let Some(root) = space_root(c, n.space) else { return Ok(()) };
+    let ids = |sql: &str| -> Vec<i64> { c.prepare(sql).and_then(|mut st| st.query_map([id], |r| r.get(0))?.collect()).unwrap_or_default() };
+    let place = |id: i64| folder_dir(c, id).or_else(|| file_path(c, id));
+    let mut gone = vec![place(id)];
     if n.kind == "dossier" {
         // Les pages du dossier remontent d'un niveau : leurs fichiers et sous-dossiers aussi
-        let kids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE parent_id=?1").and_then(|mut st| st.query_map([id], |r| r.get(0))?.collect()).unwrap_or_default();
-        for k in kids {
-            let b = before_change(c, k);
-            let _ = c.execute("UPDATE pages SET parent_id=(SELECT parent_id FROM pages WHERE id=?1) WHERE id=?2", [id, k]);
-            let _ = after_change(c, k, b);
+        let mut moved: Vec<(PathBuf, PathBuf)> = vec![];
+        for k in ids("SELECT id FROM pages WHERE parent_id=?1") {
+            let (b, from) = (before_change(c, k), place(k));
+            let _ = c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", params![n.parent, k]);
+            if let Err(e) = after_change(c, k, b) {
+                // Un fichier est ouvert : ce qui a déjà été déplacé revient à sa place
+                for (from, to) in moved.iter().rev() { let _ = std::fs::rename(to, from); }
+                return Err(e);
+            }
+            if let (Some(a), Some(b)) = (from, place(k)) { if a != b && !a.exists() { moved.push((a, b)); } }
             let _ = c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [id, k]);
         }
+    } else {
+        // Les sous-pages sont supprimées avec la page : leurs documents ne doivent pas revenir
+        gone.extend(ids("WITH RECURSIVE sub(id) AS (SELECT id FROM pages WHERE parent_id=?1 UNION ALL SELECT p.id FROM pages p JOIN sub ON p.parent_id=sub.id) SELECT id FROM sub").into_iter().map(place));
     }
-    if let Some(p) = path.filter(|p| p.exists() && p.starts_with(&root) && p != &root) { add_ignored(c, n.space, &[rel(&root, &p)]); }
+    let rels: Vec<String> = gone.into_iter().flatten().filter(|p| p.exists() && p.starts_with(&root) && p != &root).map(|p| rel(&root, &p)).collect();
+    if !rels.is_empty() { add_ignored(c, n.space, &rels); }
+    Ok(())
 }
 
 async fn seen(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -735,7 +949,7 @@ async fn seen(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> 
 async fn seen_all(State(s): State<AppState>, Path(space): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND kind='fichier'")?.query_map([space], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    for id in ids { mark_seen(&c, id); }
+    atomic(&c, || { for id in ids { mark_seen(&c, id); } Ok(()) })?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -977,15 +1191,10 @@ async fn new_document(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
         None => (vec![], json!({})),
     };
     // Nom de fichier libre dans le dossier
-    let base = safe_name(&title);
-    let mut name = format!("{base}.docx");
-    let mut i = 2;
-    while dir.join(&name).exists() { name = format!("{base} ({i}).docx"); i += 1; }
-    c.execute(
-        "INSERT INTO pages(space_id, parent_id, title, kind, content, created_by, updated_by, position) VALUES (?1, ?2, ?3, 'fichier', ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
-        params![b.space_id, b.parent_id, title, json!({"blocks": blocks, "meta": {"deps": [], "tables": []}, "file": {"name": name}}).to_string(), author],
-    )?;
-    let id = c.last_insert_rowid();
+    let name = free_name(&dir, &safe_name(&title), "docx");
+    // Tout ou rien : si le fichier ne peut pas être écrit, la page n'est pas créée
+    let tx = c.unchecked_transaction()?;
+    let id = insert_tracked(&c, b.space_id, b.parent_id, &title, "fichier", &json!({"blocks": blocks, "meta": {"deps": [], "tables": []}, "file": {"name": name}}), &author)?;
     // Fiche : celle du modèle (type de document…) puis les choix de l'assistant
     let mut fiche = json!({});
     for k in ["type_doc", "classification", "nature", "destination", "sous_nature"] {
@@ -997,16 +1206,14 @@ async fn new_document(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
     let data = crate::export::build_docx_page(&c, id)?;
     let data = set_core_author(&data, &author).unwrap_or(data);
     let path = dir.join(&name);
-    if let Err(e) = std::fs::write(&path, &data) {
-        c.execute("DELETE FROM pages WHERE id=?1", [id])?;
-        return Err(bad(format!("Écriture de {} impossible : {e}", path.display())));
-    }
+    write_whole(&path, &data).map_err(|e| bad(format!("Écriture de {} impossible : {e}", path.display())))?;
     // Le fichier fait foi : la structure du modèle n'est plus gardée dans la page
     let mut content = node(&c, id).map(|n| n.content).unwrap_or(json!({}));
     content["blocks"] = json!([]);
     c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![content.to_string(), id])?;
     refresh_file(&c, id, &path);
     mark_seen(&c, id);
+    tx.commit()?;
     Ok(Json(json!({"id": id, "path": path.to_string_lossy()})))
 }
 
@@ -1163,7 +1370,7 @@ mod tests {
         let cible: i64 = c.query_row("SELECT id FROM pages WHERE title='Cible'", [], |r| r.get(0)).unwrap();
         let b = before_change(&c, cible);
         c.execute("UPDATE pages SET title='Cible v2' WHERE id=?1", [cible]).unwrap();
-        assert!(after_change(&c, cible, b).is_none());
+        after_change(&c, cible, b).unwrap();
         assert!(root.join("3 - Exécution/Analyse/Cible v2").is_dir() && !root.join("3 - Exécution/Analyse/Cible").exists());
         // Document créé à partir d'un modèle : vrai .docx avec cartouche et propriétés
         let model: i64 = c.query_row("SELECT id FROM pages WHERE is_template=1 AND kind='fichier' AND title='Compte-rendu de réunion'", [], |r| r.get(0)).unwrap();
@@ -1195,13 +1402,13 @@ mod tests {
         let lancement: i64 = c.query_row("SELECT id FROM pages WHERE title='Lancement'", [], |r| r.get(0)).unwrap();
         let b = before_change(&c, id);
         c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [lancement, id]).unwrap();
-        assert!(after_change(&c, id, b).is_none());
+        after_change(&c, id, b).unwrap();
         assert!(root.join("1 - Lancement/CR Copil 1.docx").is_file());
         // Fichiers et dossiers ajoutés par d'autres dans Teams : intégrés directement
         std::fs::create_dir_all(root.join("Divers/Sous")).unwrap();
         std::fs::write(root.join("Divers/Planning.xlsx"), b"x").unwrap();
         std::fs::write(root.join("1 - Lancement/~$ Copil 1.docx"), b"\x04Paul").unwrap();
-        let v = scan(&c, sp).unwrap();
+        let v = scan(&c, sp, Some(&Disk::read(&root))).unwrap();
         assert!(v["orphan_dirs"].as_array().unwrap().is_empty() && v["orphan_files"].as_array().unwrap().is_empty(), "{v}");
         let divers: i64 = c.query_row("SELECT id FROM pages WHERE title='Divers' AND kind='dossier'", [], |r| r.get(0)).unwrap();
         let sous: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE title='Sous' AND kind='dossier'", [], |r| r.get(0)).unwrap();
@@ -1211,16 +1418,16 @@ mod tests {
         let copil = v["docs"].as_array().unwrap().iter().find(|d| d["name"] == "CR Copil 1.docx").unwrap().clone();
         assert_eq!(copil["locked_by"], "Paul");
         // Supprimé dans SilverDoc : reste dans Teams mais n'est plus réintégré ; le contenu du dossier suit sur le disque
-        before_delete(&c, divers);
+        before_delete(&c, divers).unwrap();
         c.execute("UPDATE pages SET parent_id=NULL WHERE parent_id=?1", [divers]).unwrap();
         c.execute("DELETE FROM pages WHERE id=?1", [divers]).unwrap();
         assert!(root.join("Planning.xlsx").is_file() && root.join("Sous").is_dir());
-        assert_eq!(auto_adopt(&c, sp), 0);
+        assert_eq!(auto_adopt(&c, sp, &Disk::read(&root)).unwrap().0, 0);
         // Le même fichier demandé deux fois, ou déjà suivi, n'est rattaché qu'une fois
         std::fs::write(root.join("Doublon.docx"), b"x").unwrap();
         let twice = vec!["Doublon.docx".to_string(), "Doublon.docx".to_string()];
-        assert_eq!(adopt_paths(&c, sp, &root, &[], &twice, "Nico").unwrap().1, 1);
-        assert_eq!(adopt_paths(&c, sp, &root, &[], &twice, "Nico").unwrap().1, 0);
+        assert_eq!(adopt_paths(&c, sp, &root, &Layout::load(&c, sp).unwrap(), &[], &twice, "Nico").unwrap().1, 1);
+        assert_eq!(adopt_paths(&c, sp, &root, &Layout::load(&c, sp).unwrap(), &[], &twice, "Nico").unwrap().1, 0);
         assert!(file_path(&c, planning["id"].as_i64().unwrap()).unwrap().is_file());
         // Le verrou d'un autre document au nom proche ne compte pas
         std::fs::remove_file(root.join("1 - Lancement/~$ Copil 1.docx")).unwrap();
@@ -1230,6 +1437,41 @@ mod tests {
         std::fs::write(root.join("1 - Lancement/Étude préalable.docx"), b"x").unwrap();
         std::fs::write(root.join("1 - Lancement/~$ude préalable.docx"), b"\x04Paul").unwrap();
         assert_eq!(locked_by(&root.join("1 - Lancement/Étude préalable.docx")).as_deref(), Some("Paul"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Un fichier ouvert dans Word ou un nom déjà pris dans le dossier d'arrivée ne doit jamais faire perdre un document.
+    #[test]
+    fn moves_never_overwrite_nor_take_an_open_file() {
+        let root = tmp("deplacer");
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        c.execute("INSERT INTO spaces(name, meta) VALUES ('P', ?1)", [json!({"type": "projet", "root": root.to_string_lossy()}).to_string()]).unwrap();
+        let sp = c.last_insert_rowid();
+        let add = |title: &str, kind: &str, parent: Option<i64>, content: Value| {
+            c.execute("INSERT INTO pages(space_id, parent_id, title, kind, content) VALUES (?1,?2,?3,?4,?5)", params![sp, parent, title, kind, content.to_string()]).unwrap();
+            c.last_insert_rowid()
+        };
+        let (a, b) = (add("A", "dossier", None, json!({})), add("B", "dossier", None, json!({})));
+        let doc = add("Note", "fichier", Some(a), json!({"file": {"name": "Note.docx"}}));
+        sync_dirs(&c, sp).unwrap();
+        std::fs::write(root.join("A/Note.docx"), b"la mienne").unwrap();
+        std::fs::write(root.join("B/Note.docx"), b"celle d'un autre").unwrap();
+        let to = |parent: i64| {
+            let before = before_change(&c, doc);
+            c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [parent, doc]).unwrap();
+            after_change(&c, doc, before)
+        };
+        // Ouvert par quelqu'un : déplacement refusé, fichier en place
+        std::fs::write(root.join("A/~$Note.docx"), b"\x04Paul").unwrap();
+        assert!(to(b).is_err());
+        assert_eq!(std::fs::read(root.join("A/Note.docx")).unwrap(), b"la mienne");
+        std::fs::remove_file(root.join("A/~$Note.docx")).unwrap();
+        c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [a, doc]).unwrap();
+        // Nom déjà pris : le document prend un autre nom, les deux contenus sont intacts
+        to(b).unwrap();
+        assert_eq!(std::fs::read(root.join("B/Note.docx")).unwrap(), b"celle d'un autre");
+        assert_eq!(std::fs::read(file_path(&c, doc).unwrap()).unwrap(), b"la mienne");
         let _ = std::fs::remove_dir_all(&root);
     }
 

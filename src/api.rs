@@ -1,5 +1,5 @@
 //! API JSON : espaces, pages, templates, images, recherche, références.
-use crate::db::Db;
+use crate::db::{Db, NEXT_PAGE_ID};
 use crate::refs;
 use axum::{
     Json, Router,
@@ -41,6 +41,15 @@ pub fn not_found() -> AppError {
     AppError(StatusCode::NOT_FOUND, "Introuvable".into())
 }
 pub type R<T> = Result<T, AppError>;
+
+/// Exécute `f` dans une transaction : tout est enregistré, ou rien si une étape échoue.
+pub fn atomic<T>(c: &Connection, f: impl FnOnce() -> R<T>) -> R<T> {
+    if !c.is_autocommit() { return f(); } // déjà dans une transaction
+    let tx = c.unchecked_transaction()?;
+    let v = f()?;
+    tx.commit()?;
+    Ok(v)
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -107,6 +116,7 @@ async fn create_space(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
         return Err(bad("Nom obligatoire"));
     }
     let c = s.db.lock().unwrap();
+    let tx = c.unchecked_transaction()?;
     c.execute(
         "INSERT INTO spaces(name, description, color, position, meta) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position),0)+1 FROM spaces), ?4)",
         params![b.name.trim(), b.description, b.color.clone().unwrap_or_else(|| "#6366f1".into()), clean_meta(&b.meta).unwrap_or_else(|| "{}".into())],
@@ -115,12 +125,14 @@ async fn create_space(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
     if b.process_tree {
         crate::doc::create_process_tree(&c, id, &user_of(&headers))?;
     }
+    tx.commit()?;
     // Projet sur OneDrive : les dossiers sont créés tout de suite dans le dossier Teams
     let disk = crate::fichiers::sync_dirs(&c, id).err();
     Ok(Json(json!({"id": id, "disk": disk})))
 }
 
 async fn update_space(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<SpaceIn>) -> R<Json<Value>> {
+    if b.name.trim().is_empty() { return Err(bad("Nom obligatoire")); }
     let c = s.db.lock().unwrap();
     let old_root = crate::fichiers::space_root(&c, id);
     c.execute(
@@ -134,45 +146,58 @@ async fn update_space(State(s): State<AppState>, Path(id): Path<i64>, Json(b): J
 
 async fn delete_space(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
-    c.execute("DELETE FROM spaces WHERE id=?1", [id])?;
+    backup_before_delete(&c)?;
+    atomic(&c, || {
+        crate::db::keep_page_ids(&c)?;
+        c.execute("DELETE FROM spaces WHERE id=?1", [id])?;
+        // Un futur espace peut recevoir le même identifiant : il ne doit pas hériter des éléments écartés
+        c.execute("DELETE FROM settings WHERE key=?1", [format!("ignore_{id}")])?;
+        Ok(())
+    })?;
     Ok(Json(json!({"ok": true})))
 }
 
+/// Copie de la base avant une suppression en masse (espace, base documentée) : elle reste récupérable.
+pub fn backup_before_delete(c: &Connection) -> R<()> {
+    let Some(path) = c.path().filter(|p| !p.is_empty()) else { return Ok(()) };
+    crate::db::backup(c, path, "avant-suppression").map(|_| ()).map_err(|e| bad(format!("Sauvegarde impossible avant suppression, rien n'a été supprimé : {e}")))
+}
+
 async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
     // Projet sur Teams / OneDrive : les dossiers et documents créés à la main y apparaissent directement
-    crate::fichiers::auto_adopt(&c, id);
+    let disk = crate::fichiers::read_disk(&s.db, id);
+    let c = s.db.lock().unwrap();
+    let layout = match disk {
+        // Une intégration impossible n'empêche pas d'afficher l'arbre
+        Some(d) => Some(match crate::fichiers::auto_adopt(&c, id, &d) {
+            Ok((_, l)) => l,
+            Err(e) => { crate::say!("Intégration des fichiers de l'espace {id} impossible : {}", e.1); crate::fichiers::Layout::load(&c, id)? }
+        }),
+        None => None,
+    };
     // Les dossiers portent leur couleur et leur icône (content.folder)
-    let mut st = c.prepare(
-        "SELECT id, parent_id, title, kind, code,
-                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.color') END,
-                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.icon') END,
-                CASE WHEN kind='dossier' AND json_valid(content) THEN json_extract(content, '$.folder.processus') END,
-                CASE WHEN kind='fichier' AND json_valid(content) THEN json_extract(content, '$.file.name') END
-         FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title",
+    let mut st = c.prepare_cached(
+        "SELECT id, parent_id, title, kind, code, x->>'$.folder.color', x->>'$.folder.icon', x->>'$.folder.processus', x->>'$.file.name'
+         FROM (SELECT id, parent_id, title, kind, code, position, CASE WHEN kind IN ('dossier','fichier') AND json_valid(content) THEN content END AS x
+               FROM pages WHERE space_id=?1 AND is_template=0) ORDER BY position, title",
     )?;
     let rows: Vec<Value> = st
         .query_map([id], |r| {
-            let mut v = json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "title": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "code": r.get::<_, String>(4)?});
-            if let Some(col) = r.get::<_, Option<String>>(5)? { v["color"] = json!(col); }
-            if let Some(ic) = r.get::<_, Option<String>>(6)? { v["icon"] = json!(ic); }
-            if let Some(pr) = r.get::<_, Option<String>>(7)?.filter(|x| !x.is_empty()) { v["processus"] = json!(pr); }
-            if let Some(f) = r.get::<_, Option<String>>(8)? { v["file"] = json!(f); }
+            let (id, kind) = (r.get::<_, i64>(0)?, r.get::<_, String>(3)?);
+            let mut v = json!({"id": id, "parent_id": r.get::<_, Option<i64>>(1)?, "title": r.get::<_, String>(2)?, "code": r.get::<_, String>(4)?});
+            if kind == "dossier" {
+                if let Some(col) = r.get::<_, Option<String>>(5)? { v["color"] = json!(col); }
+                if let Some(ic) = r.get::<_, Option<String>>(6)? { v["icon"] = json!(ic); }
+                if let Some(pr) = r.get::<_, Option<String>>(7)?.filter(|x| !x.is_empty()) { v["processus"] = json!(pr); }
+                // Emplacement OneDrive (espaces projet)
+                if let Some((disk, setting)) = layout.as_ref().and_then(|l| l.shown(id)) { v["disk"] = json!(disk); v["disk_setting"] = json!(setting); }
+            } else if kind == "fichier" {
+                if let Some(f) = r.get::<_, Option<String>>(8)? { v["file"] = json!(f); }
+            }
+            v["kind"] = json!(kind);
             Ok(v)
         })?
         .collect::<Result<_, _>>()?;
-    // Emplacement OneDrive des dossiers (espaces projet)
-    let mut rows = rows;
-    if let Some(root) = crate::fichiers::space_root(&c, id) {
-        for v in rows.iter_mut().filter(|v| v["kind"] == "dossier") {
-            let pid = v["id"].as_i64().unwrap_or(0);
-            match crate::fichiers::folder_dir(&c, pid) {
-                Some(d) => { v["disk"] = json!(d.strip_prefix(&root).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| d.to_string_lossy().to_string())); }
-                None => { v["disk"] = json!(null); }
-            }
-            v["disk_setting"] = json!(c.query_row("SELECT COALESCE(json_extract(content, '$.folder.path'), '') FROM pages WHERE id=?1", [pid], |r| r.get::<_, String>(0)).unwrap_or_default());
-        }
-    }
     Ok(Json(json!(rows)))
 }
 
@@ -188,10 +213,10 @@ async fn list_templates(State(s): State<AppState>) -> R<Json<Value>> {
 }
 
 pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
-    c.query_row(
+    c.prepare_cached(
         "SELECT id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, created_at, updated_at, created_by, updated_by, module FROM pages WHERE id=?1",
-        [id],
-        |r| {
+    )?
+    .query_row([id], |r| {
             let content: String = r.get(7)?;
             Ok(json!({
                 "id": r.get::<_, i64>(0)?, "space_id": r.get::<_, Option<i64>>(1)?, "parent_id": r.get::<_, Option<i64>>(2)?,
@@ -201,27 +226,20 @@ pub fn page_row(c: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
                 "created_at": r.get::<_, String>(10)?, "updated_at": r.get::<_, String>(11)?,
                 "created_by": r.get::<_, String>(12)?, "updated_by": r.get::<_, String>(13)?, "module": r.get::<_, String>(14)?,
             }))
-        },
-    )
+        })
     .optional()
 }
 
 /// Trouve la page cible d'une référence (type + code, ou id/titre pour `page`).
 pub fn resolve_page(c: &Connection, kind: &str, target: &str) -> Option<(i64, String)> {
+    let find = |sql: &str, p: &[&dyn rusqlite::ToSql]| c.prepare_cached(sql).and_then(|mut st| st.query_row(p, |r| Ok((r.get(0)?, r.get(1)?)))).ok();
     if kind == "page" {
         if let Ok(id) = target.parse::<i64>() {
-            return c.query_row("SELECT id, title FROM pages WHERE id=?1 AND is_template=0", [id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+            return find("SELECT id, title FROM pages WHERE id=?1 AND is_template=0", &[&id]);
         }
-        return c
-            .query_row("SELECT id, title FROM pages WHERE (title=?1 COLLATE NOCASE OR code=?1 COLLATE NOCASE) AND is_template=0 LIMIT 1", [target], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok();
+        return find("SELECT id, title FROM pages WHERE (title=?1 COLLATE NOCASE OR code=?1 COLLATE NOCASE) AND is_template=0 ORDER BY id LIMIT 1", &[&target]);
     }
-    c.query_row(
-        "SELECT id, title FROM pages WHERE kind=?1 AND code=?2 COLLATE NOCASE AND is_template=0 LIMIT 1",
-        params![kind, target],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .ok()
+    find("SELECT id, title FROM pages WHERE kind=?1 AND code=?2 COLLATE NOCASE AND is_template=0 ORDER BY id LIMIT 1", &[&kind, &target])
 }
 
 /// Trouve une table (et éventuellement une colonne) de la base documentée.
@@ -252,16 +270,15 @@ pub fn resolve_table(c: &Connection, target: &str) -> Option<Value> {
         None => (target.trim(), None),
     };
     let (tid, db_id, label, descr): (i64, i64, String, String) = c
+        .prepare_cached("SELECT id, db_id, label, description FROM db_tables WHERE name=?1 COLLATE NOCASE ORDER BY db_id LIMIT 1").ok()?
         .query_row(
-            "SELECT id, db_id, label, description FROM db_tables WHERE name=?1 COLLATE NOCASE ORDER BY db_id LIMIT 1",
             [table],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .ok()?;
     let mut v = json!({"table_id": tid, "db_id": db_id, "table": table, "label": label, "description": descr});
     if let Some(col) = col {
-        if let Ok((name, ty, nullable, pk, cdesc, clabel)) = c.query_row(
-            "SELECT name, data_type, nullable, pk, description, label FROM db_columns WHERE table_id=?1 AND name=?2 COLLATE NOCASE",
+        if let Ok((name, ty, nullable, pk, cdesc, clabel)) = c.prepare_cached("SELECT name, data_type, nullable, pk, description, label FROM db_columns WHERE table_id=?1 AND name=?2 COLLATE NOCASE").ok()?.query_row(
             params![tid, col],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?)),
         ) {
@@ -297,10 +314,12 @@ pub fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
     let kind = page["kind"].as_str().unwrap_or("").to_string();
     let code = page["code"].as_str().unwrap_or("").to_string();
     let title = page["title"].as_str().unwrap_or("").to_string();
-    let mut st = c.prepare(
+    let mut st = c.prepare_cached(
         "SELECT DISTINCT p.id, p.title, p.kind, p.code, r.usage FROM page_refs r JOIN pages p ON p.id=r.page_id
-         WHERE p.is_template=0 AND p.id<>?1 AND ((r.kind=?2 AND ?3<>'' AND r.target=?3 COLLATE NOCASE)
-            OR (r.kind='page' AND (r.target=CAST(?1 AS TEXT) OR r.target=?4 COLLATE NOCASE)))
+         WHERE p.is_template=0 AND p.id<>?1 AND r.rowid IN (
+            SELECT rowid FROM page_refs WHERE kind=?2 AND ?3<>'' AND target=?3 COLLATE NOCASE
+            UNION ALL SELECT rowid FROM page_refs WHERE kind='page' AND target=CAST(?1 AS TEXT)
+            UNION ALL SELECT rowid FROM page_refs WHERE kind='page' AND target=?4 COLLATE NOCASE)
          ORDER BY p.kind, p.title",
     )?;
     let back: Vec<Value> = st
@@ -309,11 +328,15 @@ pub fn enrich(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
         })?
         .collect::<Result<_, _>>()?;
     page["backlinks"] = json!(back);
-    // Fil d'Ariane
+    locate(c, page)
+}
+
+/// Fil d'Ariane et module effectif d'une page.
+pub fn locate(c: &Connection, page: &mut Value) -> rusqlite::Result<()> {
     let mut crumbs = vec![];
     let mut parent = page["parent_id"].as_i64();
     while let Some(pid) = parent {
-        let (t, pp): (String, Option<i64>) = c.query_row("SELECT title, parent_id FROM pages WHERE id=?1", [pid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (t, pp): (String, Option<i64>) = c.prepare_cached("SELECT title, parent_id FROM pages WHERE id=?1")?.query_row([pid], |r| Ok((r.get(0)?, r.get(1)?)))?;
         crumbs.insert(0, json!({"id": pid, "title": t}));
         parent = pp;
         if crumbs.len() > 20 {
@@ -340,9 +363,10 @@ async fn get_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Valu
 }
 
 pub fn save_refs(c: &Connection, id: i64, content: &Value) -> rusqlite::Result<()> {
-    c.execute("DELETE FROM page_refs WHERE page_id=?1", [id])?;
+    c.prepare_cached("DELETE FROM page_refs WHERE page_id=?1")?.execute([id])?;
+    let mut st = c.prepare_cached("INSERT INTO page_refs(page_id, kind, target, usage) VALUES (?1, ?2, ?3, ?4)")?;
     for r in refs::extract(content) {
-        c.execute("INSERT INTO page_refs(page_id, kind, target, usage) VALUES (?1, ?2, ?3, ?4)", params![id, r.kind, r.target, r.usage])?;
+        st.execute(params![id, r.kind, r.target, r.usage])?;
     }
     Ok(())
 }
@@ -404,9 +428,10 @@ pub fn insert_page(c: &Connection, b: &PageIn) -> R<i64> {
         }
     }
     let content = content.unwrap_or(json!({"blocks": [], "meta": {"deps": [], "tables": []}}));
-    c.execute(
-        "INSERT INTO pages(space_id, parent_id, title, kind, code, summary, content, is_template, template_id, module, created_by, updated_by, position)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
+    c.prepare_cached(&format!(
+        "INSERT INTO pages(id, space_id, parent_id, title, kind, code, summary, content, is_template, template_id, module, created_by, updated_by, position)
+         VALUES ({NEXT_PAGE_ID}, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
+    ))?.execute(
         params![
             if b.is_template { None } else { b.space_id },
             b.parent_id,
@@ -432,7 +457,7 @@ async fn create_page(State(s): State<AppState>, headers: HeaderMap, Json(mut b):
     if !b.is_template && b.space_id.is_none() {
         return Err(bad("Espace obligatoire"));
     }
-    let id = insert_page(&c, &b)?;
+    let id = atomic(&c, || insert_page(&c, &b))?;
     let kind: String = c.query_row("SELECT kind FROM pages WHERE id=?1", [id], |r| r.get(0))?;
     let disk = if kind == "dossier" { crate::fichiers::ensure_dir(&c, id).err() } else { None };
     Ok(Json(json!({"id": id, "disk": disk})))
@@ -441,6 +466,7 @@ async fn create_page(State(s): State<AppState>, headers: HeaderMap, Json(mut b):
 pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
     let old = page_row(c, id)?.ok_or_else(not_found)?;
     let content = b.content.clone().unwrap_or(old["content"].clone());
+    if b.title.trim().is_empty() { return Err(bad("Titre obligatoire")); }
     // Révision : on garde l'ancienne version si le contenu change
     let changed = |k: &str, v: &Option<String>| v.as_ref().is_some_and(|v| old[k].as_str() != Some(v.trim()));
     if old["content"] != content || old["title"].as_str() != Some(b.title.trim()) || changed("summary", &b.summary) || changed("code", &b.code) || changed("kind", &b.kind) || changed("module", &b.module) {
@@ -469,22 +495,28 @@ pub fn write_page(c: &Connection, id: i64, b: &PageIn) -> R<()> {
 async fn update_page(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap, Json(mut b): Json<PageIn>) -> R<Json<Value>> {
     b.author = user_of(&headers);
     let c = s.db.lock().unwrap();
-    let before = crate::fichiers::before_change(&c, id);
-    write_page(&c, id, &b)?;
-    let disk = crate::fichiers::after_change(&c, id, before);
-    Ok(Json(json!({"ok": true, "disk": disk})))
+    atomic(&c, || {
+        let before = crate::fichiers::before_change(&c, id);
+        write_page(&c, id, &b)?;
+        // Dossier impossible à renommer sur le disque : la page garde aussi son ancien nom
+        crate::fichiers::after_change(&c, id, before).map_err(bad)
+    })?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn delete_page(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     // Supprimer un dossier ne supprime jamais les pages rangées dedans : elles remontent d'un niveau
-    crate::fichiers::before_delete(&c, id);
+    let tx = c.unchecked_transaction()?;
+    crate::fichiers::before_delete(&c, id).map_err(bad)?;
+    crate::db::keep_page_ids(&c)?;
     let folder: Option<(String, Option<i64>, Option<i64>)> = c.query_row("SELECT kind, parent_id, space_id FROM pages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     if let Some(("dossier", parent, space)) = folder.as_ref().map(|(k, p, s)| (k.as_str(), *p, *s)) {
         let base: i64 = c.query_row("SELECT COALESCE(MAX(position),0) FROM pages WHERE space_id IS ?1 AND parent_id IS ?2", params![space, parent], |r| r.get(0))?;
         c.execute("UPDATE pages SET parent_id=?1, position=?3+position WHERE parent_id=?2", params![parent, id, base])?;
     }
     c.execute("DELETE FROM pages WHERE id=?1", [id])?;
+    tx.commit()?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -506,6 +538,7 @@ async fn move_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
         }
         cur = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [p], |r| r.get(0)).optional()?.flatten();
     }
+    let tx = c.unchecked_transaction()?;
     let before = crate::fichiers::before_change(&c, id);
     let mut st = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND parent_id IS ?2 AND id<>?3 AND is_template=0 ORDER BY position, title")?;
     let mut siblings: Vec<i64> = st.query_map(params![b.space_id, b.parent_id, id], |r| r.get(0))?.collect::<Result<_, _>>()?;
@@ -516,11 +549,12 @@ async fn move_page(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
         params![id, b.space_id],
     )?;
     c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", params![b.parent_id, id])?;
-    for (i, sid) in siblings.iter().enumerate() {
-        c.execute("UPDATE pages SET position=?1 WHERE id=?2", params![i as i64, sid])?;
-    }
-    let disk = crate::fichiers::after_change(&c, id, before);
-    Ok(Json(json!({"ok": true, "disk": disk})))
+    let mut place = c.prepare("UPDATE pages SET position=?1 WHERE id=?2 AND position<>?1")?;
+    for (i, sid) in siblings.iter().enumerate() { place.execute(params![i as i64, sid])?; }
+    // Fichier ouvert par quelqu'un : le déplacement est refusé en bloc
+    crate::fichiers::after_change(&c, id, before).map_err(bad)?;
+    tx.commit()?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn list_revisions(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -556,6 +590,9 @@ async fn resolve_ref(State(s): State<AppState>, Query(q): Query<ResolveQ>) -> R<
     if q.kind == "table" {
         return Ok(Json(resolve_table(&c, &q.target).map(|t| json!({"type": "table", "info": t})).unwrap_or(json!(null))));
     }
+    if q.kind == "db" {
+        return Ok(Json(resolve_db(&c, &q.target).map(|t| json!({"type": "db", "info": t})).unwrap_or(json!(null))));
+    }
     Ok(Json(resolve_page(&c, &q.kind, &q.target).map(|(id, title)| json!({"type": "page", "id": id, "title": title})).unwrap_or(json!(null))))
 }
 
@@ -571,14 +608,13 @@ struct LookupQ {
 async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     let fq = crate::db::fold(q.q.trim());
-    let like = format!("%{fq}%");
     let mut out = vec![];
     let want = |k: &str| q.kind.as_deref().map(|w| w == k || (w == "page" && k != "table" && k != "db")).unwrap_or(true);
     if !matches!(q.kind.as_deref(), Some("table") | Some("db")) {
         let mut st = c.prepare(
-            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND kind<>'dossier' AND (fold(title) LIKE ?1 OR fold(code) LIKE ?1) ORDER BY (fold(code) LIKE ?2) DESC, (fold(title) LIKE ?2) DESC, title LIMIT 30",
+            "SELECT id, title, kind, code FROM pages WHERE is_template=0 AND kind<>'dossier' AND (has(title, ?1) OR has(code, ?1)) ORDER BY substr(fold(code), 1, length(?1))=?1 DESC, substr(fold(title), 1, length(?1))=?1 DESC, title LIMIT 30",
         )?;
-        for r in st.query_map(params![like, format!("{fq}%")], |r| {
+        for r in st.query_map([&fq], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
         })? {
             let (id, title, kind, code) = r?;
@@ -591,11 +627,11 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
     if want("db") {
         // Bases, domaines d'utilisation et schémas personnalisés
         let mut st = c.prepare(
-            "SELECT d.name, NULL, 0 FROM dbs d WHERE fold(d.name) LIKE ?1
-             UNION ALL SELECT d.name, m.name, m.custom FROM db_modules m JOIN dbs d ON d.id=m.db_id WHERE fold(m.name) LIKE ?1 OR fold(d.name) LIKE ?1
+            "SELECT d.name, NULL, 0 FROM dbs d WHERE has(d.name, ?1)
+             UNION ALL SELECT d.name, m.name, m.custom FROM db_modules m JOIN dbs d ON d.id=m.db_id WHERE has(m.name, ?1) OR has(d.name, ?1)
              LIMIT 25",
         )?;
-        for r in st.query_map(params![like], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
+        for r in st.query_map([&fq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
             let (db, m, custom) = r?;
             let (target, label) = match &m {
                 Some(m) => (format!("{db}/{m}"), format!("{db} › {m}")),
@@ -605,17 +641,17 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQ>) -> R<Json<V
         }
     }
     if want("table") {
-        let mut st = c.prepare("SELECT name, label FROM db_tables WHERE fold(name) LIKE ?1 OR fold(label) LIKE ?1 ORDER BY (fold(name) LIKE ?2) DESC, name LIMIT 20")?;
-        for r in st.query_map(params![like, format!("{fq}%")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let mut st = c.prepare("SELECT name, label FROM db_tables WHERE has(name, ?1) OR has(label, ?1) ORDER BY substr(fold(name), 1, length(?1))=?1 DESC, name LIMIT 20")?;
+        for r in st.query_map([&fq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (name, label) = r?;
             out.push(json!({"ref_kind": "table", "target": name, "label": if label.is_empty() { name.clone() } else { format!("{name} — {label}") }}));
         }
         let (tq, cq) = match fq.split_once('.') {
-            Some((a, b)) => (format!("%{}%", a.trim()), format!("%{}%", b.trim())),
-            None => ("%".to_string(), like.clone()),
+            Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
+            None => (String::new(), fq.clone()),
         };
         let mut st = c.prepare(
-            "SELECT t.name, c.name, c.data_type, c.label FROM db_columns c JOIN db_tables t ON t.id=c.table_id WHERE fold(t.name) LIKE ?1 AND (fold(c.name) LIKE ?2 OR fold(c.label) LIKE ?2) ORDER BY t.name, c.position LIMIT 30",
+            "SELECT t.name, c.name, c.data_type, c.label FROM db_columns c JOIN db_tables t ON t.id=c.table_id WHERE (?1='' OR has(t.name, ?1)) AND (has(c.name, ?2) OR has(c.label, ?2)) ORDER BY t.name, c.position LIMIT 30",
         )?;
         for r in st.query_map(params![tq, cq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
             let (t, col, ty, label) = r?;
@@ -631,34 +667,36 @@ struct SearchQ {
 }
 
 async fn search(State(s): State<AppState>, Query(q): Query<SearchQ>) -> R<Json<Value>> {
-    let c = s.db.lock().unwrap();
+    const MAX: usize = 50;
     let needle = crate::db::fold(q.q.trim());
     if needle.len() < 2 {
         return Ok(Json(json!([])));
     }
-    let like = format!("%{needle}%");
-    let mut st = c.prepare(
-        "SELECT p.id, p.title, p.kind, p.code, p.content, s.name FROM pages p LEFT JOIN spaces s ON s.id=p.space_id
-         WHERE p.is_template=0 AND p.kind<>'dossier' AND (fold(p.title) LIKE ?1 OR fold(p.code) LIKE ?1 OR fold(p.content) LIKE ?1)
-         ORDER BY (fold(p.title) LIKE ?1) DESC, p.updated_at DESC LIMIT 50",
-    )?;
+    // Forme du mot dans le contenu enregistré (JSON : guillemets et barres obliques inverses protégés)
+    let raw = serde_json::to_string(&needle)?;
+    let raw = &raw[1..raw.len() - 1];
+    let c = s.db.lock().unwrap();
     let mut out = vec![];
-    for r in st.query_map([&like], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?))
-    })? {
-        let (id, title, kind, code, content, space) = r?;
-        let text = page_plain_text(&serde_json::from_str(&content).unwrap_or(json!({})));
+    // Les pages trouvées d'abord (titre en tête), leur contenu n'est lu que pour celles affichées
+    let ids: Vec<i64> = c.prepare_cached(
+        "SELECT id FROM (SELECT id, updated_at, has(title, ?1) OR has(code, ?1) AS t, content FROM pages WHERE is_template=0 AND kind<>'dossier')
+         WHERE t OR has(content, ?2) ORDER BY t DESC, updated_at DESC, id",
+    )?.query_map([needle.as_str(), raw], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut page = c.prepare_cached("SELECT p.title, p.kind, p.code, p.content, s.name FROM pages p LEFT JOIN spaces s ON s.id=p.space_id WHERE p.id=?1")?;
+    for id in ids {
+        if out.len() == MAX { break; }
+        let (title, kind, code, content, space) = page.query_row([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
+        })?;
+        let content = serde_json::from_str(&content).unwrap_or(json!({}));
         // Le mot n'est que dans des données techniques (id, image…) : pas un vrai résultat
-        if !crate::db::fold(&title).contains(&needle) && !crate::db::fold(&code).contains(&needle) && !crate::db::fold(&visible_strings(&serde_json::from_str(&content).unwrap_or(json!({})))).contains(&needle) {
+        if !crate::db::contains_folded(&title, &needle) && !crate::db::contains_folded(&code, &needle) && !crate::db::contains_folded(&visible_strings(&content), &needle) {
             continue;
         }
-        let snippet = snippet_of(&text, &needle);
-        out.push(json!({"type": "page", "id": id, "title": title, "kind": kind, "code": code, "space": space, "snippet": snippet}));
+        out.push(json!({"type": "page", "id": id, "title": title, "kind": kind, "code": code, "space": space, "snippet": snippet_of(&page_plain_text(&content), &needle)}));
     }
-    let mut st = c.prepare(
-        "SELECT t.db_id, t.id, t.name, t.label, t.description FROM db_tables t WHERE fold(t.name) LIKE ?1 OR fold(t.label) LIKE ?1 OR fold(t.description) LIKE ?1 LIMIT 20",
-    )?;
-    for r in st.query_map([&like], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+    let mut st = c.prepare_cached("SELECT db_id, id, name, label, description FROM db_tables WHERE has(name, ?1) OR has(label, ?1) OR has(description, ?1) ORDER BY has(name, ?1) DESC, name LIMIT 20")?;
+    for r in st.query_map([&needle], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
         let (db, id, name, label, descr) = r?;
         out.push(json!({"type": "table", "db_id": db, "id": id, "title": name, "snippet": if label.is_empty() { descr } else { label }}));
     }
@@ -679,7 +717,6 @@ fn snippet_of(text: &str, needle: &str) -> String {
     }
 }
 
-/// Texte brut d'une page (titres, paragraphes, champs, tableaux).
 /// Tous les textes d'une page (valeurs, pas les clés ni les identifiants techniques).
 fn visible_strings(v: &Value) -> String {
     let mut out = String::new();
@@ -695,6 +732,7 @@ fn visible_strings(v: &Value) -> String {
     out
 }
 
+/// Texte brut d'une page (titres, paragraphes, champs, tableaux).
 pub fn page_plain_text(content: &Value) -> String {
     let mut out = String::new();
     for b in content["blocks"].as_array().into_iter().flatten() {
@@ -717,19 +755,22 @@ pub fn page_plain_text(content: &Value) -> String {
 
 // ---------- Images ----------
 
-async fn upload_image(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
+async fn upload_image(State(s): State<AppState>, body: Bytes) -> R<Json<Value>> {
     if body.is_empty() {
         return Err(bad("Image vide"));
     }
-    let img = image::load_from_memory(&body).map_err(|e| bad(format!("Image illisible : {e}")))?;
-    let mime = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("image/png").to_string();
+    // Format réel du fichier, et non celui annoncé : une image mal étiquetée casserait les exports
+    let format = image::guess_format(&body).map_err(|e| bad(format!("Image illisible : {e}")))?;
+    let img = tokio::task::block_in_place(|| image::load_from_memory_with_format(&body, format)).map_err(|e| bad(format!("Image illisible : {e}")))?;
     // Les formats non PNG/JPEG sont convertis en PNG
-    let (mime, data) = if mime == "image/png" || mime == "image/jpeg" {
-        (mime, body.to_vec())
-    } else {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut buf, image::ImageFormat::Png)?;
-        ("image/png".to_string(), buf.into_inner())
+    let (mime, data) = match format {
+        image::ImageFormat::Png => ("image/png", body.to_vec()),
+        image::ImageFormat::Jpeg => ("image/jpeg", body.to_vec()),
+        _ => {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png)?;
+            ("image/png", buf.into_inner())
+        }
     };
     let c = s.db.lock().unwrap();
     c.execute("INSERT INTO images(mime, data, width, height) VALUES (?1, ?2, ?3, ?4)", params![mime, data, img.width(), img.height()])?;
@@ -737,7 +778,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, body: Bytes
 }
 
 pub fn load_image(c: &Connection, id: i64) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
-    c.query_row("SELECT mime, data FROM images WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()
+    c.prepare_cached("SELECT mime, data FROM images WHERE id=?1")?.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()
 }
 
 async fn get_image(State(s): State<AppState>, Path(id): Path<i64>) -> R<Response> {

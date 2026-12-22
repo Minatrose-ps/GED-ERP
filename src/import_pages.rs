@@ -152,9 +152,10 @@ fn decode_image(src: &str) -> Result<(String, Vec<u8>, u32, u32), String> {
     let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
     let data = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| format!("base64 invalide : {e}"))?;
     let fmt = image::guess_format(&data).map_err(|e| format!("format inconnu : {e}"))?;
-    let img = image::load_from_memory(&data).map_err(|e| format!("image illisible : {e}"))?;
     let mime = match fmt { image::ImageFormat::Jpeg => "image/jpeg", image::ImageFormat::Png => "image/png", _ => return Err("seuls PNG et JPEG sont acceptés".into()) };
-    Ok((mime.into(), data, img.width(), img.height()))
+    // Les dimensions suffisent : décoder toute l'image ralentirait beaucoup un import illustré
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&data), fmt).into_dimensions().map_err(|e| format!("image illisible : {e}"))?;
+    Ok((mime.into(), data, w, h))
 }
 
 fn resolve_parent(c: &Connection, space: i64, parent: &str) -> rusqlite::Result<Option<i64>> {
@@ -163,9 +164,9 @@ fn resolve_parent(c: &Connection, space: i64, parent: &str) -> rusqlite::Result<
     }
     match parent.split_once(':') {
         Some((k, code)) if normalize_kind(k).is_some() => c
-            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE", params![normalize_kind(k).unwrap(), code.trim()], |r| r.get(0))
+            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE ORDER BY space_id IS ?3 DESC, id", params![normalize_kind(k).unwrap(), code.trim(), space], |r| r.get(0))
             .optional(),
-        _ => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, parent], |r| r.get(0)).optional(),
+        _ => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE ORDER BY kind='dossier' DESC, id", params![space, parent], |r| r.get(0)).optional(),
     }
 }
 
@@ -177,12 +178,14 @@ fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str
     let wanted = if replaces.is_empty() { title } else { replaces };
     if !code.is_empty() {
         return c
-            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE ORDER BY id", params![kind, code, wanted], |r| r.get(0))
+            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE ORDER BY space_id IS ?4 DESC, id", params![kind, code, wanted, space], |r| r.get(0))
             .optional();
     }
     match resolve_parent(c, space, parent)? {
+        // Parent demandé mais pas encore créé : la page est forcément nouvelle
+        None if !parent.is_empty() => Ok(None),
         Some(p) => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND parent_id=?3", params![space, wanted, p], |r| r.get(0)).optional(),
-        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND kind=?3", params![space, wanted, kind], |r| r.get(0)).optional(),
+        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND kind=?3 ORDER BY parent_id IS NULL DESC, id", params![space, wanted, kind], |r| r.get(0)).optional(),
     }
 }
 
@@ -190,8 +193,8 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
     let pages = data.get("pages").and_then(Value::as_array).ok_or_else(|| bad("Clé \"pages\" manquante ou invalide"))?;
     let mut warnings: Vec<String> = vec![];
     let mut actions: Vec<Value> = vec![];
-    c.execute_batch("BEGIN")?;
-    let res = (|| -> R<()> {
+    let tx = c.unchecked_transaction()?; // annulée si elle n'est pas validée à la fin
+    {
         let space = match space_id {
             Some(id) => id,
             None => {
@@ -207,6 +210,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             }
         };
         let mut created: Vec<(i64, String)> = vec![];
+        let mut new_pages = std::collections::HashSet::new();
         for (i, p) in pages.iter().enumerate() {
             let title = st(p, "title");
             if title.is_empty() {
@@ -221,7 +225,9 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 }
             };
             let code = st(p, "code");
-            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), st(p, "replaces"))?;
+            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), st(p, "replaces"))?
+                // Deux pages de même titre dans le fichier : deux pages, la seconde n'écrase pas la première
+                .filter(|id| kind == "dossier" || !new_pages.contains(id));
             if existing.is_none() && !code.is_empty() {
                 let same: Vec<String> = c
                     .prepare("SELECT title FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE")?
@@ -286,17 +292,19 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 warnings.push(format!("« {title} » : {no_image} capture(s) sans image, à coller ensuite dans la page (bloc « Capture » vide, Ctrl+V)"));
             }
             let content = build_content(p, i, old_content.as_ref(), new_image, &caps);
+            // Résumé ou module absent du fichier : celui saisi dans SilverDoc est gardé
+            let given = |k: &str| Some(st(p, k).to_string()).filter(|v| !v.is_empty());
             let input = PageIn {
                 title: title.into(),
                 space_id: Some(space),
                 parent_id: None,
                 kind: Some(kind.into()),
                 code: Some(code.into()),
-                summary: Some(st(p, "summary").into()),
+                summary: given("summary"),
                 content: Some(content),
                 is_template: false,
                 template_id: None,
-                module: Some(st(p, "module").into()),
+                module: given("module"),
                 author: author.to_string(),
             };
             let id = match existing {
@@ -308,6 +316,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 }
                 None => {
                     let id = insert_page(c, &input)?;
+                    new_pages.insert(id);
                     actions.push(json!({"action": "création", "title": title, "kind": kind, "code": code}));
                     id
                 }
@@ -337,14 +346,8 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 _ => warnings.push(format!("Page parente « {parent} » introuvable : page laissée à la racine")),
             }
         }
-        Ok(())
-    })();
-    if res.is_err() || dry_run {
-        c.execute_batch("ROLLBACK")?;
-    } else {
-        c.execute_batch("COMMIT")?;
     }
-    res?;
+    if dry_run { tx.rollback()?; } else { tx.commit()?; }
     Ok(json!({"dry_run": dry_run, "actions": actions, "warnings": warnings}))
 }
 
@@ -391,6 +394,19 @@ mod tests {
         assert!(blocks.iter().any(|b| b["name"] == "Code client" && b["zone"] == "z1"));
         let parent: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get(0)).unwrap();
         assert!(parent.is_some());
+    }
+
+    #[test]
+    fn same_titles_in_a_file_stay_two_pages() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let data = json!({"format": "silverdoc-pages/1", "pages": [
+            {"type": "libre", "title": "Contrôles", "markdown": "premier"}, {"type": "libre", "title": "Contrôles", "markdown": "second"}]});
+        run_import(&c, &data, false, None, "test").unwrap();
+        let text: Vec<String> = c.prepare("SELECT content FROM pages WHERE title='Contrôles' ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert_eq!(text.len(), 2);
+        assert!(text[0].contains("premier") && text[1].contains("second"));
     }
 
     #[test]

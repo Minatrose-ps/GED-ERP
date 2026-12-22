@@ -1,8 +1,9 @@
 //! Documents « à la charte » : fiche document (destination, type, valideur, classification,
 //! version et historique), espaces projet (site, arborescence du processus) et réglages du
 //! template d'export unique (couleurs, images, textes, positions des éléments).
-use crate::api::{AppState, R, bad, enrich, not_found, page_row, user_of};
+use crate::api::{AppState, R, atomic, bad, locate, not_found, page_row, user_of};
 use axum::{Json, Router, extract::{Path, Query, State}, http::HeaderMap, routing::{get, post}};
+use crate::db::NEXT_PAGE_ID;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,11 +82,10 @@ fn folder_content(color: &str, icon: &str, processus: &str, disk: &str) -> Strin
 }
 
 fn insert_folder(c: &Connection, space: i64, parent: Option<i64>, title: &str, content: &str, author: &str) -> rusqlite::Result<i64> {
-    c.execute(
-        "INSERT INTO pages(space_id, parent_id, title, kind, content, created_by, updated_by, position)
-         VALUES (?1, ?2, ?3, 'dossier', ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
-        params![space, parent, title, content, author],
-    )?;
+    c.prepare_cached(&format!(
+        "INSERT INTO pages(id, space_id, parent_id, title, kind, content, created_by, updated_by, position)
+         VALUES ({NEXT_PAGE_ID}, ?1, ?2, ?3, 'dossier', ?4, ?5, ?5, (SELECT COALESCE(MAX(position),0)+1 FROM pages WHERE space_id IS ?1 AND parent_id IS ?2))",
+    ))?.execute(params![space, parent, title, content, author])?;
     Ok(c.last_insert_rowid())
 }
 
@@ -130,7 +130,7 @@ pub fn create_process_tree(c: &Connection, space: i64, author: &str) -> R<usize>
 async fn add_process_tree(State(s): State<AppState>, Path(id): Path<i64>, headers: HeaderMap) -> R<Json<Value>> {
     let c = s.db.lock().unwrap();
     c.query_row("SELECT id FROM spaces WHERE id=?1", [id], |r| r.get::<_, i64>(0)).map_err(|_| not_found())?;
-    let n = create_process_tree(&c, id, &user_of(&headers))?;
+    let n = atomic(&c, || create_process_tree(&c, id, &user_of(&headers)))?;
     let disk = crate::fichiers::sync_dirs(&c, id).err();
     Ok(Json(json!({"created": n, "disk": disk})))
 }
@@ -163,11 +163,27 @@ fn process_of(c: &Connection, id: i64) -> (String, String) {
         if chain.len() > 30 { break; }
     }
     chain.reverse(); // racine → page
-    if let Some(i) = chain.iter().position(|(_, k, p)| k == "dossier" && proc_info(p).is_some()) {
-        let sub = chain.get(i + 1).filter(|(_, k, _)| k == "dossier").map(|(t, _, _)| t.clone()).unwrap_or_default();
-        return (chain[i].2.clone(), sub);
-    }
-    (String::new(), String::new())
+    process_in(&chain.iter().map(|(t, k, p)| (t.as_str(), k == "dossier", p.as_str())).collect::<Vec<_>>())
+}
+
+/// Même chose à partir du chemin déjà connu : (titre, est un dossier, processus) de la racine à la page.
+pub fn process_in(chain: &[(&str, bool, &str)]) -> (String, String) {
+    let Some(i) = chain.iter().position(|(_, folder, p)| *folder && proc_info(p).is_some()) else { return Default::default() };
+    let sub = chain.get(i + 1).filter(|(_, folder, _)| *folder).map(|(t, _, _)| t.to_string()).unwrap_or_default();
+    (chain[i].2.to_string(), sub)
+}
+
+/// Champs de suivi d'une fiche, avec leurs valeurs par défaut (`auto` : processus hérité des dossiers).
+pub fn summary(d: &Value, meta: &Value, kind: &str, auto: (String, String)) -> Value {
+    let s = |k: &str| d[k].as_str().map(str::trim).unwrap_or("");
+    let or = |k: &str, def: &str| { let v = s(k); if v.is_empty() { def.to_string() } else { v.to_string() } };
+    let type_doc = match kind { "fichier" => "Document", "procedure" => "Mode opératoire", _ if meta["type"] == "projet" => "Cahier des charges", _ => "Documentation" };
+    let class = s("classification");
+    json!({
+        "type_doc": or("type_doc", type_doc), "version": or("version", "1.0"), "statut": or("statut", "Brouillon"), "valideur": s("valideur"),
+        "processus": or("processus", &auto.0), "sous_processus": or("sous_processus", &auto.1),
+        "classification": if CLASSIFICATIONS.iter().any(|(k, _)| *k == class) { class } else { "C2" },
+    })
 }
 
 fn class_label(code: &str) -> String {
@@ -177,19 +193,15 @@ fn class_label(code: &str) -> String {
 /// Valeurs effectives de la fiche d'une page (saisies, sinon héritées de l'espace / de l'arborescence).
 pub fn resolve_doc(c: &Connection, id: i64) -> R<Value> {
     let mut p = page_row(c, id)?.ok_or_else(not_found)?;
-    enrich(c, &mut p)?;
+    locate(c, &mut p)?;
     let d = stored_doc(c, id);
     let space = p["space_id"].as_i64().unwrap_or(0);
     let meta = space_meta(c, space);
     let s = |v: &Value, k: &str| v[k].as_str().map(str::trim).unwrap_or("").to_string();
     let or = |a: String, b: String| if a.is_empty() { b } else { a };
     let projet = meta["type"] == "projet";
-    let (proc_auto, sub_auto) = process_of(c, id);
-    let processus = or(s(&d, "processus"), proc_auto);
-    let sous = or(s(&d, "sous_processus"), sub_auto);
-    let kind = p["kind"].as_str().unwrap_or("");
-    let type_doc = or(s(&d, "type_doc"), if kind == "fichier" { "Document".into() } else if kind == "procedure" { "Mode opératoire".into() } else if projet { "Cahier des charges".into() } else { "Documentation".into() });
-    let classification = { let x = s(&d, "classification"); if CLASSIFICATIONS.iter().any(|(k, _)| *k == x) { x } else { "C2".into() } };
+    let sum = summary(&d, &meta, p["kind"].as_str().unwrap_or(""), process_of(c, id));
+    let (processus, classification) = (s(&sum, "processus"), s(&sum, "classification"));
     let created = fr_date(c, &s(&p, "created_at"));
     let redacteur = or(s(&d, "redacteur"), s(&p, "created_by"));
     let mut history = vec![json!({"date": created, "version": "1.0", "auteur": redacteur, "description": "Création", "pages": ""})];
@@ -203,22 +215,22 @@ pub fn resolve_doc(c: &Connection, id: i64) -> R<Value> {
         "title": s(&p, "title"),
         "code": s(&p, "code"),
         "destination": or(s(&d, "destination"), or(s(&meta, "destination"), if projet { "Gestion de projet".into() } else { "Documentation Silver".into() })),
-        "type_doc": type_doc,
+        "type_doc": sum["type_doc"],
         "site": or(s(&d, "site"), s(&meta, "site")),
         "processus": processus,
         "processus_label": proc_info(&processus).map(|x| x.1).unwrap_or(""),
-        "sous_processus": sous,
+        "sous_processus": sum["sous_processus"],
         "nature": or(s(&d, "nature"), or(s(&meta, "nature"), "Silver".into())),
         "sous_nature": or(s(&d, "sous_nature"), if projet { String::new() } else { s(&p, "module_effectif") }),
         "redacteur": redacteur,
         "last_author": or(s(&p, "updated_by"), s(&p, "created_by")),
-        "valideur": s(&d, "valideur"),
+        "valideur": sum["valideur"],
         "created": created,
         "updated": fr_date(c, &s(&p, "updated_at")),
-        "version": or(s(&d, "version"), "1.0".into()),
+        "version": sum["version"],
         "classification": classification,
         "classification_label": class_label(&classification),
-        "statut": or(s(&d, "statut"), "Brouillon".into()),
+        "statut": sum["statut"],
         "history": history,
         "space": c.query_row("SELECT name FROM spaces WHERE id=?1", [space], |r| r.get::<_, String>(0)).unwrap_or_default(),
     }))
