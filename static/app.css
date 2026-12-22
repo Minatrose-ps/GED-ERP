@@ -1142,3 +1142,8 @@ button.kpi:hover { border-color: #fdba74; background: #fff7ed; }
 .conflict-acts small { color: var(--muted); font-weight: 400; }
 .conflict-prev { border-top: 1px solid var(--line); padding-top: 10px; }
 .conflict-prev summary { cursor: pointer; color: var(--muted); }
+
+/* ---------- Réglages : entretien ---------- */
+.set-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.clean-res { margin-top: 14px; min-height: 120px; }
+.act-list .kept { color: #15803d; font-size: 13px; }

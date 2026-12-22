@@ -1284,14 +1284,18 @@ async fn in_background<T: Send + 'static>(s: &AppState, f: impl FnOnce(&Connecti
     tokio::task::spawn_blocking(move || f(&db.reader()?)).await?
 }
 
+fn export_name(c: &Connection, scope: &str, id: i64) -> R<String> {
+    let sql = match scope { "page" => "SELECT title FROM pages WHERE id=?1", "space" => "SELECT name FROM spaces WHERE id=?1", _ => return Err(bad("Portée inconnue")) };
+    c.query_row(sql, [id], |r| r.get(0)).map_err(|_| not_found())
+}
+
 /// Fichier exporté : nom (sans extension) et contenu.
 async fn export_bytes(s: &AppState, scope: &str, id: i64, fmt: &str) -> R<(String, Vec<u8>)> {
     let (page, space) = match scope { "page" => (Some(id), None), "space" => (None, Some(id)), _ => return Err(bad("Portée inconnue")) };
     if !["docx", "xlsx", "pdf"].contains(&fmt) { return Err(bad("Format inconnu")); }
-    let f = fmt.to_string();
+    let (f, sc) = (fmt.to_string(), scope.to_string());
     let (name, data) = in_background(s, move |c| {
-        let sql = if page.is_some() { "SELECT title FROM pages WHERE id=?1" } else { "SELECT name FROM spaces WHERE id=?1" };
-        let name: String = c.query_row(sql, [id], |r| r.get(0)).map_err(|_| not_found())?;
+        let name = export_name(c, &sc, id)?;
         let data = match f.as_str() {
             "docx" => Some(build_docx(c, page, space)?),
             "xlsx" => Some(build_xlsx(c, &export_list(c, page, space)?)?),
@@ -1321,6 +1325,9 @@ struct SaveIn {
     /// Dossier choisi ; vide = dossier OneDrive de la page / du projet
     #[serde(default)]
     dir: String,
+    /// Fichier déjà présent : « replace » le remplace, « both » garde les deux ; sinon la question est posée
+    #[serde(default)]
+    mode: String,
 }
 
 /// Enregistre l'export directement dans un dossier (OneDrive du projet ou dossier local).
@@ -1331,7 +1338,7 @@ async fn export_save(State(s): State<AppState>, Path((scope, id, fmt)): Path<(St
             .ok_or_else(|| bad("Pas de dossier OneDrive défini pour cet élément"))?
     } else { std::path::PathBuf::from(b.dir.trim()) };
     std::fs::create_dir_all(&dir).map_err(|e| bad(format!("Dossier {} inaccessible : {e}", dir.display())))?;
-    let (name, data) = export_bytes(&s, &scope, id, &fmt).await?;
+    let name = export_name(&s.db.lock().unwrap(), &scope, id)?;
     let base = crate::fichiers::safe_name(&name);
     // Un document de projet suivi par SilverDoc n'est jamais écrasé par un export
     let tracked = |p: &std::path::Path| -> bool {
@@ -1341,10 +1348,13 @@ async fn export_save(State(s): State<AppState>, Path((scope, id, fmt)): Path<(St
     };
     let mut path = dir.join(format!("{base}.{fmt}"));
     let mut n = 2;
-    while path.exists() && (tracked(&path) || crate::fichiers::locked_by(&path).is_some()) {
+    let keep = |p: &std::path::Path| tracked(p) || crate::fichiers::locked_by(p).is_some();
+    if b.mode.is_empty() && path.exists() && !keep(&path) { return Ok(Json(crate::fichiers::already_there(&path))); }
+    while path.exists() && (b.mode == "both" || keep(&path)) {
         path = dir.join(format!("{base} - export {n}.{fmt}"));
         n += 1;
     }
+    let (_, data) = export_bytes(&s, &scope, id, &fmt).await?;
     crate::fichiers::write_whole(&path, &data).map_err(|e| bad(format!("Écriture de {} impossible : {e}", path.display())))?;
     crate::fichiers::ignore_written(&s.db.lock().unwrap(), &path);
     Ok(Json(serde_json::json!({"path": path.to_string_lossy()})))

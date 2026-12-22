@@ -1237,6 +1237,14 @@ struct PdfIn {
     /// Dossier de destination ; vide = à côté du document
     #[serde(default)]
     dir: String,
+    /// PDF déjà présent : « replace » le remplace, « both » garde les deux ; sinon la question est posée
+    #[serde(default)]
+    mode: String,
+}
+
+/// Réponse quand le fichier à écrire existe déjà : l'interface demande quoi faire.
+pub fn already_there(p: &FsPath) -> Value {
+    json!({"exists": p.to_string_lossy(), "mtime": std::fs::metadata(p).map(|m| mtime_of(&m)).unwrap_or(0)})
 }
 
 /// PDF d'un document Word, enregistré à côté du document ou dans le dossier choisi.
@@ -1245,7 +1253,11 @@ async fn file_pdf(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<
     if !src.is_file() { return Err(bad("Fichier introuvable")); }
     let dir = if b.dir.trim().is_empty() { src.parent().map(|p| p.to_path_buf()).ok_or_else(|| bad("Dossier introuvable"))? } else { PathBuf::from(b.dir.trim()) };
     if !dir.is_dir() { return Err(bad("Dossier de destination introuvable")); }
-    let out = dir.join(format!("{}.pdf", src.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document".into())));
+    let stem = src.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document".into());
+    let mut out = dir.join(format!("{stem}.pdf"));
+    if out.exists() {
+        match b.mode.as_str() { "replace" => {}, "both" => out = dir.join(free_name(&dir, &stem, "pdf")), _ => return Ok(Json(already_there(&out))) }
+    }
     word_to_pdf(&src, &out).await?;
     ignore_written(&s.db.lock().unwrap(), &out);
     Ok(Json(json!({"path": out.to_string_lossy()})))

@@ -11,6 +11,7 @@ mod export;
 mod fichiers;
 mod import_pages;
 mod md;
+mod nettoyage;
 mod refs;
 mod schema;
 mod templates;
@@ -107,6 +108,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .route("/import.js", asset!("static/import.js", "text/javascript; charset=utf-8"))
         .route("/corbeille.js", asset!("static/corbeille.js", "text/javascript; charset=utf-8"))
         .route("/brouillon.js", asset!("static/brouillon.js", "text/javascript; charset=utf-8"))
+        .route("/nettoyage.js", asset!("static/nettoyage.js", "text/javascript; charset=utf-8"))
         .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
@@ -135,6 +137,7 @@ pub fn app(state: api::AppState, local_only: bool) -> Router {
         .merge(fichiers::routes())
         .merge(update::routes())
         .merge(corbeille::routes())
+        .merge(nettoyage::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| async move {

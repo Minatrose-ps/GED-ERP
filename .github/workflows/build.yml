@@ -17,8 +17,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
 
+  # Les mêmes tests sur le système réellement utilisé : chemins, renommages et verrous de fichiers y diffèrent
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+
   windows:
-    needs: test
+    needs: [test, test-windows]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

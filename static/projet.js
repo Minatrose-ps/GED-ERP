@@ -1,5 +1,5 @@
 // Projets rangés dans OneDrive / Teams : nouveau document, tableau de pilotage, fiche d'un document.
-import { $, $$, api, confirmBox, esc, exportDoc, fold, modal, openOnPc, pickFolder, popMenu, savedToast, toast } from "./util.js";
+import { $, $$, api, confirmBox, esc, exportDoc, fold, modal, openOnPc, pickFolder, popMenu, saveExport, savedToast, toast } from "./util.js";
 import { crumbsHtml, current, isProjectOnDisk, main, spaceOf, state } from "./etat.js";
 import { loadTree } from "./arbre.js";
 import { PROCS } from "./dossiers.js";
@@ -212,7 +212,7 @@ export async function viewFile(page) {
       const dir = where === "choisir" ? await pickFolder(localStorage.getItem("lastExportDir") || "", "Dossier du PDF") : "";
       if (where === "choisir" && !dir) return;
       toast("Conversion en PDF par Word…");
-      try { const x = await api(`/api/pages/${page.id}/file/pdf`, { method: "POST", json: { dir: dir || "" } }); savedToast(x.path); } catch (e) { toast(e.message, true); }
+      try { const x = await saveExport(`/api/pages/${page.id}/file/pdf`, dir || ""); if (x) savedToast(x.path); } catch (e) { toast(e.message, true); }
     },
     del: async () => {
       if (!(await confirmBox(`Retirer « ${page.title} » de SilverDoc ? Le fichier reste dans OneDrive / Teams, mais SilverDoc ne le suivra plus.`, "Retirer"))) return;

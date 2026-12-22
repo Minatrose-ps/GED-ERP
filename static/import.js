@@ -73,7 +73,7 @@ export async function viewImport(kind) {
   };
   const actionLi = (a) => {
     const upd = a.action === "mise à jour";
-    return `<li class="${upd ? "act-upd" : a.action === "création" ? "act-new" : ""}">${upd ? "✏️ <b>Mise à jour de la page existante</b>" : a.action === "création" ? (a.kind === "dossier" ? "📁 Nouveau dossier" : "➕ Nouvelle page") : esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}${upd && a.old_title && a.old_title !== a.title ? ` <span class="warn-inline">(renommée, titre actuel : « ${esc(a.old_title)} »)</span>` : ""}${upd && a.page_id ? ` <a href="#/page/${a.page_id}" target="_blank">voir</a>` : ""}</li>`;
+    return `<li class="${upd ? "act-upd" : a.action === "création" ? "act-new" : ""}">${upd ? "✏️ <b>Mise à jour de la page existante</b>" : a.action === "création" ? (a.kind === "dossier" ? "📁 Nouveau dossier" : "➕ Nouvelle page") : esc(a.action)} : <b>${esc(a.title)}</b> ${a.kind ? `<span class="kind k-${esc(a.kind)}">${esc(SHORT[a.kind] || a.kind)}</span>` : ""} ${a.code ? `<span class="mono">${esc(a.code)}</span>` : ""}${upd && a.old_title && a.old_title !== a.title ? ` <span class="warn-inline">(renommée, titre actuel : « ${esc(a.old_title)} »)</span>` : ""}${a.kept ? ` <span class="kept">${a.kept} élément(s) ajouté(s) ou corrigé(s) à la main gardé(s)</span>` : ""}${upd && a.page_id ? ` <a href="#/page/${a.page_id}" target="_blank">voir</a>` : ""}</li>`;
   };
   const report = (r, dry) => {
     const upd = r.actions.filter((a) => a.action === "mise à jour").length;

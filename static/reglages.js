@@ -2,6 +2,7 @@
 import { $, $$, api, currentUser, esc, modal, setCurrentUser, toast, uploadImage } from "./util.js";
 import { appTheme, applyMenuPrefs, applyTheme, menuPrefs, resetSideWidth } from "./theme.js";
 import { renderTree } from "./arbre.js";
+import { cleanupDialog } from "./nettoyage.js";
 import { updateDialog } from "./maj.js";
 
 // ---------- Utilisateur et réglages ----------
@@ -44,8 +45,9 @@ export async function settingsDialog() {
           <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button></div>
         <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
           <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>
-      </div>`,
-    footer: `<button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+      </div>
+      <label class="lbl">Entretien</label><div class="set-tools"><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><button class="btn" data-clean>🧹 Nettoyage de la base</button><button class="btn" data-trash>🗑 Corbeille</button></div>`,
+    footer: `<span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
   });
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
   $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
@@ -57,6 +59,8 @@ export async function settingsDialog() {
   $("[data-ok]", m.el).onclick = async () => { const c = { ...conf, logo_id: logoId }; await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Réglages enregistrés"); };
   $("[data-tpl]", m.el).onclick = () => { m.close(); location.hash = "#/modele"; };
   $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
+  $("[data-clean]", m.el).onclick = () => { m.close(); cleanupDialog(); };
+  $("[data-trash]", m.el).onclick = () => { m.close(); location.hash = "#/corbeille"; };
   $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
   renderLogo();
   const renderTh = () => {

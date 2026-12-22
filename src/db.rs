@@ -282,9 +282,9 @@ pub fn backup(conn: &Connection, db_path: &str, reason: &str) -> anyhow::Result<
     let _ = std::fs::remove_file(&part);
     if let Err(e) = conn.execute("VACUUM INTO ?1", [part.to_string_lossy().to_string()]) { let _ = std::fs::remove_file(&part); return Err(e.into()); }
     std::fs::rename(&part, &file)?;
-    // Rotation : on garde les 20 dernières sauvegardes « démarrage » et les 20 dernières « avant-import » et « avant-suppression »
+    // Rotation : on garde les 20 dernières sauvegardes « démarrage » et les 20 dernières de chaque sorte (import, suppression, nettoyage)
     // (celles d'avant migration ou mise à jour sont toutes gardées).
-    for kind in ["_demarrage.db", "_avant-import.db", "_avant-suppression.db"] {
+    for kind in ["_demarrage.db", "_avant-import.db", "_avant-suppression.db", "_avant-nettoyage.db"] {
         let mut olds: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.path())
             .filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(kind))).collect();
         olds.sort();

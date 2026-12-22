@@ -303,13 +303,32 @@ export async function exportDoc(scope, id, fmt) {
       if (dir) localStorage.setItem("lastExportDir", dir);
       toast(`Export ${label} en cours…`);
       try {
-        const r = await api(`/api/export-save/${scope}/${id}/${fmt}`, { method: "POST", json: { dir: dir || "" } });
-        savedToast(r.path);
+        const r = await saveExport(`/api/export-save/${scope}/${id}/${fmt}`, dir || "");
+        if (r) savedToast(r.path);
       } catch (e) { toast(e.message, true); }
       return;
     }
   }
   return exportDownload(scope, id, fmt);
+}
+
+/** Enregistre un export ; si un fichier du même nom existe déjà, demande d'abord quoi en faire. Renvoie null si l'on renonce. */
+export async function saveExport(url, dir) {
+  const r = await api(url, { method: "POST", json: { dir } });
+  if (!r.exists) return r;
+  const mode = await new Promise((res) => {
+    const m = modal({
+      title: "Ce fichier existe déjà",
+      body: `<p style="margin-top:0"><b class="mono">${esc(r.exists)}</b>${r.mtime ? `<br><small style="color:var(--muted)">modifié le ${esc(new Date(r.mtime * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))}</small>` : ""}</p>
+        <p>Quelqu'un l'a peut-être annoté ou complété depuis le dernier export.</p>`,
+      footer: `<button class="btn" data-m="">Annuler</button><span class="grow"></span><button class="btn" data-m="replace">Remplacer</button><button class="btn primary" data-m="both">Garder les deux</button>`,
+      onClose: () => res(""),
+    });
+    $$("[data-m]", m.el).forEach((b) => (b.onclick = () => { res(b.dataset.m); m.close(); }));
+  });
+  if (!mode) return null;
+  toast("Export en cours…");
+  return api(url, { method: "POST", json: { dir, mode } });
 }
 
 /** Message « Enregistré dans … » avec ouverture du fichier ou du dossier. */
