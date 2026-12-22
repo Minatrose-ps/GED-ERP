@@ -53,10 +53,10 @@ export async function autoCheckUpdate() {
     if (r.available) toast("Une nouvelle version de SilverDoc est disponible : ⚙ Réglages › Mises à jour");
   } catch { /* hors ligne : on réessaiera */ }
 }
-export async function updateDialog() {
+export async function updateDialog(back) {
   const c = await api("/api/update/config");
   const m = modal({
-    title: "Mises à jour de SilverDoc",
+    title: "Mises à jour de SilverDoc", back,
     body: `<div class="upd-cur"><div><small>Version installée</small><b>${esc(buildLabel(c.current))}</b></div><div data-st class="upd-st"></div></div>
       <p style="margin:14px 0 6px">SilverDoc récupère la dernière version publiée sur GitHub, fait une <b>sauvegarde de la base</b>, remplace le programme et redémarre. Vos données ne sont pas modifiées.</p>
       <details ${c.has_token ? "" : "open"} class="upd-conf"><summary>Connexion au dépôt GitHub ${c.has_token ? "<span class='ok-pill'>jeton enregistré</span>" : "<span class='warn-pill'>jeton à saisir</span>"}</summary>
@@ -71,8 +71,8 @@ export async function updateDialog() {
   const show = (html, cls = "") => { st.className = `upd-st ${cls}`; st.innerHTML = html; };
   if (!c.current.platform) show("Mise à jour automatique disponible sur Mac et Windows uniquement.", "warn");
   const save = async (token) => { await api("/api/update/config", { method: "PUT", json: { repo: $("[data-repo]", m.el).value, ...(token !== undefined ? { token } : {}) } }); };
-  $("[data-save]", m.el).onclick = async () => { try { const t = $("[data-tok]", m.el).value.trim(); await save(t || undefined); toast("Réglages enregistrés"); m.close(); updateDialog(); } catch (e) { toast(e.message, true); } };
-  const rm = $("[data-rm]", m.el); if (rm) rm.onclick = async () => { await save(""); m.close(); updateDialog(); };
+  $("[data-save]", m.el).onclick = async () => { try { const t = $("[data-tok]", m.el).value.trim(); await save(t || undefined); toast("Réglages enregistrés"); m.close(); updateDialog(back); } catch (e) { toast(e.message, true); } };
+  const rm = $("[data-rm]", m.el); if (rm) rm.onclick = async () => { await save(""); m.close(); updateDialog(back); };
   const check = async () => {
     show("Recherche de la dernière version…"); inst.disabled = true;
     try {

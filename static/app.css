@@ -1165,3 +1165,6 @@ html.lecture :is(#new-page, #new-folder, #space-menu, #trash-link, #mainnav [dat
 /* Liaison Microsoft 365 */
 .sp-box summary { cursor: pointer; font-weight: 600; }
 .m365-code { font-size: 26px; font-weight: 700; letter-spacing: .12em; margin: 8px 0; user-select: all; }
+
+/* ---------- Fenêtres : retour à la fenêtre d'où l'on vient ---------- */
+.modal header .m-back { margin-right: 10px; flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }

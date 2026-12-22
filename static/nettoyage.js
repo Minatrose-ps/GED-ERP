@@ -3,9 +3,9 @@ import { $, api, esc, modal, toast } from "./util.js";
 
 const size = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : `${Math.round(n / 1e3).toLocaleString("fr-FR")} Ko`);
 
-export function cleanupDialog() {
+export function cleanupDialog(back) {
   const m = modal({
-    title: "Nettoyage de la base",
+    title: "Nettoyage de la base", back,
     body: `<p style="margin-top:0">SilverDoc garde toutes les versions des pages et toutes les images collées. Ce nettoyage efface ce qui ne sert plus. Une <b>sauvegarde complète</b> est faite juste avant.</p>
       <label class="lbl">Effacer les versions des pages de plus de</label><select class="input" data-m style="width:auto"><option value="6">6 mois</option><option value="12" selected>1 an</option><option value="24">2 ans</option><option value="36">3 ans</option></select>
       <div data-res class="clean-res" aria-live="polite"></div>`,

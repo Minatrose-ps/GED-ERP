@@ -16,10 +16,10 @@ if (nav) {
   nav.prepend(ind); nav.classList.add("has-ind");
   let raf = 0;
   const place = (a, instant) => {
-    if (!a || !doux() || !a.offsetHeight) { ind.style.opacity = "0"; return; }
+    if (!a || !doux() || !a.offsetWidth) { ind.style.opacity = "0"; return; }
     if (instant) ind.classList.add("no-anim");
-    ind.style.transform = `translateY(${a.offsetTop}px)`;
-    ind.style.height = `${a.offsetHeight}px`;
+    ind.style.transform = `translateX(${a.offsetLeft}px)`;
+    ind.style.width = `${a.offsetWidth}px`;
     ind.style.opacity = "1";
     ind.classList.toggle("is-active", a.classList.contains("active"));
     if (instant) requestAnimationFrame(() => ind.classList.remove("no-anim"));
@@ -30,7 +30,7 @@ if (nav) {
   nav.addEventListener("mouseleave", () => toActive());
   nav.addEventListener("focusin", (e) => { const a = e.target.closest("a"); if (a) place(a); });
   nav.addEventListener("focusout", () => toActive());
-  // setNav() change la classe « active » ; applyTheme() déplace le menu ou change le thème
+  // setNav() change la classe « active » ; applyTheme() change le thème
   new MutationObserver((ms) => ms.some((m) => m.target.tagName === "A") && toActive()).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"] });
   new MutationObserver(() => toActive(true)).observe(root, { attributes: true, attributeFilter: ["class"] });
   addEventListener("resize", () => toActive(true));

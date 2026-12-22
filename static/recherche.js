@@ -1,7 +1,6 @@
 // Recherche globale et mots encadrés dans la page.
 import { $, $$, SHORT, api, esc, h, highlightText } from "./util.js";
 import { main, state } from "./etat.js";
-import { isCollapsed, setCollapsed } from "./theme.js";
 
 // ---------- Recherche ----------
 const search = $("#search"), results = $("#search-results");
@@ -60,4 +59,4 @@ export function showSearchHits(id) {
   $("[data-x]", bar).onclick = clear;
   setTimeout(() => go(1), 150);
 }
-document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.target.closest("textarea, .editor input")) { e.preventDefault(); if (isCollapsed()) setCollapsed(false); search.focus(); search.select(); } });
+document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "k" && !e.target.closest("textarea, .editor input")) { e.preventDefault(); search.focus(); search.select(); } });

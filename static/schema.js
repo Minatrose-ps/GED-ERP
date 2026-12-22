@@ -1,5 +1,6 @@
 // Bases de données : import, schéma visuel (cartes colorées, liens courbes), chemin de jointure.
 import { moveToTrash } from "./corbeille.js";
+import { pushInner, state } from "./etat.js";
 import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS, fileDrop } from "./util.js";
 
 function askName(title, value = "") {
@@ -665,8 +666,11 @@ export async function renderSchema(main, dbId, params, current = (p) => p) {
   };
 
   // ---------- Domaines : changer de vue, ajouter / retirer des tables ----------
-  function setFocus(f, keepSel) {
+  const focusLabel = (f) => (f === "#home" ? "Vue d'ensemble" : f === "*" ? "Toutes les tables" : f || "(sans module)");
+  const knownFocus = (f) => f === "#home" || f === "*" || MODS.some((m) => m.name === f) || CUSTOMS.includes(f);
+  function setFocus(f, keepSel, step = true) {
     if (f === focus && !keepSel) { renderSide(); return; }
+    if (step && f !== focus) pushInner(focus, focusLabel(focus)); // le bouton Retour ramène au domaine précédent
     flushView();
     closeColumn(); closePathBox(); paths = []; tmp.clear();
     if (!keepSel) { sel = null; hlCol = null; }
@@ -834,6 +838,7 @@ export async function renderSchema(main, dbId, params, current = (p) => p) {
       return `<div class="mt ${on ? "on" : ""}" data-f="${esc(c)}"><span class="ico">✏️</span><span class="grow">${esc(c)}</span><small>${v.pins.length}</small></div>${body}`;
     }).join("")}<div class="mt newc" data-newc><span class="ico">＋</span><span class="grow">Nouveau schéma</span></div>`;
   }
+  state.goInner = (f) => setFocus(knownFocus(f) ? f : BIG ? "#home" : "*", false, false);
   async function newCustom() {
     const name = await askName("Nouveau schéma personnalisé");
     if (!name) return;
@@ -869,7 +874,7 @@ export async function renderSchema(main, dbId, params, current = (p) => p) {
       clearTimeout(saves.get(`m:${old}`)?.timer); saves.delete(`m:${old}`);
       await api(`/api/dbs/${dbId}/custom-view`, { method: "DELETE", json: { name: old } });
       CUSTOMS = CUSTOMS.filter((c) => c !== old); views.delete(old); S.modules = (S.modules || []).filter((m) => m.name !== old);
-      setFocus(BIG ? "#home" : "*");
+      setFocus(BIG ? "#home" : "*", false, false);
     };
   }
   function renderSearch(q) {

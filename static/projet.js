@@ -13,7 +13,7 @@ import { moveToTrash } from "./corbeille.js";
 export const CLASSES = [["C1", "Interne"], ["C2", "Restreint"], ["C3", "Confidentiel"], ["C4", "Secret"]];
 export const STATUTS = ["Brouillon", "En relecture", "Validé", "Diffusé", "Obsolète"];
 const todayFr = () => new Date().toLocaleDateString("fr-FR");
-export async function newDocDialog({ parent_id = null } = {}) {
+export async function newDocDialog({ parent_id = null, back } = {}) {
   if (!state.space) return toast("Créez d'abord un espace", true);
   if (!isProjectOnDisk()) { toast("Définissez d'abord le dossier OneDrive / Teams du projet", true); return spaceDialog(); }
   const models = await api("/api/files/models");
@@ -25,7 +25,7 @@ export async function newDocDialog({ parent_id = null } = {}) {
   const path = (f) => { const out = []; let cur = f; while (cur) { out.unshift(cur.title); cur = state.tree.find((x) => x.id === cur.parent_id); } return out.join(" › "); };
   let sel = models[0] || null;
   const m = modal({
-    title: "Nouveau document", wide: true,
+    title: "Nouveau document", wide: true, back,
     body: `<p style="margin-top:0;color:var(--muted)">Un vrai fichier Word à la charte (couverture, historique, sommaire, cartouche) est créé dans le dossier Teams : toute l'équipe peut le modifier dans Word ou Teams, SilverDoc suit les modifications.</p>
       <div class="model-grid">${models.map((x, i) => `<button class="model" data-m="${i}"><span class="mi">${iconById(x.icon) ? `<svg viewBox="0 0 24 24" width="26" height="26">${iconSvg(x.icon, 0, 0, 24, "#2b579a", 2)}</svg>` : "📄"}</span><b>${esc(x.title)}</b><small>${esc(x.summary || "")}</small></button>`).join("") || `<p class="empty-hint">Aucun modèle : créez-en dans Templates.</p>`}</div>
       <div class="row" style="margin-top:12px"><div class="grow"><label class="lbl">Titre du document</label><input class="input" data-t></div>
@@ -52,7 +52,7 @@ export async function newDocDialog({ parent_id = null } = {}) {
   $$(".model", m.el).forEach((b) => (b.onclick = () => pick(+b.dataset.m)));
   if (parent_id) pSel.value = parent_id;
   if (models.length) pick(0); else where();
-  $("[data-classic]", m.el).onclick = () => { m.close(); newPageDialog({ parent_id: +pSel.value || parent_id, classic: true }); };
+  $("[data-classic]", m.el).onclick = () => { const parent = +pSel.value || parent_id; m.close(); newPageDialog({ parent_id: parent, classic: true, back: { label: "Nouveau document", run: () => newDocDialog({ parent_id: parent, back }) } }); };
   $("[data-ok]", m.el).onclick = async () => {
     const title = t.value.trim(); if (!title) { t.focus(); return toast("Titre obligatoire", true); }
     const btn = $("[data-ok]", m.el); btn.disabled = true; btn.textContent = "Création…";

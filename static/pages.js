@@ -12,14 +12,14 @@ import { openEditor } from "./editor.js";
 import { forgetPage, moveToTrash } from "./corbeille.js";
 
 // ---------- Nouvelle page ----------
-export async function newPageDialog({ parent_id = null, kind = "", code = "", title = "", classic = false } = {}) {
+export async function newPageDialog({ parent_id = null, kind = "", code = "", title = "", classic = false, back } = {}) {
   if (!state.space) return toast("Créez d'abord un espace", true);
   // Projet sur OneDrive : on crée d'abord un vrai document Word (une page SilverDoc reste possible)
   if (!classic && !kind && isProjectOnDisk()) return newDocDialog({ parent_id });
   const templates = await api("/api/templates");
   const parents = state.tree.slice().sort((a, b) => (b.kind === "dossier") - (a.kind === "dossier")).map((p) => `<option value="${p.id}" ${p.id === parent_id ? "selected" : ""}>${p.kind === "dossier" ? "📁 " : ""}${esc(p.title)}</option>`).join("");
   const m = modal({
-    title: "Nouvelle page",
+    title: "Nouvelle page", back,
     body: `<label class="lbl">Titre</label><input class="input" data-t value="${esc(title)}" placeholder="ex. Saisie des commandes">
       <div class="row"><div class="grow"><label class="lbl">Type</label><select class="input" data-k>${Object.entries(KINDS).filter(([k]) => k !== "fichier").map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
       <div class="grow"><label class="lbl">Code</label><input class="input mono" data-c value="${esc(code)}" placeholder="ex. VTE010"></div></div>

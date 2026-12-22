@@ -174,15 +174,21 @@ export function mdText(src, resolved = {}) {
 export function plain(src) { return String(src ?? "").replace(/\[\[[a-z]+:([^\]|]+)(\|([^\]]+))?\]\]/gi, (_, t, __, l) => l || t).replace(/[*`]/g, ""); }
 
 // ---------- Dialogues ----------
-export function modal({ title, body, footer = "", wide = false, onClose }) {
-  const bg = h(`<div class="modal-bg"><div class="modal ${wide ? "wide" : ""}"><header>${esc(title)}<button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
+/** `back` : { label, run }, fenêtre d'où l'on vient ; ajoute « ← … » en haut à gauche.
+ *  Une fenêtre ouverte par-dessus une autre y ramène d'elle-même, sauf si elle a déjà un bouton Annuler (data-c). */
+export function modal({ title, body, footer = "", wide = false, onClose, back }) {
+  const under = $$(".modal-bg").pop();
+  if (!back && under?.dataset.title && !footer.includes("data-c>")) back = { label: under.dataset.title, run: () => {} };
+  const bg = h(`<div class="modal-bg" data-title="${esc(title)}"><div class="modal ${wide ? "wide" : ""}"><header>${back ? `<button class="btn sm m-back" data-back title="Revenir à : ${esc(back.label)}">←&nbsp;${esc(back.label)}</button>` : ""}<span>${esc(title)}</span><button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
   const mb = $(".mbody", bg);
   if (typeof body === "string") mb.innerHTML = body; else if (body) mb.appendChild(body);
   const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); onClose && onClose(); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  // Échap ne ferme que la fenêtre du dessus
+  const onKey = (e) => { if (!bg.isConnected) document.removeEventListener("keydown", onKey); else if (e.key === "Escape" && $$(".modal-bg").pop() === bg) close(); };
   document.addEventListener("keydown", onKey);
   bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
   $("[data-x]", bg).onclick = close;
+  if (back) $("[data-back]", bg).onclick = () => { close(); back.run(); };
   document.body.appendChild(bg);
   return { el: bg, body: mb, close };
 }

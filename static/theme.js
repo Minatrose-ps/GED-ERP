@@ -2,33 +2,21 @@
 import { $, h } from "./util.js";
 
 // ---------- Thème de l'application (propre à chaque poste) ----------
-// « verre » : thème d'origine (barre du haut + arborescence). « doux » : blanc cassé en relief,
-// un seul menu latéral (navigation, recherche, espaces, réglages), repliable, avec mode nuit.
-const SEARCH_PH = $("#search").placeholder;
+// « verre » : thème d'origine. « doux » : blanc cassé en relief, avec arborescence repliable et mode nuit.
+// Les deux gardent le menu principal en haut ; seules les feuilles de style changent la présentation.
 export function appTheme() { return localStorage.getItem("theme") === "doux" ? "doux" : "verre"; }
-export function isCollapsed() { return document.documentElement.classList.contains("m-col"); }
-export function setCollapsed(on) { localStorage.setItem("menuCol", on ? "1" : "0"); applyTheme(); }
+const isCollapsed = () => document.documentElement.classList.contains("m-col");
+function setCollapsed(on) { localStorage.setItem("menuCol", on ? "1" : "0"); applyTheme(); }
 export function applyTheme() {
   const doux = appTheme() === "doux", cl = document.documentElement.classList;
   cl.toggle("th-doux", doux);
   cl.toggle("nuit", doux && localStorage.getItem("nuit") === "1");
   cl.toggle("m-col", doux && localStorage.getItem("menuCol") === "1");
   $("#nuit-btn").setAttribute("aria-pressed", String(cl.contains("nuit")));
-  if (doux) {
-    // Les éléments de la barre du haut rejoignent le menu latéral (mêmes boutons, mêmes actions)
-    $("#brand-slot").append($("#brand")); $("#back-slot").append($("#back"));
-    $("#search-slot").append($("#search-wrap")); $("#nav-slot").append($("#mainnav"));
-    $("#foot-slot").append($("#settings")); $("#user-row").append($("#user-chip"), $("#quit"));
-    $("#search").placeholder = "Rechercher…   Ctrl+K";
-  } else {
-    $("#topbar").append(...["#brand", "#back", "#mainnav", "#search-wrap", "#user-chip", "#settings", "#quit"].map((x) => $(x)));
-    $("#search").placeholder = SEARCH_PH;
-  }
 }
 applyTheme();
 $("#menu-col").onclick = () => setCollapsed(!isCollapsed());
-$("#menu-spaces").onclick = () => { if (isCollapsed()) setCollapsed(false); };
-$("#menu-search").onclick = () => { setCollapsed(false); $("#search").focus(); };
+$("#menu-spaces").onclick = () => setCollapsed(false);
 $("#nuit-btn").onclick = () => { localStorage.setItem("nuit", localStorage.getItem("nuit") === "1" ? "0" : "1"); applyTheme(); };
 
 // ---------- Personnalisation du menu (propre à chaque poste) ----------

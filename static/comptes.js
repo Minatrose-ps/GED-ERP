@@ -53,7 +53,7 @@ addEventListener("silverdoc:connexion", () => askLogin());
 export function accountMenu(anchor) {
   popMenu(anchor, [
     { label: "🔑 Changer mon mot de passe", run: passwordDialog },
-    ...(isAdmin() ? [{ label: "👥 Comptes", run: accountsDialog }] : []),
+    ...(isAdmin() ? [{ label: "👥 Comptes", run: () => accountsDialog() }] : []),
     "-", { label: "Se déconnecter", run: async () => { await api("/api/session", { method: "DELETE" }); location.reload(); } },
   ]);
 }
@@ -68,11 +68,11 @@ function passwordDialog() {
   };
 }
 
-export async function accountsDialog() {
+export async function accountsDialog(back) {
   const list = await api("/api/accounts");
   const first = !list.length;
   const m = modal({
-    title: "Comptes et mots de passe", wide: true,
+    title: "Comptes et mots de passe", wide: true, back,
     body: `${first ? `<p style="margin-top:0">SilverDoc s'ouvre aujourd'hui sans mot de passe, uniquement sur ce poste. Les comptes servent quand <b>plusieurs personnes</b> utilisent la même documentation : chacun se connecte, et l'historique porte le bon nom.</p><p>Dès que vous créez le premier compte (administrateur), il faut se connecter pour ouvrir SilverDoc.</p>`
       : `<div class="acc-list">${list.map((u) => `<div class="folder-row acc" data-u="${u.id}"><span class="avatar">${esc(u.name[0].toUpperCase())}</span><span class="tr-main"><b>${esc(u.name)}${account?.id === u.id ? " (vous)" : ""}</b><small>${u.active ? (u.last_login ? `dernière connexion le ${esc(frDate(u.last_login))}` : "jamais connecté") : "compte coupé"}</small></span>
         <select class="input" data-role aria-label="Rôle de ${esc(u.name)}">${roleOptions(u.role)}</select><button class="btn sm" data-more aria-label="Actions sur ${esc(u.name)}">⋯</button></div>`).join("")}</div>`}
@@ -81,11 +81,11 @@ export async function accountsDialog() {
       <ul class="acc-help">${Object.values(ROLES).map(([l, d]) => `<li><b>${l}</b> : ${d}.</li>`).join("")}</ul>`,
     footer: first ? "" : `<button class="btn ghost danger" data-off>Revenir sans comptes</button><span class="grow"></span><button class="btn" data-close>Fermer</button>`,
   });
-  const again = () => { m.close(); accountsDialog(); };
+  const again = () => { m.close(); accountsDialog(back); };
   if (first) $("[data-n]", m.el).value = localStorage.getItem("user") || "";
   $("[data-add]", m.el).onclick = async () => {
     const r = await api("/api/accounts", { method: "POST", json: { name: $("[data-n]", m.el).value, password: $("[data-p]", m.el).value, role: $("[data-r]", m.el)?.value } });
-    if (r.first) { m.close(); await readSession(); dispatchEvent(new Event("silverdoc:connecte")); toast("Compte administrateur créé : vous êtes connecté"); return accountsDialog(); }
+    if (r.first) { m.close(); await readSession(); dispatchEvent(new Event("silverdoc:connecte")); toast("Compte administrateur créé : vous êtes connecté"); return accountsDialog(back); }
     toast("Compte créé : donnez-lui son mot de passe, il pourra le changer"); again();
   };
   $$("[data-u]", m.el).forEach((row) => {

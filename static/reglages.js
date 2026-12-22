@@ -1,6 +1,7 @@
 // Utilisateur, logo et réglages.
 import { m365Dialog } from "./m365.js";
 import { $, $$, api, currentUser, esc, modal, setCurrentUser, toast, uploadImage } from "./util.js";
+import { openFrom } from "./etat.js";
 import { appTheme, applyMenuPrefs, applyTheme, menuPrefs, resetSideWidth } from "./theme.js";
 import { renderTree } from "./arbre.js";
 import { account, accountMenu, accountsDialog, isAdmin } from "./comptes.js";
@@ -29,16 +30,18 @@ export async function renderBrand(conf) {
   logo.innerHTML = conf?.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><span>SilverDoc</span>` : `📘 <span>SilverDoc</span>`;
 }
 
-export async function settingsDialog() {
+/** `draft` : logo choisi mais pas encore enregistré, gardé quand on revient d'une fenêtre des réglages. */
+export async function settingsDialog(draft) {
   const { conf } = await api("/api/settings/cartouche");
   const tplName = (await api("/api/settings/template").catch(() => null))?.template?.name || "Cahier des charges";
-  let logoId = conf.logo_id || null;
+  let logoId = draft === undefined ? conf.logo_id || null : draft;
+  const back = { label: "Réglages", run: () => settingsDialog(logoId) };
   const m = modal({
     title: "Réglages", wide: true,
     body: `<label class="lbl" style="margin-top:0">Thème de l'application</label>
       <div class="app-th-row">
-        <button type="button" class="app-th" data-th="verre"><span class="ath-mini ath-verre"><i></i><b></b><em></em></span><b>Verre lumineux</b><small>Le thème d'origine : barre du haut et arborescence</small></button>
-        <button type="button" class="app-th" data-th="doux"><span class="ath-mini ath-doux"><i></i><b></b><em></em></span><b>Doux</b><small>Blanc cassé en relief, un seul menu latéral repliable</small></button>
+        <button type="button" class="app-th" data-th="verre"><span class="ath-mini ath-verre"><i></i><b></b><em></em></span><b>Verre lumineux</b><small>Le thème d'origine : transparence et couleurs vives</small></button>
+        <button type="button" class="app-th" data-th="doux"><span class="ath-mini ath-doux"><i></i><b></b><em></em></span><b>Doux</b><small>Blanc cassé en relief, arborescence repliable, mode nuit</small></button>
         <label class="app-th-nuit"><input type="checkbox" data-nuit> Mode nuit <small>(thème Doux)</small></label>
       </div>
       <p class="app-th-note">Propre à ce poste, appliqué tout de suite.</p>
@@ -60,13 +63,13 @@ export async function settingsDialog() {
   };
   $("[data-lrm]", m.el).onclick = () => { logoId = null; renderLogo(); };
   $("[data-ok]", m.el).onclick = async () => { const c = { ...conf, logo_id: logoId }; await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Réglages enregistrés"); };
-  $("[data-tpl]", m.el).onclick = () => { m.close(); location.hash = "#/modele"; };
-  $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(); };
-  const acc = $("[data-acc]", m.el); if (acc) acc.onclick = () => { m.close(); accountsDialog(); };
-  const ms = $("[data-m365]", m.el); if (ms) ms.onclick = () => { m.close(); m365Dialog(); };
-  $("[data-clean]", m.el).onclick = () => { m.close(); cleanupDialog(); };
-  $("[data-trash]", m.el).onclick = () => { m.close(); location.hash = "#/corbeille"; };
-  $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(); };
+  $("[data-tpl]", m.el).onclick = () => { m.close(); openFrom("#/modele", back); };
+  $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(back); };
+  const acc = $("[data-acc]", m.el); if (acc) acc.onclick = () => { m.close(); accountsDialog(back); };
+  const ms = $("[data-m365]", m.el); if (ms) ms.onclick = () => { m.close(); m365Dialog(back); };
+  $("[data-clean]", m.el).onclick = () => { m.close(); cleanupDialog(back); };
+  $("[data-trash]", m.el).onclick = () => { m.close(); openFrom("#/corbeille", back); };
+  $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(back); };
   renderLogo();
   const renderTh = () => {
     $$("[data-th]", m.el).forEach((b) => b.classList.toggle("on", b.dataset.th === appTheme()));
@@ -76,14 +79,14 @@ export async function settingsDialog() {
   $("[data-nuit]", m.el).onchange = (e) => { localStorage.setItem("nuit", e.target.checked ? "1" : "0"); applyTheme(); };
   renderTh();
 }
-$("#settings").onclick = settingsDialog;
+$("#settings").onclick = () => settingsDialog();
 
-function menuDialog() {
+function menuDialog(back) {
   const m0 = menuPrefs();
   const opt = (k, v, label) => `<label class="mp-opt"><input type="radio" name="${k}" value="${v}" ${String(m0[k]) === v ? "checked" : ""}> ${label}</label>`;
   const chk = (k, label) => `<label class="mp-opt"><input type="checkbox" data-k="${k}" ${m0[k] ? "checked" : ""}> ${label}</label>`;
   const m = modal({
-    title: "Réglages : menu de la documentation",
+    title: "Menu de la documentation", back,
     body: `<p style="margin-top:0;color:var(--muted)">Ces réglages sont propres à ce poste et s'appliquent tout de suite.</p>
       <label class="lbl">Nom du programme (code)</label><div class="mp-row">${opt("code", "below", "En petit sous le titre")}${opt("code", "side", "À droite du titre")}${opt("code", "hide", "Masqué")}</div>
       <label class="lbl">Titres longs</label><div class="mp-row">${opt("wrap", "false", "Coupés avec « … »")}${opt("wrap", "true", "Sur plusieurs lignes")}</div>
@@ -99,6 +102,6 @@ function menuDialog() {
   };
   $$("input", m.el).forEach((i) => (i.onchange = save));
   $("[data-w]", m.el).onclick = resetSideWidth;
-  $("[data-def]", m.el).onclick = () => { localStorage.setItem("menuPrefs", "{}"); resetSideWidth(); renderTree(); m.close(); menuDialog(); };
+  $("[data-def]", m.el).onclick = () => { localStorage.setItem("menuPrefs", "{}"); resetSideWidth(); renderTree(); m.close(); menuDialog(back); };
   $("[data-ok]", m.el).onclick = () => m.close();
 }

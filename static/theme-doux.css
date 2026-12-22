@@ -1,12 +1,12 @@
 /* =====================================================================
    Thème « Doux » (choisi dans Réglages, propre au poste) : blanc cassé
-   en relief, ombres douces, champs en creux, un seul menu latéral
-   repliable. Mode nuit en option. Tout est sous html.th-doux : le thème
+   en relief, ombres douces, champs en creux, menu principal en haut,
+   arborescence repliable. Mode nuit en option. Tout est sous html.th-doux : le thème
    d'origine (« Verre lumineux ») n'est pas touché.
    ===================================================================== */
 
 /* Éléments propres au thème Doux : masqués dans le thème d'origine */
-.dx-only, #mainnav .ni, #settings .ni, #quit .ni { display: none; }
+.dx-only, #menu-spaces, #mainnav .ni, #settings .ni, #quit .ni { display: none; }
 
 html.th-doux {
   --sf: #e8e6e3; --hi: #ffffff; --lo: #c6c2bd; --sf-2: #efedea;
@@ -31,89 +31,60 @@ html.th-doux body { background: var(--sf); color: var(--ink); transition: backgr
 html.th-doux * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 html.th-doux a { color: var(--accent-ink); }
 
-/* ---------- Disposition : le menu latéral remplace la barre du haut ---------- */
-html.th-doux #topbar { display: none; }
-html.th-doux #layout { inset: 0; padding: 16px 0 0 18px; gap: 6px; }
-html.th-doux #sidebar { margin-bottom: 16px; }
-html.th-doux #main { padding: 16px 18px 18px; border-radius: 0; }
-html.th-doux #sidebar { width: 288px; background: var(--sf); border: 0; border-radius: 28px; box-shadow: var(--up); overflow: visible; padding: 14px 12px 12px; gap: 2px; transition: width .25s ease; z-index: 30; }
-html.th-doux #sidebar.hidden { display: flex !important; }
-html.th-doux #sidebar.hidden .side-head, html.th-doux #sidebar.hidden #tree, html.th-doux #sidebar.hidden #menu-spaces, html.th-doux #sidebar.hidden .side-resizer { display: none; }
-html.th-doux .dx-only { display: block; }
-html.th-doux #menu-top, html.th-doux #menu-foot { display: flex; flex-direction: column; gap: 2px; flex: none; }
-html.th-doux #menu-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
-html.th-doux #sidebar .side-head { border: 0; padding: 4px 2px 8px; }
-html.th-doux #tree { padding: 2px 2px 16px; }
-html.th-doux:not(.m-col) #menu-search { display: none; }
-
-/* Marque + bouton replier */
-html.th-doux .mt-brand { display: flex; align-items: center; gap: 10px; padding: 2px 4px 12px; position: relative; }
-html.th-doux #brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: var(--ink); text-decoration: none; letter-spacing: -.02em; min-width: 0; }
-html.th-doux #brand span { background: none; -webkit-text-fill-color: currentColor; color: var(--ink); }
-html.th-doux #brand img { height: 34px; max-width: 120px; object-fit: contain; }
-html.th-doux .mt-col { position: absolute; right: -27px; top: 6px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--sf); color: var(--ink); box-shadow: var(--up-s); display: grid; place-items: center; cursor: pointer; }
-html.th-doux .mt-col .ni { display: inline-flex; transition: transform .25s; }
-html.th-doux .mt-col svg { width: 16px; height: 16px; }
-
-/* Retour */
-html.th-doux #back { display: block; width: 100%; border: 0; background: none; color: var(--accent-ink); font: 500 13px var(--font); padding: 2px 12px 8px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-html.th-doux #back.hidden { display: none !important; }
-html.th-doux #back:hover { text-decoration: underline; }
+/* ---------- Barre du haut : retour, menu principal, recherche, utilisateur ---------- */
+html.th-doux #topbar { inset: 14px 18px auto 18px; height: 60px; padding: 0 12px 0 18px; border: 0; border-radius: 22px; background: var(--sf); color: var(--ink); box-shadow: var(--up); }
+html.th-doux #brand, html.th-doux #brand span { color: var(--ink); }
+html.th-doux #brand span { background: none; -webkit-text-fill-color: currentColor; }
+html.th-doux #back { height: 36px; background: var(--sf); color: var(--accent-ink); border-radius: 12px; box-shadow: var(--up-s); }
+html.th-doux #back:hover { background: var(--sf); filter: brightness(1.03); }
+html.th-doux #back:active { box-shadow: var(--in); }
+html.th-doux #mainnav { display: flex; gap: 4px; padding: 0; background: none; }
+html.th-doux #mainnav a { position: relative; display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 14px; border-radius: 12px; background: none; box-shadow: none; color: var(--muted); font: 500 14px var(--font); text-decoration: none; box-sizing: border-box; }
+html.th-doux #mainnav a:hover { color: var(--ink); background: none; }
+html.th-doux #mainnav a.active { color: var(--ink); background: none; box-shadow: var(--up-s); }
+html.th-doux #mainnav a.active .ni { color: var(--accent); }
+html.th-doux #mainnav .ni, html.th-doux #topbar .settings-btn .ni, html.th-doux .mt-item .ni, html.th-doux .mt-col .ni { display: inline-flex; flex: none; }
+html.th-doux #topbar .settings-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 12px; background: var(--sf); color: var(--ink-2); box-shadow: var(--up-s); }
+html.th-doux #topbar .settings-btn:hover { color: var(--accent-ink); }
+html.th-doux #topbar .settings-btn:active, html.th-doux #nuit-btn[aria-pressed="true"] { box-shadow: var(--in) !important; }
+html.th-doux #nuit-btn[aria-pressed="true"] .ni { color: var(--accent); }
+html.th-doux #topbar .settings-btn .em { display: none; }
+html.th-doux .settings-btn.has-update::after { background: var(--accent); box-shadow: 0 0 0 2px var(--sf); }
+html.th-doux .user-chip { background: none; padding: 0 4px 0 0; color: var(--ink); }
+html.th-doux .user-chip:hover { background: none; }
+html.th-doux .user-chip .avatar { width: 34px; height: 34px; background: var(--sf); color: var(--accent); box-shadow: var(--in); font-size: 14px; }
 
 /* Recherche en creux */
-html.th-doux #search-wrap { width: 100%; margin: 0 0 4px; }
-html.th-doux #search { background-color: var(--sf); border: 0; border-radius: 14px; box-shadow: var(--in); color: var(--ink); height: 42px; padding: 8px 12px 8px 36px; }
+html.th-doux #search { height: 38px; background-color: var(--sf); border: 0; border-radius: 14px; box-shadow: var(--in); color: var(--ink); }
 html.th-doux #search:focus { background-color: var(--sf); box-shadow: var(--in), 0 0 0 3px var(--accent-soft); }
-html.th-doux #search-results { left: 0; right: auto; top: 50px; width: 540px; max-width: calc(100vw - 60px); background: var(--sf); border: 0; box-shadow: var(--shadow-lg); z-index: 60; }
+html.th-doux #search-results { top: 48px; background: var(--sf); border: 0; box-shadow: var(--shadow-lg); z-index: 60; }
 html.th-doux #search-results a { color: var(--ink); border-bottom: 0; }
+@media (max-width: 1450px) { html.th-doux #mainnav .ni { display: none; } }
+@media (max-width: 1350px) { html.th-doux #mainnav a { padding: 0 11px; } html.th-doux #topbar .settings-btn { padding: 0 9px; } html.th-doux .user-chip { padding: 0; } }
+@media (max-width: 1050px) { html.th-doux #mainnav a { padding: 0 8px; } html.th-doux #topbar { gap: 8px; } }
 
-/* Titres de section, éléments du menu */
-html.th-doux .mt-sec, html.th-doux:not(.m-col) #menu-spaces { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 12px 12px 4px; }
-html.th-doux:not(.m-col) #menu-spaces { border: 0; background: none; text-align: left; cursor: default; height: auto; display: block; }
-html.th-doux:not(.m-col) #menu-spaces .ni { display: none; }
-html.th-doux #mainnav { display: flex; flex-direction: column; gap: 3px; background: none; padding: 0; }
-html.th-doux #mainnav a, html.th-doux .mt-item, html.th-doux #settings { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 12px; border: 0; border-radius: 14px; background: none; box-shadow: none; color: var(--muted); font: 500 14.5px var(--font); text-decoration: none; cursor: pointer; text-align: left; box-sizing: border-box; }
-html.th-doux #mainnav a:hover, html.th-doux .mt-item:hover, html.th-doux #settings:hover { color: var(--ink); background: none; text-decoration: none; }
-html.th-doux #mainnav a.active { color: var(--ink); font-weight: 600; box-shadow: var(--up-s); }
-html.th-doux #mainnav a.active .ni { color: var(--accent); }
-html.th-doux #mainnav .ni, html.th-doux #settings .ni, html.th-doux #quit .ni, html.th-doux .mt-item .ni { display: inline-flex; flex: none; }
-html.th-doux #settings .em, html.th-doux #quit .em { display: none; }
-html.th-doux #settings .lbl { display: inline; }
-html.th-doux .mt-spaces.mt-item { height: auto; }
+/* ---------- Arborescence à gauche : espaces, pages, corbeille ---------- */
+html.th-doux #layout { inset: 74px 0 0 0; padding: 0 0 0 18px; gap: 6px; }
+html.th-doux #main { padding: 16px 18px 18px; border-radius: 0; }
+html.th-doux #main.full { margin: 16px 18px 16px 0; padding: 0; border-radius: 20px; }
+html.th-doux #sidebar { width: 288px; margin: 16px 0; padding: 10px; background: var(--sf); border: 0; border-radius: 24px; box-shadow: var(--up); overflow: visible; transition: width .25s ease; z-index: 30; }
+html.th-doux #sidebar .side-head { border: 0; padding: 4px 2px 8px; }
+html.th-doux #sidebar .side-head > .row:first-child { padding-right: 14px; }
+html.th-doux #tree { padding: 2px 2px 16px; }
+html.th-doux .mt-col { position: absolute; right: -14px; top: 14px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--sf); color: var(--ink); box-shadow: var(--up-s); display: grid; place-items: center; cursor: pointer; z-index: 25; }
+html.th-doux .mt-col .ni { transition: transform .25s; }
+html.th-doux .mt-col svg { width: 16px; height: 16px; }
 
-/* Interrupteur Mode nuit */
-html.th-doux #nuit-btn .nl { flex: 1; }
-html.th-doux .sw { width: 40px; height: 22px; border-radius: 99px; box-shadow: var(--in); position: relative; flex: none; transition: background .2s; }
-html.th-doux .sw span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--sf); box-shadow: 2px 2px 5px var(--lo); transition: left .2s; }
-html.th-doux.nuit .sw { background: var(--accent); }
-html.th-doux.nuit .sw span { left: 21px; background: #f4f4f6; }
-
-/* Carte utilisateur */
-html.th-doux #user-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 16px; box-shadow: var(--up-s); }
-html.th-doux .user-chip { flex: 1; min-width: 0; background: none; padding: 0; gap: 10px; font: 600 14px var(--font); color: var(--ink); }
-html.th-doux .user-chip:hover { background: none; }
-html.th-doux .user-chip .name { display: inline; overflow: hidden; text-overflow: ellipsis; }
-html.th-doux .user-chip .avatar { width: 34px; height: 34px; background: var(--sf); color: var(--accent); box-shadow: var(--in); font-size: 14px; }
-html.th-doux #quit { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
-html.th-doux #quit:hover { color: var(--accent); }
-
-/* ---------- Menu replié : barre d'icônes avec bulles ---------- */
-html.th-doux.m-col #sidebar { width: 78px !important; padding: 14px 10px 12px; }
-html.th-doux.m-col #sidebar .side-head, html.th-doux.m-col #tree, html.th-doux.m-col #search-slot, html.th-doux.m-col #back-slot,
-html.th-doux.m-col .mt-sec, html.th-doux.m-col .nl, html.th-doux.m-col #settings .lbl, html.th-doux.m-col .sw,
-html.th-doux.m-col .user-chip .name, html.th-doux.m-col #quit, html.th-doux.m-col #brand span, html.th-doux.m-col .side-resizer { display: none; }
-html.th-doux.m-col .dx-col { display: flex; }
-html.th-doux.m-col .mt-brand { justify-content: center; padding-left: 0; padding-right: 0; }
-html.th-doux.m-col #brand img { max-width: 44px; }
+/* Arborescence repliée : barre d'icônes avec bulles */
+html.th-doux.m-col #sidebar { width: 66px !important; padding: 52px 10px 10px; }
+html.th-doux.m-col #sidebar .side-head, html.th-doux.m-col #tree, html.th-doux.m-col #sidebar .nl, html.th-doux.m-col .side-resizer { display: none; }
 html.th-doux.m-col .mt-col .ni { transform: rotate(180deg); }
-html.th-doux.m-col #mainnav a, html.th-doux.m-col .mt-item, html.th-doux.m-col #settings { justify-content: center; padding: 0; }
-html.th-doux.m-col .mt-spaces { display: flex; cursor: pointer; color: var(--muted); height: 42px; letter-spacing: 0; text-transform: none; font-size: 14px; }
-html.th-doux.m-col .mt-spaces .ni { display: inline-flex; }
-html.th-doux.m-col #user-row { justify-content: center; padding: 6px; }
-html.th-doux.m-col .user-chip { flex: none; }
-html.th-doux.m-col [data-tip]:hover::after, html.th-doux.m-col [data-tip]:focus-visible::after {
+html.th-doux.m-col #menu-spaces, html.th-doux.m-col #trash-link { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 42px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--muted); cursor: pointer; }
+html.th-doux.m-col #menu-spaces:hover, html.th-doux.m-col #trash-link:hover { color: var(--ink); }
+html.th-doux.m-col #trash-link { margin-top: auto; }
+html.th-doux.m-col #sidebar [data-tip]:hover::after, html.th-doux.m-col #sidebar [data-tip]:focus-visible::after {
   content: attr(data-tip); position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%); white-space: nowrap;
-  background: var(--sf); color: var(--ink); font: 500 12.5px var(--font); padding: 6px 11px; border-radius: 10px; box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; }
+  background: var(--sf); color: var(--ink); font: 500 12.5px var(--font); padding: 6px 11px; border-radius: 10px; border: 1px solid var(--edge); box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; }
 
 /* ---------- Arborescence ---------- */
 html.th-doux .tree-item { color: var(--ink-2); border-radius: 11px; }
@@ -197,15 +168,14 @@ html.th-doux.nuit .cp-sheet { color: #26262a; }
 .ath-verre { background: linear-gradient(135deg, #cfe0ff, #eadcff 55%, #ffe3d0); }
 .ath-verre i { grid-column: 1 / -1; background: rgba(255, 255, 255, .85); }
 .ath-verre b { background: rgba(255, 255, 255, .8); } .ath-verre em { background: rgba(255, 255, 255, .95); }
-.ath-doux { background: #e8e6e3; grid-template-rows: 1fr; grid-template-columns: 26% 1fr; }
-.ath-doux i { grid-row: 1 / span 1; background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; border-left: 3px solid #c8372f; }
-.ath-doux b { display: none; }
-.ath-doux em { background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; }
+.ath-doux { background: #e8e6e3; }
+.ath-doux i { grid-column: 1 / -1; background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; border-left: 3px solid #c8372f; }
+.ath-doux b, .ath-doux em { background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; }
 html.th-doux .app-th { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
 html.th-doux .app-th.on { box-shadow: var(--up-s), 0 0 0 2px var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
-  html.th-doux #sidebar, html.th-doux .mt-col .ni, html.th-doux .sw, html.th-doux .sw span, html.th-doux body { transition: none; }
+  html.th-doux #sidebar, html.th-doux .mt-col .ni, html.th-doux body { transition: none; }
 }
 @media print {
   html.th-doux body { background: #fff !important; color: #000; }
@@ -221,15 +191,14 @@ html.th-doux .app-th.on { box-shadow: var(--up-s), 0 0 0 2px var(--accent); }
 #nav-ind { display: none; }
 html.th-doux #mainnav { position: relative; }
 html.th-doux #mainnav a { z-index: 1; transition: color .2s ease; }
-html.th-doux #nav-ind { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 42px; border-radius: 14px; box-shadow: var(--up-s); opacity: 0; pointer-events: none;
-  transition: transform .42s cubic-bezier(.34, 1.36, .5, 1), height .3s ease, opacity .2s ease; will-change: transform; }
+html.th-doux #nav-ind { display: block; position: absolute; left: 0; top: 0; height: 38px; border-radius: 12px; box-shadow: var(--up-s); opacity: 0; pointer-events: none;
+  transition: transform .42s cubic-bezier(.34, 1.36, .5, 1), width .3s ease, opacity .2s ease; will-change: transform; }
 /* Trait lumineux de l'onglet actif (« glow line ») */
-html.th-doux #nav-ind::before { content: ""; position: absolute; left: 4px; top: 50%; width: 3px; height: 0; border-radius: 3px; background: var(--accent); box-shadow: 0 0 10px 1px var(--accent);
-  transform: translateY(-50%); opacity: 0; transition: height .3s ease, opacity .25s ease; }
-html.th-doux #nav-ind.is-active::before { height: 18px; opacity: .9; }
+html.th-doux #nav-ind::before { content: ""; position: absolute; left: 50%; bottom: 2px; width: 22px; height: 3px; margin-left: -11px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 10px 1px var(--accent);
+  transform: scaleX(0); opacity: 0; transition: transform .3s ease, opacity .25s ease; }
+html.th-doux #nav-ind.is-active::before { transform: none; opacity: .9; }
 html.th-doux #nav-ind.no-anim, html.th-doux #nav-ind.no-anim::before { transition: none; }
 html.th-doux #mainnav.has-ind a.active { box-shadow: none; }
-html.th-doux.m-col #nav-ind::before { left: 2px; }
 
 /* Icônes : léger soulèvement au survol, petit rebond quand l'onglet devient actif */
 html.th-doux #mainnav .ni, html.th-doux .mt-item .ni, html.th-doux #settings .ni { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1), color .2s ease; }
@@ -245,8 +214,7 @@ html.th-doux .card, html.th-doux .folder-row { transition: transform .2s ease, b
 html.th-doux .tree-item { transition: background-color .15s ease, box-shadow .2s ease; }
 html.th-doux .input, html.th-doux #search { transition: box-shadow .2s ease; }
 html.th-doux .user-chip .avatar { transition: transform .25s ease; }
-html.th-doux #user-row:hover .avatar { transform: scale(1.05); }
-html.th-doux .sw span { transition: left .32s cubic-bezier(.34, 1.56, .64, 1), background .2s; }
+html.th-doux .user-chip:hover .avatar { transform: scale(1.05); }
 
 /* Bulles du menu replié : apparition glissée */
 html.th-doux.m-col [data-tip]:hover::after, html.th-doux.m-col [data-tip]:focus-visible::after { animation: fx-tip .16s ease-out; }
@@ -264,7 +232,7 @@ html.th-doux #search-results:not(.hidden), html.th-doux .ctx-menu, html.th-doux 
 html.fx-vt::view-transition-old(root), html.fx-vt::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 @media (prefers-reduced-motion: reduce) {
-  html.th-doux #nav-ind, html.th-doux #nav-ind::before, html.th-doux .btn, html.th-doux .card, html.th-doux .tree-item, html.th-doux .ni, html.th-doux .sw span { transition: none !important; }
+  html.th-doux #nav-ind, html.th-doux #nav-ind::before, html.th-doux .btn, html.th-doux .card, html.th-doux .tree-item, html.th-doux .ni { transition: none !important; }
   html.th-doux .fx-in, html.th-doux .modal, html.th-doux #search-results, html.th-doux .ctx-menu, html.th-doux .add-menu,
   html.th-doux #mainnav a.active .ni, html.th-doux.m-col [data-tip]:hover::after { animation: none !important; }
   html.th-doux .btn:active { transform: none; }
@@ -299,3 +267,6 @@ html.th-doux.nuit .proj-alert.lock { background: rgba(255, 170, 40, .14); color:
 html.th-doux .modal, html.th-doux #search-results, html.th-doux .ctx-menu, html.th-doux .add-menu, html.th-doux .slash-menu, html.th-doux .ac-list,
 html.th-doux .colpop, html.th-doux .pathbox, html.th-doux .hl-bar, html.th-doux .login-box { border: 1px solid var(--edge); box-shadow: var(--shadow-lg); }
 html.th-doux .shot-panel, html.th-doux a.card:hover { box-shadow: var(--up); }
+html.th-doux.nuit .te-stage, html.th-doux.nuit .te-bar { background: #1f2024; }
+html.th-doux.nuit .te-bar, html.th-doux.nuit .te-cap, html.th-doux.nuit .te-sec summary, html.th-doux.nuit .te-sec h3, html.th-doux.nuit .te-sec h4 { color: var(--ink); }
+html.th-doux.nuit .te-panel label, html.th-doux.nuit .te-hint, html.th-doux.nuit .te-zoom { color: var(--muted); }

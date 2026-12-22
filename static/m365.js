@@ -16,12 +16,12 @@ function statusText(s) {
   return `✅ À jour à ${at}${done.length ? ` : ${done.join(", ")}` : ""}`;
 }
 
-export async function m365Dialog() {
+export async function m365Dialog(back) {
   const s = await api("/api/m365");
   const ready = s.client_id && s.tenant;
   const linked = s.spaces.filter((x) => x.linked), free = s.spaces.filter((x) => !x.linked && x.projet);
   const m = modal({
-    title: "Liaison Microsoft 365", wide: true,
+    title: "Liaison Microsoft 365", wide: true, back,
     body: `<p style="margin-top:0">Relie un espace projet à son dossier Teams <b>sans passer par OneDrive</b> sur ce poste. Si vos équipes Teams sont déjà synchronisées par OneDrive, vous n'en avez pas besoin.</p>
       <details class="sp-box" ${ready ? "" : "open"}><summary>1. Application Microsoft ${ready ? "✅" : ""}</summary>
         <p>Le service informatique doit inscrire SilverDoc dans Microsoft Entra : application <b>cliente publique</b> (flux d'appareil autorisé), autorisation déléguée <span class="mono">Files.ReadWrite.All</span>. Il vous donne alors ces deux identifiants.</p>
@@ -33,7 +33,7 @@ export async function m365Dialog() {
         <ul class="acc-help"><li>Synchronisation toutes les deux minutes, tant que SilverDoc est ouvert.</li><li>SilverDoc ne supprime jamais rien dans Teams : un fichier supprimé seulement ici revient.</li><li>Un fichier modifié des deux côtés est gardé en double.</li></ul>` : ""}`,
     footer: `<span class="grow"></span><button class="btn" data-close>Fermer</button>`,
   });
-  const again = () => { m.close(); m365Dialog(); };
+  const again = () => { m.close(); m365Dialog(back); };
   /** Le bouton est bloqué pendant l'opération, qui peut durer pour un gros dossier. */
   const busy = (b, label, run) => { b.onclick = async () => { const t = b.textContent; b.disabled = true; b.textContent = label; try { await run(); } catch (e) { toast(e.message, true); } b.disabled = false; b.textContent = t; }; };
   $("[data-close]", m.el).onclick = m.close;

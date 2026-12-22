@@ -31,13 +31,14 @@ export async function route() {
     if (kept) toast("Modifications gardées en brouillon : vous les retrouverez sur la page");
     else if (!confirm("Vos modifications n'ont pas pu être gardées. Quitter quand même ?")) {
       if (nav.going) { nav.stack.push(nav.going); nav.going = null; }
+      nav.from = null;
       history.replaceState(null, "", lastHash); return;
     }
   }
   const n = ++state.routeNo;
   if (state.editor) { state.editor.cleanup(); state.editor = null; }
   lastHash = location.hash;
-  state.cleanup && state.cleanup(); state.cleanup = null;
+  state.cleanup && state.cleanup(); state.cleanup = null; state.goInner = null;
   $("#hl-bar")?.remove(); if (!/^#\/page\/\d+$/.test(location.hash)) state.hl = null;
   const [path, qs] = location.hash.replace(/^#/, "").split("?");
   const params = new URLSearchParams(qs || "");
