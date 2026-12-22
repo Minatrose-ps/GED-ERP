@@ -267,3 +267,28 @@ html.fx-vt::view-transition-old(root), html.fx-vt::view-transition-new(root) { a
   html.th-doux #mainnav a.active .ni, html.th-doux.m-col [data-tip]:hover::after { animation: none !important; }
   html.th-doux .btn:active { transform: none; }
 }
+
+/* ---------- Tableau de pilotage, fiches de fichiers et éditeur : surfaces du thème, de jour comme de nuit ---------- */
+html.th-doux .kpi, html.th-doux .proj-stats, html.th-doux .file-card, html.th-doux .model-grid .model, html.th-doux .dest-list .dest, html.th-doux .libs .lib { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); color: var(--ink); }
+html.th-doux .model-grid .model.on { box-shadow: 0 0 0 2px var(--accent); }
+html.th-doux button.kpi:hover, html.th-doux .proj-stats button.stat:hover { background: var(--sf-2); }
+html.th-doux .proj-table { border-collapse: separate; border-spacing: 0; background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .proj-table th, html.th-doux .proj-table tr.doc-row:hover td, html.th-doux .file-text pre { background: var(--sf-2); }
+html.th-doux .proj-table tr.grp td, html.th-doux .proj-table .st-sel { background-color: var(--sf); }
+html.th-doux .proj-table td { border-bottom-color: var(--line); }
+html.th-doux .proj-table tr:last-child td { border-bottom: 0; }
+html.th-doux .st-bar { background: var(--line-2); }
+html.th-doux .ed-ident, html.th-doux .ed-deps-wrap .ed-section { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .ed-ident .ed-title { background: var(--sf); border-color: transparent; box-shadow: var(--in); }
+html.th-doux .sec-head { background: var(--sf-2); border-bottom-color: var(--line); }
+html.th-doux .sec-title:hover, html.th-doux .sec-title:focus { background: var(--sf); }
+html.th-doux.nuit .kpi b, html.th-doux.nuit .proj-stats .stat b, html.th-doux.nuit .proj-group h3 { color: var(--ink); }
+html.th-doux.nuit .proj-where, html.th-doux.nuit .proj .proj-root, html.th-doux.nuit .proj-alert .mono, html.th-doux.nuit .st-brouillon { color: var(--ink-2); }
+html.th-doux.nuit .kpi.warn b, html.th-doux.nuit .proj-stats .stat.warn b { color: #ff9d66; }
+html.th-doux.nuit .kpi.st-enrelecture b, html.th-doux.nuit .st-enrelecture, html.th-doux.nuit .file-card .lock { color: #f5c451; }
+html.th-doux.nuit .kpi.st-valide b, html.th-doux.nuit .st-valide { color: #5fd48a; }
+html.th-doux.nuit .kpi.info b, html.th-doux.nuit .kpi.st-diffuse b, html.th-doux.nuit .st-diffuse { color: #8db4ff; }
+html.th-doux.nuit .proj-where.bad, html.th-doux.nuit .proj .proj-root.bad, html.th-doux.nuit .file-card.bad, html.th-doux.nuit .file-card .bad { color: #ff8a80; }
+html.th-doux.nuit .proj-alert { background: rgba(80, 140, 255, .14); color: #b9d0ff; }
+html.th-doux.nuit .proj-alert.bad { background: rgba(255, 80, 70, .14); color: #ff9d95; }
+html.th-doux.nuit .proj-alert.lock { background: rgba(255, 170, 40, .14); color: #f5c451; }
