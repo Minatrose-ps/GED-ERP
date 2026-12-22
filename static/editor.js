@@ -262,6 +262,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
   }
 
   function tableEditor(b) {
+    if (!b.rows?.length) b.rows = [["", ""], ["", ""]];
     const wrap = h(`<div><div class="tbl-edit"></div><div class="row" style="margin-top:6px;flex-wrap:wrap">
       <button class="btn sm" data-ar>+ Ligne</button><button class="btn sm" data-ac>+ Colonne</button>
       <button class="btn sm" data-dr>− Ligne</button><button class="btn sm" data-dc>− Colonne</button>
@@ -287,6 +288,7 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     return wrap;
   }
 
+  const pending = new Set(); // images de schémas en cours de rendu
   async function setImage(b, file) {
     try {
       const r = await uploadImage(file);
@@ -303,7 +305,11 @@ export function openEditor(root, original, { onSaved, onCancel }) {
     const open = () => openDiagramEditor(b.data, async (res) => {
       if (!res) return;
       b.data = res; touch(); show();
-      try { b.image_id = await diagramPng(res); } catch (e) { console.warn("Rendu PNG du schéma impossible", e); b.image_id = null; }
+      // L'image sert aux exports : l'enregistrement l'attend, et seul le dernier dessin compte
+      b.image_id = null;
+      const job = diagramPng(res).catch((e) => { console.warn("Rendu PNG du schéma impossible", e); return null; })
+        .then((id) => { if (b.data === res) b.image_id = id; }).finally(() => pending.delete(job));
+      pending.add(job);
     });
     prev.onclick = open; $("[data-open]", wrap).onclick = open;
     show();
@@ -578,14 +584,19 @@ export function openEditor(root, original, { onSaved, onCancel }) {
   };
 
   // ---------- Enregistrement ----------
+  let saving = false;
   const save = async () => {
+    if (saving) return;
     if (!page.title.trim()) { toast("Le titre est obligatoire", true); $t.focus(); return; }
     blocks.forEach((b) => { if (b.type === "screenshot") (b.zones || []).forEach((z, i) => (z.n = i + 1)); });
+    saving = true;
     try {
+      while (pending.size) await Promise.all(pending);
       await api(`/api/pages/${page.id}`, { method: "PUT", json: { title: page.title, kind: page.kind, code: page.code, summary: page.summary, module: page.module || "", content: page.content } });
       dirty = false; toast("Page enregistrée");
       cleanup(); onSaved && onSaved();
     } catch (e) { toast(e.message, true); }
+    saving = false;
   };
   const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } };
   document.addEventListener("keydown", onKey);

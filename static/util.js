@@ -9,7 +9,9 @@ export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1",
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 /** Forme de recherche : minuscules sans accents, même longueur que le texte d'origine (« Désignation » → « designation »). */
-export const fold = (s) => Array.from(String(s ?? ""), (c) => { const d = c.normalize("NFD")[0].toLowerCase(); return d === "œ" ? "o" : d === "æ" ? "a" : d === "’" ? "'" : d.length === 1 ? d : c; }).join("");
+export const fold = (s) => { const t = String(s ?? ""); return ASCII.test(t) ? t.toLowerCase() : Array.from(t, foldChar).join(""); };
+const ASCII = /^[\x00-\x7f]*$/;
+const foldChar = (c) => { const d = c.normalize("NFD")[0].toLowerCase(); return d === "œ" ? "o" : d === "æ" ? "a" : d === "’" ? "'" : d.length === 1 ? d : c; };
 
 /** Encadre chaque occurrence de `q` (sans tenir compte des accents ni des majuscules) dans `root`. Renvoie les marques posées. */
 export function highlightText(root, q) {
@@ -53,7 +55,7 @@ export async function api(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.headers || {}) } };
   if (currentUser()) o.headers["X-SilverDoc-User"] = encodeURIComponent(currentUser());
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
-  const r = await fetch(path, o);
+  const r = await fetch(path, o).catch(() => { throw new Error("SilverDoc ne répond plus : relancez l'application."); });
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) throw new Error((data && data.error) || `Erreur ${r.status}`);
@@ -192,7 +194,7 @@ export function confirmBox(msg, okLabel = "Confirmer") {
 // ---------- Autocomplétion (pages typées, tables, colonnes) ----------
 /** Branche une liste de suggestions sur un champ texte. `fetcher(q)` → [{label, value, kind}] */
 export function autocomplete(input, fetcher, onPick) {
-  let list = null, items = [], sel = 0, timer = null;
+  let list = null, items = [], sel = 0, timer = null, asked = 0;
   const close = () => { list && list.remove(); list = null; };
   const render = () => {
     close();
@@ -210,7 +212,12 @@ export function autocomplete(input, fetcher, onPick) {
   const pick = (i) => { const it = items[i]; close(); if (it) onPick(it); };
   input.addEventListener("input", () => {
     clearTimeout(timer);
-    timer = setTimeout(async () => { items = await fetcher(input.value).catch(() => []); sel = 0; render(); }, 150);
+    timer = setTimeout(async () => {
+      const n = ++asked, found = await fetcher(input.value).catch(() => []);
+      // Réponse arrivée après une frappe plus récente, ou après la sortie du champ : ignorée
+      if (n !== asked || document.activeElement !== input) return;
+      items = found; sel = 0; render();
+    }, 150);
   });
   input.addEventListener("keydown", (e) => {
     if (!list) return;

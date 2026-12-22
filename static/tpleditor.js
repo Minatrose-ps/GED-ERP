@@ -13,8 +13,8 @@ const COLORS = [["rouge", "Titres (rouge)"], ["navy", "Texte foncé (bleu marine
 const TEXTS = [["org1", "Société (couverture)"], ["org2", "Service (couverture, en gras)"], ["property", "Mention de propriété"], ["processus", "Libellé « Processus »"], ["historique", "Titre du chapitre 1"], ["sommaire", "Titre du chapitre 2"],
   ["l_author", "Couverture : dernier auteur"], ["l_valid", "Couverture : validé par"], ["l_created", "Couverture : date de création"], ["l_updated", "Couverture : date de mise à jour"], ["l_version", "Couverture : version"], ["l_class", "Couverture : classification"]];
 
-export async function renderTemplateEditor(main) {
-  let { template: t, urls, default: def } = await api("/api/settings/template");
+export async function renderTemplateEditor(main, current = (p) => p) {
+  let { template: t, urls, default: def } = await current(api("/api/settings/template"));
   t = structuredClone(t);
   let dirty = false, sel = "c_title";
   const d = sampleDoc();

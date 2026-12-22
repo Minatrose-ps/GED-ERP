@@ -8,7 +8,7 @@ import { renderSchema, renderDbList, renderDbImport } from "./schema.js";
 import { renderTemplateEditor } from "./tpleditor.js";
 
 const main = $("#main");
-const state = { spaces: [], space: null, tree: [], pageId: null, editor: null, cleanup: null, collapsed: new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")) };
+const state = { spaces: [], space: null, tree: [], byId: new Map(), kids: new Map(), pageId: null, ready: Promise.resolve(), editor: null, editorHash: "", cleanup: null, collapsed: new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")) };
 
 // ---------- Espaces et arborescence ----------
 async function loadSpaces() {
@@ -19,9 +19,20 @@ async function loadSpaces() {
   if (state.space) $("#space-select").value = state.space;
 }
 async function loadTree() {
-  state.tree = state.space ? await api(`/api/spaces/${state.space}/tree`) : [];
+  const space = state.space;
+  const tree = space ? await api(`/api/spaces/${space}/tree`) : [];
+  if (space !== state.space) return; // l'espace a changé entre-temps : un autre chargement est en cours
+  state.tree = tree;
+  state.byId = new Map(); state.kids = new Map(); counts.clear();
+  for (const p of tree) {
+    state.byId.set(p.id, p);
+    const k = p.parent_id ?? 0, list = state.kids.get(k);
+    if (list) list.push(p); else state.kids.set(k, [p]);
+  }
   renderTree();
 }
+const kidsOf = (id) => state.kids.get(id) || [];
+const saveCollapsed = () => localStorage.setItem("collapsed", JSON.stringify([...state.collapsed]));
 // ---------- Thème de l'application (propre à chaque poste) ----------
 // « verre » : thème d'origine (barre du haut + arborescence). « doux » : blanc cassé en relief,
 // un seul menu latéral (navigation, recherche, espaces, réglages), repliable, avec mode nuit.
@@ -79,35 +90,39 @@ function applyMenuPrefs() {
 })();
 applyMenuPrefs();
 
+/** Menu des pages : construit en une seule fois ; les clics et glissers sont suivis sur le menu entier (voir plus bas). */
 function renderTree() {
-  const mp = menuPrefs();
-  const filter = fold($("#tree-filter").value.trim());
-  const byParent = {};
-  state.tree.forEach((p) => (byParent[p.parent_id ?? 0] ||= []).push(p));
-  const matches = (p) => !filter || fold(p.title).includes(filter) || fold(p.code).includes(filter) || (byParent[p.id] || []).some(matches);
-  const build = (parent) => {
-    const frag = document.createDocumentFragment();
-    for (const p of (byParent[parent] || []).filter(matches)) {
-      const kids = byParent[p.id] || [];
-      const open = filter || !state.collapsed.has(p.id);
-      if (p.kind === "dossier") { frag.appendChild(folderItem(p, kids, open)); if (kids.length && open) { const c = h(`<div class="tree-children"></div>`); c.appendChild(build(p.id)); frag.appendChild(c); } continue; }
-      const it = h(`<div class="tree-item ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="${esc(KINDS[p.kind] || "")}${p.code ? " " + esc(p.code) : ""}">
-        <span class="tw">${kids.length ? (open ? "▼" : "▶") : ""}</span>${p.kind === "fichier" ? `<span class="wbadge ${fileExt(p) }">${esc(fileExt(p).toUpperCase().slice(0, 1) || "F")}</span>` : `<span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>`}
-        <span class="t ${p.code && mp.code === "below" ? "two" : ""}"><span class="tt">${esc(p.title)}</span>${p.code && mp.code === "below" ? `<small class="code mono">${esc(p.code)}</small>` : ""}</span>${p.code && mp.code === "side" ? `<small class="code mono">${esc(p.code)}</small>` : ""}
-        <button class="btn sm ghost add" title="Ajouter une sous-page">+</button></div>`);
-      $(".tw", it).onclick = (e) => { e.stopPropagation(); state.collapsed.has(p.id) ? state.collapsed.delete(p.id) : state.collapsed.add(p.id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
-      $(".add", it).onclick = (e) => { e.stopPropagation(); newPageDialog({ parent_id: p.id }); };
-      it.onclick = () => (location.hash = `#/page/${p.id}`);
-      dragAndDrop(it, p);
-      frag.appendChild(it);
-      if (kids.length && open) { const c = h(`<div class="tree-children"></div>`); c.appendChild(build(p.id)); frag.appendChild(c); }
-    }
-    return frag;
-  };
-  const tree = $("#tree");
-  tree.innerHTML = "";
-  tree.appendChild(build(0));
-  if (!state.tree.length) tree.innerHTML = `<p class="empty-hint" style="padding:10px">Aucune page. Créez-en une avec « + Page » ou importez un fichier Copilot.</p>`;
+  const mp = menuPrefs(), filter = fold($("#tree-filter").value.trim());
+  // Avec un filtre : les pages trouvées et leurs parents
+  const shown = filter ? new Set() : null;
+  if (filter) for (const p of state.tree) {
+    if (!fold(p.title).includes(filter) && !fold(p.code).includes(filter)) continue;
+    for (let x = p; x && !shown.has(x.id); x = state.byId.get(x.parent_id)) shown.add(x.id);
+  }
+  $("#tree").innerHTML = state.tree.length ? kidsOf(0).map((p) => branchHtml(p, mp, shown)).join("") : `<p class="empty-hint" style="padding:10px">Aucune page. Créez-en une avec « + Page » ou importez un fichier Copilot.</p>`;
+}
+/** Une ligne du menu et, si elle est dépliée, tout ce qu'elle contient. `shown` : pages retenues par le filtre. */
+function branchHtml(p, mp, shown = null) {
+  if (shown && !shown.has(p.id)) return "";
+  const kids = kidsOf(p.id), open = !!shown || !state.collapsed.has(p.id);
+  return (p.kind === "dossier" ? folderHtml(p, kids.length, open) : pageItemHtml(p, kids.length, open, mp))
+    + (kids.length && open ? `<div class="tree-children">${kids.map((k) => branchHtml(k, mp, shown)).join("")}</div>` : "");
+}
+function pageItemHtml(p, kids, open, mp) {
+  const code = p.code ? `<small class="code mono">${esc(p.code)}</small>` : "", below = code && mp.code === "below", ext = p.kind === "fichier" ? fileExt(p) : "";
+  return `<div class="tree-item ${p.id === state.pageId ? "active" : ""}" draggable="true" data-id="${p.id}" title="${esc(KINDS[p.kind] || "")}${p.code ? " " + esc(p.code) : ""}">
+        <span class="tw">${kids ? (open ? "▼" : "▶") : ""}</span>${ext ? `<span class="wbadge ${esc(ext)}">${esc(ext.toUpperCase().slice(0, 1) || "F")}</span>` : `<span class="kdot" style="background:${KIND_COLORS[p.kind] || "#94a3b8"}"></span>`}
+        <span class="t ${below ? "two" : ""}"><span class="tt">${esc(p.title)}</span>${below ? code : ""}</span>${mp.code === "side" ? code : ""}
+        <button class="btn sm ghost add" title="Ajouter une sous-page">+</button></div>`;
+}
+/** Page ouverte : ses parents sont dépliés et elle est surlignée, sans reconstruire le menu quand c'est inutile. */
+function markPage(id) {
+  state.pageId = id;
+  let unfolded = false;
+  for (let x = state.byId.get(state.byId.get(id)?.parent_id); x; x = state.byId.get(x.parent_id)) if (state.collapsed.delete(x.id)) unfolded = true;
+  if (unfolded) { saveCollapsed(); return renderTree(); }
+  $$(".tree-item.active", $("#tree")).forEach((el) => el.classList.remove("active"));
+  if (id) $(`.tree-item[data-id="${id}"]`, $("#tree"))?.classList.add("active");
 }
 
 /** Extension du fichier d'une page « fichier » (docx, xlsx, pdf…), d'après l'arbre. */
@@ -117,7 +132,11 @@ const isProjectOnDisk = (id = state.space) => !!spaceOf(id)?.meta?.root;
 const showDisk = (r) => { if (r && r.disk) toast(r.disk, true); return r; };
 
 // ---------- Dossiers de rangement (libellés du menu, pas des pages) ----------
-const countIn = (id) => state.tree.filter((x) => x.parent_id === id).reduce((n, x) => n + (x.kind === "dossier" ? countIn(x.id) : 1 + countIn(x.id)), 0);
+const counts = new Map(); // nombre de pages par dossier, remis à zéro à chaque chargement de l'arbre
+const countIn = (id) => {
+  if (!counts.has(id)) counts.set(id, kidsOf(id).reduce((n, x) => n + countIn(x.id) + (x.kind === "dossier" ? 0 : 1), 0));
+  return counts.get(id);
+};
 /** Processus projet : clé, libellé, couleur (cartographie Hutchinson). */
 const PROCS = [["lancement", "Lancement", "#f6610e"], ["suivi", "Suivi", "#faba00"], ["execution", "Exécution", "#00863d"], ["surveillance", "Surveillance", "#2980b9"]];
 const FOLDER_COLORS = ["#1e3a8a", "#2563eb", "#0891b2", "#0f766e", "#15803d", "#65a30d", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#7c3aed", "#475569"];
@@ -196,7 +215,7 @@ function folderDialog({ p = null, parent_id = null } = {}) {
     const pid = +$("[data-p]", m.el).value || null;
     showDisk(await api("/api/pages", { method: "POST", json: { title: t, kind: "dossier", code: "", space_id: state.space, parent_id: pid, content: { blocks: [], meta: { deps: [], tables: [] }, folder: look } } }));
     if (pid) state.collapsed.delete(pid);
-    localStorage.setItem("collapsed", JSON.stringify([...state.collapsed]));
+    saveCollapsed();
     m.close(); await loadTree(); toast(`Dossier « ${t} » créé : glissez-y vos pages`);
   };
   $("[data-ok]", m.el).onclick = ok;
@@ -205,22 +224,38 @@ function folderDialog({ p = null, parent_id = null } = {}) {
 }
 const customizeFolder = (p) => folderDialog({ p });
 const newFolderDialog = (parent_id = null) => folderDialog({ parent_id });
-const toggleFolder = (id) => { state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id); localStorage.setItem("collapsed", JSON.stringify([...state.collapsed])); renderTree(); };
-function folderItem(p, kids, open) {
+const toggleFolder = (id) => {
+  state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id);
+  saveCollapsed();
+  // Seule cette branche du menu est refaite
+  const el = $(`.tree-item[data-id="${id}"]`, $("#tree"));
+  if (!el || $("#tree-filter").value.trim()) return renderTree();
+  if (el.nextElementSibling?.classList.contains("tree-children")) el.nextElementSibling.remove();
+  el.outerHTML = branchHtml(state.byId.get(id), menuPrefs());
+};
+function folderHtml(p, kids, open) {
   const n = countIn(p.id);
-  const it = h(`<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" style="--fc:${folderColor(p)}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
-    <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${folderIcon(p, open && kids.length)}</span>
+  return `<div class="tree-item folder ${p.id === state.pageId ? "active" : ""}" style="--fc:${folderColor(p)}" draggable="true" data-id="${p.id}" title="Dossier « ${esc(p.title)} » : clic pour ouvrir/fermer, double-clic pour renommer">
+    <span class="tw">${open ? "▼" : "▶"}</span><span class="fico">${folderIcon(p, open && kids)}</span>
     <span class="t"><span class="tt">${esc(p.title)}</span></span>${n ? `<small class="cnt">${n}</small>` : ""}
-    <button class="btn sm ghost addf" title="Nouveau sous-dossier ici">📁+</button><button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`);
-  it.onclick = () => toggleFolder(p.id);
-  it.ondblclick = (e) => { e.preventDefault(); renameFolder(p); };
-  $(".add", it).onclick = (e) => { e.stopPropagation(); newPageDialog({ parent_id: p.id }); };
-  $(".addf", it).onclick = (e) => { e.stopPropagation(); newFolderDialog(p.id); };
-  $(".more", it).onclick = (e) => { e.stopPropagation(); folderMenu(p, e.currentTarget); };
-  it.oncontextmenu = (e) => { e.preventDefault(); folderMenu(p, it, e); };
-  dragAndDrop(it, p);
-  return it;
+    <button class="btn sm ghost addf" title="Nouveau sous-dossier ici">📁+</button><button class="btn sm ghost add" title="Ajouter une page dans ce dossier">+</button><button class="btn sm ghost more" title="Actions du dossier">⋯</button></div>`;
 }
+// Clics du menu : une seule écoute pour toutes les lignes
+(function treeClicks() {
+  const tree = $("#tree");
+  const at = (e) => { const el = e.target.closest(".tree-item[data-id]"); return el ? { el, p: state.byId.get(+el.dataset.id) } : {}; };
+  tree.addEventListener("click", (e) => {
+    const { p } = at(e); if (!p) return;
+    const b = e.target.closest("button"), folder = p.kind === "dossier";
+    if (b?.classList.contains("add")) return newPageDialog({ parent_id: p.id });
+    if (b?.classList.contains("addf")) return newFolderDialog(p.id);
+    if (b?.classList.contains("more")) return folderMenu(p, b);
+    if (folder || (e.target.closest(".tw") && kidsOf(p.id).length)) return toggleFolder(p.id);
+    location.hash = `#/page/${p.id}`;
+  });
+  tree.addEventListener("dblclick", (e) => { const { p } = at(e); if (p?.kind === "dossier" && !e.target.closest("button")) { e.preventDefault(); renameFolder(p); } });
+  tree.addEventListener("contextmenu", (e) => { const { el, p } = at(e); if (p?.kind === "dossier") { e.preventDefault(); folderMenu(p, el, e); } });
+})();
 /** Petit menu d'actions « ⋯ » : items = [{ label, run, danger }] ou "-" pour un séparateur. */
 function popMenu(anchor, items, ev) {
   document.querySelector(".ctx-menu")?.remove();
@@ -329,28 +364,42 @@ let dragId = null;
   document.addEventListener("dragend", () => { speed = 0; dragId = null; });
   document.addEventListener("drop", () => { speed = 0; });
 })();
-function dragAndDrop(el, p) {
-  el.addEventListener("dragstart", (e) => { dragId = p.id; e.dataTransfer.effectAllowed = "move"; });
-  el.addEventListener("dragover", (e) => {
-    if (!dragId || dragId === p.id) return;
+(function treeDrag() {
+  const tree = $("#tree"), MARKS = ["drop-before", "drop-after", "drop-inside"];
+  let over = null, mode = "";
+  const mark = (el, m) => {
+    if (el === over && m === mode) return;
+    over?.classList.remove(...MARKS);
+    over = el; mode = m;
+    el?.classList.add(`drop-${m}`);
+  };
+  const target = (e) => { const el = e.target.closest(".tree-item[data-id]"), p = el && state.byId.get(+el.dataset.id); return dragId && p && p.id !== dragId ? { el, p } : null; };
+  tree.addEventListener("dragstart", (e) => { const el = e.target.closest?.(".tree-item[data-id]"); if (el) { dragId = +el.dataset.id; e.dataTransfer.effectAllowed = "move"; } });
+  tree.addEventListener("dragover", (e) => {
+    const t = target(e); if (!t) return mark(null, "");
     e.preventDefault();
-    const r = el.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
-    el.classList.remove("drop-before", "drop-after", "drop-inside");
-    el.classList.add(y < 0.28 ? "drop-before" : y > 0.72 ? "drop-after" : "drop-inside");
+    const r = t.el.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
+    mark(t.el, y < 0.28 ? "before" : y > 0.72 ? "after" : "inside");
   });
-  el.addEventListener("dragleave", () => el.classList.remove("drop-before", "drop-after", "drop-inside"));
-  el.addEventListener("drop", async (e) => {
+  tree.addEventListener("dragleave", (e) => { if (!tree.contains(e.relatedTarget)) mark(null, ""); });
+  document.addEventListener("dragend", () => mark(null, ""));
+  tree.addEventListener("drop", async (e) => {
+    const t = target(e), m = mode || "inside", moved = dragId;
+    mark(null, ""); dragId = null;
+    if (!t) return;
     e.preventDefault();
-    const mode = el.classList.contains("drop-before") ? "before" : el.classList.contains("drop-after") ? "after" : "inside";
-    el.classList.remove("drop-before", "drop-after", "drop-inside");
-    const siblings = state.tree.filter((x) => (x.parent_id ?? null) === (p.parent_id ?? null) && x.id !== dragId);
-    const body = mode === "inside" ? { space_id: state.space, parent_id: p.id, position: 9999 }
-      : { space_id: state.space, parent_id: p.parent_id ?? null, position: siblings.findIndex((x) => x.id === p.id) + (mode === "after" ? 1 : 0) };
-    try { showDisk(await api(`/api/pages/${dragId}/move`, { method: "POST", json: body })); if (mode === "inside") state.collapsed.delete(p.id); await loadTree(); }
+    const p = t.p, siblings = kidsOf(p.parent_id ?? 0).filter((x) => x.id !== moved);
+    const body = m === "inside" ? { space_id: state.space, parent_id: p.id, position: 9999 }
+      : { space_id: state.space, parent_id: p.parent_id ?? null, position: siblings.findIndex((x) => x.id === p.id) + (m === "after" ? 1 : 0) };
+    try { showDisk(await api(`/api/pages/${moved}/move`, { method: "POST", json: body })); if (m === "inside" && state.collapsed.delete(p.id)) saveCollapsed(); await loadTree(); }
     catch (err) { toast(err.message, true); }
-    dragId = null;
   });
-}
+})();
+// Un fichier lâché à côté d'une zone prévue ne doit pas remplacer l'application par ce fichier
+for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => {
+  if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+  e.preventDefault(); if (ev === "dragover") e.dataTransfer.dropEffect = "none";
+});
 
 $("#space-select").onchange = async (e) => { state.space = +e.target.value; localStorage.setItem("space", state.space); await loadTree(); location.hash = `#/space/${state.space}`; };
 $("#tree-filter").oninput = renderTree;
@@ -533,13 +582,15 @@ document.addEventListener("click", (e) => {
 
 // ---------- Recherche ----------
 const search = $("#search"), results = $("#search-results");
-let sTimer = null, sSel = 0;
+let sTimer = null, sSel = 0, sAsked = 0;
 search.oninput = () => {
   clearTimeout(sTimer);
   sTimer = setTimeout(async () => {
     const q = search.value.trim();
+    const n = ++sAsked;
     if (q.length < 2) return results.classList.add("hidden");
     const rows = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    if (n !== sAsked || document.activeElement !== search) return; // une frappe plus récente a pris le relais
     sSel = 0;
     results.innerHTML = rows.length ? rows.map((r, i) => r.type === "page"
       ? `<a href="#/page/${r.id}" class="${i === 0 ? "sel" : ""}"><span class="kind k-${esc(r.kind)}">${esc(SHORT[r.kind] || r.kind)}</span> <b>${esc(r.title)}</b> ${r.code ? `<span class="mono" style="color:var(--muted)">${esc(r.code)}</span>` : ""}<small>${esc(r.space || "")} · ${esc(r.snippet)}</small></a>`
@@ -594,7 +645,7 @@ function setNav(name) { $$("#mainnav a").forEach((a) => a.classList.toggle("acti
 function showSidebar(on, canvas = false) { $("#sidebar").classList.toggle("hidden", !on); main.classList.toggle("full", canvas); }
 
 // ---------- Navigation : retour à l'écran précédent, fil d'Ariane ----------
-const nav = { stack: [], going: false, label: "" };
+const nav = { stack: [], going: null, label: "" }; // going : écran quitté par le bouton Retour
 /** Nom lisible de l'écran courant, utilisé par le bouton Retour. */
 function setLabel(l) { nav.label = l; const top = nav.stack[nav.stack.length - 1]; if (top) top.label = l; }
 function pushNav() {
@@ -602,7 +653,7 @@ function pushNav() {
   // En sortant de l'édition vers la page, l'écran d'édition ne compte pas comme « précédent »
   const top = nav.stack[nav.stack.length - 1];
   if (top && top.hash.endsWith("/edit") && top.hash.slice(0, -5) === hash) nav.stack.pop();
-  if (nav.going) { nav.going = false; } else if (nav.stack[nav.stack.length - 1]?.hash !== hash) { nav.stack.push({ hash, label: "" }); if (nav.stack.length > 50) nav.stack.shift(); }
+  if (nav.going) { nav.going = null; } else if (nav.stack[nav.stack.length - 1]?.hash !== hash) { nav.stack.push({ hash, label: "" }); if (nav.stack.length > 50) nav.stack.shift(); }
   docLink();
 }
 /** « Documentation » ramène à la dernière page de doc vue (jamais un template, jamais une page supprimée). */
@@ -618,7 +669,7 @@ function renderBack() {
 }
 $("#back").onclick = () => {
   if (nav.stack.length < 2) return;
-  nav.stack.pop(); nav.going = true;
+  nav.going = nav.stack.pop();
   location.hash = nav.stack[nav.stack.length - 1].hash;
 };
 /** Fil d'Ariane : espace › parents › page courante (tous cliquables sauf le dernier). */
@@ -845,7 +896,9 @@ async function viewHome() {
 
 async function viewSpace(id) {
   setNav("doc"); showSidebar(true);
-  if (state.space !== id) { state.space = id; localStorage.setItem("space", id); $("#space-select").value = id; await loadTree(); }
+  if (state.space !== id && spaceOf(id)) { state.space = id; localStorage.setItem("space", id); $("#space-select").value = id; state.ready = loadTree(); }
+  await current(state.ready.catch(loadTree));
+  markPage(null);
   const sp = state.spaces.find((s) => s.id === id);
   if (!sp) return viewHome();
   docLink(`#/space/${id}`);
@@ -876,11 +929,8 @@ async function viewProject(sp) {
     $$("[data-x]", body).forEach((b) => (b.onclick = () => exportDoc("space", sp.id, b.dataset.x)));
     return;
   }
-  const here = location.hash;
-  const v = await api(`/api/spaces/${sp.id}/files`);
-  if (location.hash !== here) return;
-  await loadTree();
-  if (location.hash !== here) return;
+  const v = await current(api(`/api/spaces/${sp.id}/files`));
+  await current(loadTree());
   const docs = v.docs || [];
   const n = (f) => docs.filter(f).length;
   const filt = JSON.parse(sessionStorage.getItem(`projFilter${sp.id}`) || "{}");
@@ -1104,15 +1154,15 @@ function newVersionDialog(page, d) {
 
 async function viewPage(id) {
   setNav("doc"); showSidebar(true);
-  const page = await api(`/api/pages/${id}`).catch(() => null);
+  const page = await current(api(`/api/pages/${id}`).catch((e) => { if (/introuvable/i.test(e.message)) return null; throw e; }));
   if (!page) { if (localStorage.getItem("lastDoc") === `#/page/${id}`) docLink(""); main.innerHTML = `<div class="wrap"><h2>Page introuvable</h2></div>`; return; }
   if (page.is_template) { setNav("templates"); if (localStorage.getItem("lastDoc") === `#/page/${id}`) docLink(""); } else docLink(`#/page/${id}`);
   setLabel(page.title);
-  if (page.space_id && page.space_id !== state.space) { state.space = page.space_id; localStorage.setItem("space", page.space_id); $("#space-select").value = page.space_id; await loadTree(); }
-  state.pageId = id; renderTree();
-  // Déplie les parents dans l'arbre
-  (page.breadcrumb || []).forEach((c) => state.collapsed.delete(c.id));
+  if (page.space_id && page.space_id !== state.space) { state.space = page.space_id; localStorage.setItem("space", page.space_id); $("#space-select").value = page.space_id; state.ready = loadTree(); }
+  state.pageId = id;
+  state.ready.then(() => state.pageId === id && markPage(id)); // le menu suit, sans retarder la page
   main.scrollTop = 0;
+  if (page.kind === "dossier" || page.kind === "fichier") await current(state.ready.catch(loadTree)); // ces écrans lisent le menu
   if (page.kind === "dossier") return viewFolder(page);
   if (page.kind === "fichier" && !page.is_template) return viewFile(page);
   state.cleanup = renderPage(main, page, { scroller: main });
@@ -1156,11 +1206,12 @@ async function modelStrip(page, host) {
 
 async function viewEdit(id) {
   $("#hl-bar")?.remove(); state.hl = null;
-  const page = await api(`/api/pages/${id}`);
+  const page = await current(api(`/api/pages/${id}`));
   if (page.kind === "dossier" || (page.kind === "fichier" && !page.is_template)) return viewPage(id);
   setNav(page.is_template ? "templates" : "doc"); showSidebar(!page.is_template); setLabel(`${page.title} (édition)`);
-  state.pageId = id; renderTree();
+  await current(state.ready.catch(loadTree)); markPage(id);
   main.scrollTop = 0;
+  state.editorHash = location.hash;
   state.editor = openEditor(main, page, {
     onSaved: async () => { state.editor = null; await loadTree(); location.hash = `#/page/${id}`; },
     onCancel: () => { state.editor = null; location.hash = `#/page/${id}`; },
@@ -1189,7 +1240,7 @@ async function historyDialog(page) {
 
 async function viewTemplates() {
   setNav("templates"); showSidebar(false); setLabel("Templates");
-  const list = await api("/api/templates");
+  const list = await current(api("/api/templates"));
   const card = (t) => `<div class="card"><span class="kind k-${esc(t.kind)}">${esc(KINDS[t.kind] || t.kind)}</span><h3>${esc(t.title)}</h3><p>${esc(t.summary || "")}</p>
       <div class="row"><a class="btn sm" href="#/page/${t.id}">Voir</a><a class="btn sm" href="#/page/${t.id}/edit">Modifier</a></div></div>`;
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>Templates</h1><p style="color:var(--muted)">Les <b>modèles de documents Word</b> servent à créer les documents des projets (compte-rendu, cahier des charges…) ; les <b>templates de pages</b> donnent la structure des pages de la documentation Silver.</p></div>
@@ -1309,11 +1360,22 @@ async function viewImport(kind) {
 }
 
 // ---------- Routeur ----------
-let lastHash = location.hash;
+let lastHash = location.hash, routeNo = 0;
+const LEFT = Symbol("écran quitté");
+/** Attend une réponse pour l'écran en cours ; si l'on a changé d'écran entre-temps, l'affichage s'arrête là. */
+function current(promise) {
+  const n = routeNo;
+  return promise.then((v) => { if (n !== routeNo) throw LEFT; return v; }, (e) => { throw n === routeNo ? e : LEFT; });
+}
 async function route() {
-  if (state.editor?.isDirty() && !location.hash.endsWith("/edit")) {
-    if (!confirm("Des modifications ne sont pas enregistrées. Quitter quand même ?")) { history.replaceState(null, "", lastHash); return; }
+  if (state.editor?.isDirty()) {
+    if (location.hash === state.editorHash) return; // rien à recharger : on garde la saisie en cours
+    if (!confirm("Des modifications ne sont pas enregistrées. Quitter quand même ?")) {
+      if (nav.going) { nav.stack.push(nav.going); nav.going = null; }
+      history.replaceState(null, "", lastHash); return;
+    }
   }
+  const n = ++routeNo;
   if (state.editor) { state.editor.cleanup(); state.editor = null; }
   lastHash = location.hash;
   state.cleanup && state.cleanup(); state.cleanup = null;
@@ -1321,22 +1383,27 @@ async function route() {
   const [path, qs] = location.hash.replace(/^#/, "").split("?");
   const params = new URLSearchParams(qs || "");
   const parts = path.split("/").filter(Boolean);
-  state.pageId = null;
+  if (parts[0] !== "page") state.pageId = null;
   pushNav(); nav.label = "";
   try {
     if (parts[0] === "page" && parts[2] === "edit") await viewEdit(+parts[1]);
     else if (parts[0] === "page") await viewPage(+parts[1]);
     else if (parts[0] === "space") await viewSpace(+parts[1]);
     else if (parts[0] === "templates") await viewTemplates();
-    else if (parts[0] === "modele") { setNav(""); showSidebar(false, true); setLabel("Template d'export"); state.cleanup = await renderTemplateEditor(main); }
+    else if (parts[0] === "modele") { setNav(""); showSidebar(false, true); setLabel("Template d'export"); state.cleanup = await renderTemplateEditor(main, current); }
     else if (parts[0] === "import") await viewImport(parts[1]);
-    else if (parts[0] === "db" && parts[1]) { setNav("db"); showSidebar(false, true); setLabel("Schéma de la base"); state.cleanup = await renderSchema(main, +parts[1], params); }
-    else if (parts[0] === "db") { setNav("db"); showSidebar(false); setLabel("Bases de données"); await renderDbList(main); }
-    else { renderTree(); await viewHome(); }
-  } catch (e) { console.error(e); main.innerHTML = `<div class="wrap"><h2>Erreur</h2><p>${esc(e.message)}</p></div>`; }
-  renderBack();
+    else if (parts[0] === "db" && parts[1]) { setNav("db"); showSidebar(false, true); setLabel("Schéma de la base"); state.cleanup = await renderSchema(main, +parts[1], params, current); }
+    else if (parts[0] === "db") { setNav("db"); showSidebar(false); setLabel("Bases de données"); await renderDbList(main, current); }
+    else { markPage(null); await viewHome(); }
+  } catch (e) {
+    if (e === LEFT || n !== routeNo) return;
+    console.error(e); main.innerHTML = `<div class="wrap"><h2>Erreur</h2><p>${esc(e.message)}</p></div>`;
+  }
+  if (n === routeNo) renderBack();
 }
 window.addEventListener("hashchange", route);
+// Filet de sécurité : une action refusée par le serveur est toujours signalée
+window.addEventListener("unhandledrejection", (e) => { if (e.reason === LEFT) e.preventDefault(); else if (e.reason?.message) toast(e.reason.message, true); });
 window.addEventListener("beforeunload", (e) => { if (state.editor?.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
 // Ancienne version : « Documentation » pouvait pointer sur un template ou une page supprimée
@@ -1346,5 +1413,5 @@ async function checkLastDoc() {
   const p = await api(`/api/pages/${m[1]}`).catch(() => null);
   if (!p || p.is_template) docLink("");
 }
-(async () => { renderUser(); renderBrand(); await loadSpaces(); await loadTree(); await checkLastDoc(); await route(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
+(async () => { renderUser(); renderBrand(); await loadSpaces(); state.ready = loadTree(); await route(); checkLastDoc(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
 void download;
