@@ -1168,3 +1168,8 @@ html.lecture :is(#new-page, #new-folder, #space-menu, #trash-link, #mainnav [dat
 
 /* ---------- Fenêtres : retour à la fenêtre d'où l'on vient ---------- */
 .modal header .m-back { margin-right: 10px; flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+
+/* ---------- Barres de défilement : couleurs du thème, même si Windows ou macOS est en mode sombre ---------- */
+html { color-scheme: light; --sb: rgba(60, 60, 67, .30); scrollbar-color: var(--sb) transparent; }
+* { scrollbar-width: thin; }
+.blk pre, .pathbox pre { scrollbar-color: rgba(226, 232, 240, .35) transparent; }

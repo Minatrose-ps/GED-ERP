@@ -19,12 +19,14 @@ html.th-doux {
   --in: inset 3px 3px 7px var(--lo), inset -3px -3px 7px var(--hi);
   --shadow: var(--up); --shadow-lg: 0 2px 6px rgba(30, 24, 18, .14), 0 22px 54px rgba(30, 24, 18, .30); --edge: rgba(40, 30, 20, .20); --highlight: 0 0 0 transparent;
   --blur: none;
+  --sb: #b3aea8;
 }
 html.th-doux.nuit {
   --sf: #26272b; --hi: #313237; --lo: #17181b; --sf-2: #2c2d32;
   --ink: #ececee; --ink-2: #d2d2d7; --muted: #a6a6ad; --line: rgba(255, 255, 255, .08); --line-2: rgba(255, 255, 255, .15);
   --accent: #e5574e; --accent-soft: rgba(229, 87, 78, .18); --accent-ink: #ff8a80;
   --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 22px 54px rgba(0, 0, 0, .6); --edge: rgba(255, 255, 255, .17);
+  --sb: #55565d;
   color-scheme: dark;
 }
 html.th-doux body { background: var(--sf); color: var(--ink); transition: background .3s, color .3s; }
