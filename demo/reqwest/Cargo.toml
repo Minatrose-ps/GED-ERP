@@ -1,0 +1,10 @@
+[package]
+name = "reqwest"
+version = "0.12.99"
+edition = "2024"
+description = "Remplaçant de reqwest pour la démo : aucune connexion à Internet"
+
+[dependencies]
+http = "1"
+bytes = "1"
+serde = "1"

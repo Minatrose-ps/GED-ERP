@@ -3,7 +3,7 @@ use crate::annotate::annotate;
 use crate::api::{AppError, AppState, R, bad, load_image, not_found, page_row, resolve_page, resolve_table};
 use crate::md::{Line, Seg, classify, inline, plain};
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -12,13 +12,17 @@ use axum::{
 use docx_rs::*;
 use rusqlite::Connection;
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Image, Workbook, Worksheet};
-use serde_json::{Value, json};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/export/page/{id}/{fmt}", get(export_page))
         .route("/api/export/space/{id}/{fmt}", get(export_space))
         .route("/api/export/db/{id}/xlsx", get(export_db))
+        .route("/api/export-target/{scope}/{id}", get(export_target))
+        .route("/api/export-save/{scope}/{id}/{fmt}", axum::routing::post(export_save))
         .route("/api/pages/{id}/shot/{block}", get(annotated_shot))
 }
 
@@ -54,81 +58,51 @@ fn kind_color(k: &str) -> &'static str {
 
 // ---------- Préparation commune ----------
 
-/// Une page prête à exporter, avec son niveau dans l'arborescence.
-struct ExportPage {
-    page: Value,
-    depth: usize,
-}
-
-fn space_pages(c: &Connection, space: i64) -> R<Vec<ExportPage>> {
-    let mut st = c.prepare("SELECT id, parent_id FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title")?;
-    let rows: Vec<(i64, Option<i64>)> = st.query_map([space], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    let mut out = vec![];
-    fn walk(c: &Connection, rows: &[(i64, Option<i64>)], parent: Option<i64>, depth: usize, out: &mut Vec<ExportPage>) -> R<()> {
-        for (id, p) in rows.iter().filter(|(_, p)| *p == parent) {
-            let _ = p;
-            let mut sub = depth + 1;
-            if let Some(page) = page_row(c, *id)? {
-                // Les pages rangées dans un dossier gardent le niveau du dossier (chapitres)
-                if page["kind"] == "dossier" {
-                    sub = depth;
-                }
-                out.push(ExportPage { page, depth });
-            }
-            walk(c, rows, Some(*id), sub, out)?;
+/// Contenu à exporter, dans l'ordre du menu : (niveau, page). Un dossier est un titre de chapitre,
+/// un sous-dossier ou une page une section. Sans `root`, tout l'espace.
+fn pages_under(c: &Connection, space: i64, root: Option<i64>) -> R<Vec<(usize, Value)>> {
+    let mut kids: HashMap<Option<i64>, Vec<i64>> = HashMap::new();
+    let mut st = c.prepare_cached("SELECT id, parent_id FROM pages WHERE space_id=?1 AND is_template=0 ORDER BY position, title")?;
+    for r in st.query_map([space], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))? {
+        let (id, parent) = r?;
+        kids.entry(parent).or_default().push(id);
+    }
+    fn walk(c: &Connection, kids: &mut HashMap<Option<i64>, Vec<i64>>, parent: Option<i64>, depth: usize, out: &mut Vec<(usize, Value)>) -> R<()> {
+        for id in kids.remove(&parent).unwrap_or_default() {
+            if let Some(p) = page_row(c, id)? { out.push((depth, p)); }
+            walk(c, kids, Some(id), depth + 1, out)?;
         }
         Ok(())
     }
-    walk(c, &rows, None, 0, &mut out)?;
-    Ok(out)
-}
-
-/// Un dossier et tout ce qui est rangé dedans (export d'un dossier).
-fn folder_pages(c: &Connection, folder: Value) -> R<Vec<ExportPage>> {
-    let id = folder["id"].as_i64().unwrap_or(0);
-    let space = folder["space_id"].as_i64().unwrap_or(0);
-    let all = space_pages(c, space)?;
-    let start = all.iter().position(|e| e.page["id"].as_i64() == Some(id));
     let mut out = vec![];
-    if let Some(i) = start {
-        let d0 = all[i].depth;
-        out.push(ExportPage { page: folder, depth: 0 });
-        for e in all.into_iter().skip(i + 1).take_while(|e| is_inside(c, e.page["id"].as_i64().unwrap_or(0), id)) {
-            let depth = e.depth - d0;
-            out.push(ExportPage { page: e.page, depth });
-        }
-    }
+    walk(c, &mut kids, root, 1, &mut out)?;
     Ok(out)
 }
 
-fn is_inside(c: &Connection, mut id: i64, folder: i64) -> bool {
-    while let Ok(Some(p)) = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get::<_, Option<i64>>(0)) {
-        if p == folder {
-            return true;
-        }
-        id = p;
-    }
-    false
+/// Pages d'un export : une page seule (niveau 0), un dossier avec son contenu, ou un espace.
+fn export_list(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<(usize, Value)>> {
+    let Some(id) = page else { return pages_under(c, space.unwrap_or(0), None) };
+    let p = page_row(c, id)?.ok_or_else(not_found)?;
+    if p["kind"] == "dossier" { pages_under(c, p["space_id"].as_i64().unwrap_or(0), Some(id)) } else { Ok(vec![(0, p)]) }
 }
 
 /// Liste des dépendances d'une page : (type, code, libellé résolu, usage).
 fn deps_of(c: &Connection, page: &Value) -> Vec<(String, String, String, String)> {
     let mut out = vec![];
     for r in crate::refs::extract(&page["content"]) {
+        if out.iter().any(|(k, t, _, _): &(String, String, String, String)| *k == r.kind && t.eq_ignore_ascii_case(&r.target)) { continue; }
         let label = if r.kind == "table" {
             resolve_table(c, &r.target).map(|t| t["label"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| "(absente du schéma)".into())
         } else {
             resolve_page(c, &r.kind, &r.target).map(|(_, t)| t).unwrap_or_else(|| "(non documentée)".into())
         };
-        if !out.iter().any(|(k, t, _, _): &(String, String, String, String)| *k == r.kind && t.eq_ignore_ascii_case(&r.target)) {
-            out.push((r.kind, r.target, label, r.usage));
-        }
+        out.push((r.kind, r.target, label, r.usage));
     }
     out
 }
 
-fn blocks(page: &Value) -> Vec<Value> {
-    page["content"]["blocks"].as_array().cloned().unwrap_or_default()
+fn blocks(page: &Value) -> &[Value] {
+    page["content"]["blocks"].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// Numéro de la zone liée à un champ (même numéro que sur la capture).
@@ -145,16 +119,22 @@ fn field_number(blocks: &[Value], field: &Value) -> Option<u64> {
 }
 
 fn shot_png(c: &Connection, block: &Value) -> Option<(Vec<u8>, u32, u32)> {
-    let id = block["image_id"].as_i64()?;
-    let (_, data) = load_image(c, id).ok()??;
-    let png = annotate(&data, &block["zones"]).ok()?;
-    let dims = image::load_from_memory(&png).ok().map(|i| (i.width(), i.height()))?;
-    Some((png, dims.0, dims.1))
+    let (_, data) = load_image(c, block["image_id"].as_i64()?).ok()??;
+    annotate(&data, &block["zones"]).ok()
 }
 
 fn image_png(c: &Connection, id: i64) -> Option<(Vec<u8>, u32, u32)> {
     let (_, data) = load_image(c, id).ok()??;
-    let img = image::load_from_memory(&data).ok()?;
+    to_png(&data)
+}
+
+/// Image en PNG avec ses dimensions. Une image déjà en PNG est reprise telle quelle, sans la décoder.
+fn to_png(data: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    if image::guess_format(data).ok()? == image::ImageFormat::Png {
+        let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Png).into_dimensions().ok()?;
+        return Some((data.to_vec(), w, h));
+    }
+    let img = image::load_from_memory(data).ok()?;
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some((out.into_inner(), img.width(), img.height()))
@@ -310,17 +290,30 @@ fn tpl_image(c: &Connection, t: &Value, key: &str) -> Option<(Vec<u8>, u32, u32)
         if let Some(x) = image_png(c, id) { return Some(x); }
     }
     let raw: &[u8] = match key {
-        "cover" => include_bytes!("../static/tpl/couverture.jpg"),
         "logo" => include_bytes!("../static/tpl/logo-hutchinson.png"),
         "logo_header" => include_bytes!("../static/tpl/logo-itpss.png"),
         "wmip" => include_bytes!("../static/tpl/we-make-it-possible.png"),
         "lisere" => include_bytes!("../static/tpl/lisere.png"),
         _ => return None,
     };
-    let img = image::load_from_memory(raw).ok()?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
-    Some((out.into_inner(), img.width(), img.height()))
+    to_png(raw)
+}
+
+/// Bande de couverture prête à poser. Gardée en mémoire d'après le contenu de l'image (et non son
+/// numéro, qui peut désigner une autre image après une restauration) : sa préparation prenait
+/// l'essentiel du temps d'un export Word.
+fn cover_band(c: &Connection, t: &Value, h_mm: f64) -> Option<Vec<u8>> {
+    use std::hash::{BuildHasher, RandomState};
+    static LAST: Mutex<Option<(u64, Vec<u8>)>> = Mutex::new(None);
+    static HASHER: std::sync::LazyLock<RandomState> = std::sync::LazyLock::new(RandomState::new);
+    let custom = t["images"]["cover"].as_i64().and_then(|id| load_image(c, id).ok().flatten()).map(|x| x.1);
+    let src = custom.as_deref().unwrap_or(include_bytes!("../static/tpl/couverture.jpg"));
+    let key = HASHER.hash_one((src, h_mm.to_bits()));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, png)) = &*last { if *k == key { return Some(png.clone()); } }
+    let png = cover_png(src, h_mm)?;
+    *last = Some((key, png.clone()));
+    Some(png)
 }
 
 /// Image de couverture recadrée au format de la bande (210 × h mm) avec le bas en biais, comme le PDF.
@@ -370,6 +363,16 @@ fn field(p: Paragraph, instr: InstrText, size: usize, color: &str) -> Paragraph 
         .add_run(f(Run::new().add_field_char(FieldCharType::Separate, false)))
         .add_run(f(Run::new().add_text("1")))
         .add_run(f(Run::new().add_field_char(FieldCharType::End, false)))
+}
+
+/// Champ DOCPROPERTY : la valeur vient d'une propriété du document, que SilverDoc met à jour
+/// dans le fichier Word à chaque nouvelle version (documents de projet sur OneDrive).
+fn prop_field(p: Paragraph, name: &str, value: &str, style: impl Fn(Run) -> Run) -> Paragraph {
+    p.add_run(style(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(style(Run::new().add_instr_text(InstrText::Unsupported(format!(" DOCPROPERTY {name} \\* MERGEFORMAT ")))))
+        .add_run(style(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(style(Run::new().add_text(value)))
+        .add_run(style(Run::new().add_field_char(FieldCharType::End, false)))
 }
 
 fn sized_pic(png: &[u8], w: u32, h: u32, width_mm: f64) -> Pic {
@@ -422,20 +425,23 @@ fn header_table(c: &Connection, k: &Kit, d: &Value) -> Table {
     let center = TableCell::new().width(twu(wc), WidthType::Dxa).add_table(center_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
     // Droite : 2 colonnes × 4 lignes
     let half = twu(wr / 2.0);
-    let info = |label: &str, v: String, span: bool, bold: bool, last: bool| {
+    let info = |label: &str, v: String, span: bool, bold: bool, last: bool, prop: Option<&str>| {
+        let style = |r: Run| { let r = r.size(16).color(&k.navy); if bold { r.bold() } else { r.italic() } };
+        let vp = Paragraph::new().line_spacing(tight());
+        let vp = match prop { Some(n) => prop_field(vp, n, &dash(v), style), None => vp.add_run(style(Run::new().add_text(dash(v)))) };
         let mut cell = TableCell::new().width(if span { half * 2 } else { half }, WidthType::Dxa).vertical_align(VAlignType::Center)
             .add_paragraph(Paragraph::new().line_spacing(tight()).add_run(run(&label.to_uppercase(), 12, "64748B").bold()))
-            .add_paragraph(Paragraph::new().line_spacing(tight()).add_run({ let r = run(&dash(v), 16, &k.navy); if bold { r.bold() } else { r.italic() } }));
+            .add_paragraph(vp);
         if span { cell = cell.grid_span(2); }
         let cell = no_borders(cell);
         let cell = if last { cell } else { cell.set_border(thin(P::Bottom)) };
         if span { cell } else { cell.set_border(thin(P::Right)) }
     };
     let right_t = table_no_borders(Table::new(vec![
-        TableRow::new(vec![info("Nature", s("nature"), false, false, false), info("Sous-nature", s("sous_nature"), false, false, false)]),
-        TableRow::new(vec![info("Type de document", s("type_doc"), true, false, false)]),
-        TableRow::new(vec![info("Rédacteur", s("redacteur"), false, false, false), info("Version", s("version"), false, true, false)]),
-        TableRow::new(vec![info("Date création", s("created"), false, false, true), info("Date modification", s("updated"), false, false, true)]),
+        TableRow::new(vec![info("Nature", s("nature"), false, false, false, None), info("Sous-nature", s("sous_nature"), false, false, false, None)]),
+        TableRow::new(vec![info("Type de document", s("type_doc"), true, false, false, None)]),
+        TableRow::new(vec![info("Rédacteur", s("redacteur"), false, false, false, None), info("Version", s("version"), false, true, false, Some("SD_Version"))]),
+        TableRow::new(vec![info("Date création", s("created"), false, false, true, None), info("Date modification", s("updated"), false, false, true, Some("SD_Updated"))]),
     ]).width(half * 2, WidthType::Dxa).set_grid(vec![half, half]).margins(TableCellMargins::new().margin(15, 70, 15, 70)));
     let right = TableCell::new().width(twu(wr), WidthType::Dxa).add_table(right_t).add_paragraph(Paragraph::new().size(2).line_spacing(LineSpacing::new().before(0).after(0).line(20).line_rule(LineSpacingType::Exact)));
     let cells: Vec<TableCell> = [left, center, right].into_iter().map(|c| c.set_border(frame(P::Top)).set_border(frame(P::Bottom)).set_border(frame(P::Left)).set_border(frame(P::Right))).collect();
@@ -485,7 +491,7 @@ fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
     let ch = k.l("cover_img", "h", 152.0);
     // Images flottantes posées sur la page
     let mut anchor = Paragraph::new().line_spacing(tight()).size(2);
-    if let Some(png) = tpl_image(c, &k.t, "cover").and_then(|(png, _, _)| cover_png(&png, ch)) {
+    if let Some(png) = cover_band(c, &k.t, ch) {
         anchor = anchor.add_run(Run::new().add_image(Pic::new(&png).size(emu(210.0), emu(ch)).floating().overlapping().relative_from_h(RelativeFromHType::Page).relative_from_v(RelativeFromVType::Page).offset_x(0).offset_y(0)));
     }
     if let Some((png, w, h)) = tpl_image(c, &k.t, "logo") {
@@ -506,19 +512,19 @@ fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
     let iw = k.l("c_info", "w", 128.0);
     let (w1, w2) = (34.0, iw - 34.0 - 6.0);
     let line = |p| TableCellBorder::new(p).color("CBD5E1").size(4);
-    let row = |label: &str, v: String| TableRow::new(vec![
+    let row = |label: &str, v: String, prop: &str| TableRow::new(vec![
         no_borders(TableCell::new().width(twu(w1), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(label, 20, "64748B")))).set_border(line(P::Bottom)),
-        no_borders(TableCell::new().width(twu(w2), WidthType::Dxa).add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)).add_run(run(&dash(v), 20, &k.navy).italic()))).set_border(line(P::Bottom)),
+        no_borders(TableCell::new().width(twu(w2), WidthType::Dxa).add_paragraph(prop_field(Paragraph::new().line_spacing(LineSpacing::new().before(70).after(70)), prop, &dash(v), |r: Run| r.size(20).color(&k.navy).italic()))).set_border(line(P::Bottom)),
     ]);
     let cls = s("classification");
     let pill = match cls.as_str() { "C1" => "16A34A", "C3" => "EA580C", "C4" => "B91C1C", _ => "2563EB" };
     let span = |p: Paragraph| TableRow::new(vec![no_borders(TableCell::new().grid_span(2).width(twu(w1 + w2), WidthType::Dxa).add_paragraph(p))]);
     let rows = vec![
-        row(&k.text("l_author"), s("last_author")),
-        row(&k.text("l_valid"), s("valideur")),
-        row(&k.text("l_created"), s("created")),
-        row(&k.text("l_updated"), s("updated")),
-        row(&k.text("l_version"), if s("version").is_empty() { String::new() } else { format!("V{}", s("version")) }),
+        row(&k.text("l_author"), s("last_author"), "SD_LastAuthor"),
+        row(&k.text("l_valid"), s("valideur"), "SD_Valideur"),
+        row(&k.text("l_created"), s("created"), "SD_Created"),
+        row(&k.text("l_updated"), s("updated"), "SD_Updated"),
+        row(&k.text("l_version"), if s("version").is_empty() { String::new() } else { format!("V{}", s("version")) }, "SD_VersionV"),
         span(Paragraph::new().line_spacing(LineSpacing::new().before(240).after(0)).add_run(run(&format!("{}   ", k.text("l_class")), 20, "64748B"))
             .add_run(run(&format!(" {cls} "), 18, "FFFFFF").bold().shading(Shading::new().fill(pill)))
             .add_run(run(&format!("   {}", s("classification_label").split_once(" - ").map(|x| x.1.to_string()).unwrap_or_default()), 20, "64748B"))),
@@ -532,20 +538,144 @@ fn cover(c: &Connection, mut doc: Docx, k: &Kit, d: &Value) -> Docx {
     doc.add_table(info).add_paragraph(Paragraph::new().add_run(Run::new().add_break(BreakType::Page)))
 }
 
+/// Entrée du sommaire : niveau (1 ou 2), numéro (« 3.1 »), titre, signet et page estimée.
+#[derive(Clone)]
+struct TocEntry { level: usize, num: String, title: String, bm: String, page: usize }
+
 /// Numérotation des chapitres (1., 2.) et sections (2.1.) ; au-delà, titres sans numéro.
-struct Num { n1: usize, n2: usize }
+/// Chaque titre numéroté reçoit un signet (cible du sommaire) et une page estimée,
+/// affichée dans le sommaire jusqu'à ce que Word recalcule les champs à l'ouverture.
+/// `dry` : passage à blanc (sommaire), sans décoder les images ni les captures.
+struct Num { n1: usize, n2: usize, bid: usize, log: Vec<TocEntry>, page: usize, y: f64, dry: bool }
+
+/// Hauteur utile d'une page (mm), hors en-tête et pied.
+const BODY_H: f64 = 214.0;
 
 impl Num {
+    fn new() -> Self { Num { n1: 0, n2: 0, bid: 0, log: vec![], page: 2, y: 0.0, dry: false } }
+    /// Avance la position estimée de `mm` (saut de page si la page est pleine).
+    fn adv(&mut self, mm: f64) {
+        if self.y + mm > BODY_H && self.y > 0.0 { self.page += 1; self.y = 0.0; }
+        self.y += mm;
+        while self.y > BODY_H { self.page += 1; self.y -= BODY_H; }
+    }
+    /// Paragraphe de texte : ~95 caractères par ligne de 5 mm.
+    fn text(&mut self, t: &str) {
+        let lines: f64 = t.lines().map(|l| (l.chars().count() as f64 / 95.0).ceil().max(1.0)).sum();
+        self.adv(lines.max(1.0) * 5.0 + 2.0);
+    }
     fn heading(&mut self, level: usize, title: &str, k: &Kit, page_break: bool) -> Paragraph {
         let (style, num) = match level {
             0 | 1 => { self.n1 += 1; self.n2 = 0; ("Heading1", format!("{}.", self.n1)) }
             2 => { self.n2 += 1; ("Heading2", format!("{}.{}.", self.n1, self.n2)) }
             _ => ("Heading3", String::new()),
         };
+        if page_break && self.y > 0.0 { self.page += 1; self.y = 0.0; }
+        self.adv(if level <= 1 { 16.0 } else { 11.0 });
         let mut p = Paragraph::new().style(style).keep_next(true).page_break_before(page_break);
-        if !num.is_empty() { p = p.add_run(Run::new().add_text(format!("{num}  ")).bold().color(&k.rouge)); }
-        p.add_run(Run::new().add_text(title))
+        let bm = format!("_SD_{}", num.trim_end_matches('.').replace('.', "_"));
+        if !num.is_empty() {
+            self.bid += 1;
+            p = p.add_bookmark_start(self.bid, &bm);
+            self.log.push(TocEntry { level: level.max(1), num: num.trim_end_matches('.').to_string(), title: title.to_string(), bm, page: self.page });
+            p = p.add_run(Run::new().add_text(format!("{num}  ")).bold().color(&k.rouge));
+        }
+        p = p.add_run(Run::new().add_text(title));
+        if !num.is_empty() { p = p.add_bookmark_end(self.bid); }
+        p
     }
+}
+
+/// Champ PAGEREF vers un signet (valeur estimée en attendant la mise à jour par Word).
+fn pageref(mut p: Paragraph, bm: &str, page: usize, style: impl Fn(Run) -> Run) -> Paragraph {
+    p = p.add_run(style(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(style(Run::new().add_instr_text(InstrText::Unsupported(format!(" PAGEREF {bm} \\h ")))))
+        .add_run(style(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(style(Run::new().add_text(page.to_string())))
+        .add_run(style(Run::new().add_field_char(FieldCharType::End, false)));
+    p
+}
+
+/// Couleur `hex` éclaircie vers le blanc (`t` = part de blanc).
+fn lighten(hex: &str, t: f64) -> String {
+    let h = hex.trim_start_matches('#');
+    let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64;
+    let m = |v: f64| (v + (255.0 - v) * t).round() as u8;
+    format!("{:02X}{:02X}{:02X}", m(c(0)), m(c(2)), m(c(4)))
+}
+
+/// Sommaire au style du modèle PDF : une carte par chapitre (liseré rouge, gros numéro rouge,
+/// titre bleu marine, pastille de page), sections en dessous avec points de conduite.
+fn toc_cards(mut doc: Docx, entries: &[TocEntry], pages: usize, k: &Kit) -> Docx {
+    use TableBorderPosition as B;
+    let chapters = entries.iter().filter(|e| e.level == 1).count();
+    let sections = entries.len() - chapters;
+    let grey = "64748B";
+    // Ligne d'introduction : « 4 chapitres · 3 sections · 7 pages »
+    let mut intro = Paragraph::new().line_spacing(LineSpacing::new().before(0).after(tw(5.0) as u32))
+        .add_run(run(&chapters.to_string(), 18, &k.navy).bold()).add_run(run(if chapters > 1 { " chapitres      " } else { " chapitre      " }, 18, grey))
+        .add_run(run(&sections.to_string(), 18, &k.navy).bold()).add_run(run(if sections > 1 { " sections      " } else { " section      " }, 18, grey));
+    let st = |r: Run| r.size(18).color(&k.navy).bold();
+    intro = intro.add_run(st(Run::new().add_field_char(FieldCharType::Begin, false)))
+        .add_run(st(Run::new().add_instr_text(InstrText::Unsupported(" NUMPAGES ".into()))))
+        .add_run(st(Run::new().add_field_char(FieldCharType::Separate, false)))
+        .add_run(st(Run::new().add_text(pages.to_string())))
+        .add_run(st(Run::new().add_field_char(FieldCharType::End, false)))
+        .add_run(run(" pages", 18, grey));
+    doc = doc.add_paragraph(intro);
+    let width = 174.0;
+    let (wn, wp) = (13.0, 20.0);
+    let wt = width - wn - wp;
+    let fill = "F8FAFC";
+    let sub_line = lighten(&k.rouge, 0.55);
+    let mut i = 0;
+    while i < entries.len() {
+        let e = &entries[i];
+        let mut kids = vec![];
+        let mut j = i + 1;
+        while j < entries.len() && entries[j].level > 1 { kids.push(&entries[j]); j += 1; }
+        if e.level > 1 { kids.insert(0, e); }
+        i = j;
+        let cell = |w: f64| TableCell::new().width(twu(w), WidthType::Dxa).shading(Shading::new().fill(fill)).vertical_align(VAlignType::Center);
+        let tight = |p: Paragraph| p.line_spacing(LineSpacing::new().before(0).after(0));
+        let mut rows = vec![];
+        if e.level == 1 {
+            let n = cell(wn).add_paragraph(tight(Paragraph::new().align(AlignmentType::Center)).add_run(run(&e.num, 34, &k.rouge).bold()));
+            let t = cell(wt).add_paragraph(tight(Paragraph::new()).add_hyperlink(Hyperlink::new(&e.bm, HyperlinkType::Anchor).add_run(run(&e.title, 23, &k.navy).bold())));
+            let pill = |r: Run| r.size(18).color("FFFFFF").bold().shading(Shading::new().fill(&k.navy));
+            let mut pp = tight(Paragraph::new().align(AlignmentType::Right)).add_run(pill(Run::new().add_text("\u{a0}\u{a0}")));
+            pp = pageref(pp, &e.bm, e.page, pill).add_run(pill(Run::new().add_text("\u{a0}\u{a0}")));
+            let pg = cell(wp).add_paragraph(pp);
+            rows.push(TableRow::new(vec![n, t, pg]).row_height(twu(10.0) as f32));
+        }
+        if !kids.is_empty() {
+            let mut c2 = cell(wt + wp).grid_span(2).vertical_align(VAlignType::Top)
+                .set_borders(TableCellBorders::with_empty().set(TableCellBorder::new(TableCellBorderPosition::Left).color(&sub_line).size(12)));
+            let right = twu(wt + wp - 4.0);
+            for s in &kids {
+                let mut p = Paragraph::new().line_spacing(LineSpacing::new().before(tw(1.0) as u32).after(tw(1.0) as u32))
+                    .indent(Some(tw(2.5)), None, None, None)
+                    .add_tab(Tab::new().val(TabValueType::Left).pos(twu(12.0)))
+                    .add_tab(Tab::new().val(TabValueType::Right).leader(TabLeaderType::Dot).pos(right))
+                    .add_run(run(&s.num, 19, &k.rouge).bold())
+                    .add_run(Run::new().add_tab().size(19))
+                    .add_hyperlink(Hyperlink::new(&s.bm, HyperlinkType::Anchor).add_run(run(&s.title, 19, "334155")))
+                    .add_run(Run::new().add_tab().size(19).color("CBD5E1"));
+                p = pageref(p, &s.bm, s.page, |r: Run| r.size(19).color(&k.navy).bold());
+                c2 = c2.add_paragraph(p);
+            }
+            rows.push(TableRow::new(vec![cell(wn).add_paragraph(Paragraph::new().size(4)), c2]));
+        }
+        let border = |p| TableBorder::new(p).color("E2E8F0").size(4).border_type(BorderType::Single);
+        let table = Table::new(rows).width(twu(width), WidthType::Dxa).set_grid(vec![twu(wn), twu(wt), twu(wp)])
+            .set_border(border(B::Top)).set_border(border(B::Bottom)).set_border(border(B::Right))
+            .set_border(TableBorder::new(B::Left).color(&k.rouge).size(28).border_type(BorderType::Single))
+            .set_border(TableBorder::new(B::InsideH).border_type(BorderType::None))
+            .set_border(TableBorder::new(B::InsideV).border_type(BorderType::None))
+            .margins(TableCellMargins::new().margin(tw(1.6) as usize, tw(3.0) as usize, tw(1.6) as usize, tw(2.0) as usize));
+        doc = doc.add_table(table).add_paragraph(Paragraph::new().size(10).line_spacing(LineSpacing::new().before(0).after(0)).add_run(Run::new().add_text(" ").size(10)));
+    }
+    doc
 }
 
 fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Num, k: &Kit, first_break: &mut bool) -> Docx {
@@ -556,14 +686,22 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
         let b = brk();
         return doc.add_paragraph(num.heading(base.max(1), title, k, b));
     }
+    // Document Word d'un projet exporté avec son dossier : un renvoi vers le fichier
+    if kind == "fichier" && blocks(p).is_empty() {
+        let b = brk();
+        doc = doc.add_paragraph(num.heading(base.max(1), title, k, b));
+        let name = p["content"]["file"]["name"].as_str().unwrap_or("");
+        return doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text(format!("Document joint : {name}")).italic().color("64748B")));
+    }
     let bl = blocks(p);
+    let dry = num.dry;
     let starts_with_heading = bl.first().is_some_and(|b| b["type"] == "heading");
     let mut intro_done = false;
     let intro = |mut doc: Docx| -> Docx {
         if !p["summary"].as_str().unwrap_or("").is_empty() {
             doc = doc.add_paragraph(para_with(p["summary"].as_str().unwrap(), None).italic().color(&k.bleu));
         }
-        deps_table(c, doc, p, kind)
+        if dry { doc } else { deps_table(c, doc, p, kind) }
     };
     if base > 0 {
         let b = brk();
@@ -574,7 +712,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
         doc = doc.add_paragraph(num.heading(1, title, k, b));
         doc = intro(doc); intro_done = true;
     }
-    for b in &bl {
+    for b in bl {
         let text = b["text"].as_str().unwrap_or("");
         match b["type"].as_str().unwrap_or("") {
             "heading" => {
@@ -586,6 +724,8 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 if !intro_done { doc = intro(doc); intro_done = true; }
             }
             "text" => {
+                num.text(text);
+                if dry { continue; }
                 for para in text_paragraphs(text, None) { doc = doc.add_paragraph(para.align(AlignmentType::Both)); }
             }
             "callout" => {
@@ -597,14 +737,20 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 };
                 let mut paras = vec![Paragraph::new().add_run(Run::new().add_text(icon).bold().color(border).size(18))];
                 paras.extend(text_paragraphs(text, None));
+                num.text(text); num.adv(10.0);
+                if dry { continue; }
                 doc = doc.add_table(shaded_box(paras, fill, border)).add_paragraph(Paragraph::new());
             }
             "code" => {
+                num.adv(text.lines().count() as f64 * 4.5 + 8.0);
+                if dry { continue; }
                 let paras = text.lines().map(|l| Paragraph::new().add_run(Run::new().add_text(l).fonts(RunFonts::new().ascii(MONO).hi_ansi(MONO)).size(17))).collect();
                 doc = doc.add_table(shaded_box(paras, "F8FAFC", "CBD5E1")).add_paragraph(Paragraph::new());
             }
             "table" => {
                 let rows_v = b["rows"].as_array().cloned().unwrap_or_default();
+                num.adv(rows_v.len() as f64 * 7.0 + 5.0);
+                if dry { continue; }
                 let header = b["header"].as_bool().unwrap_or(true);
                 let ncols = rows_v.iter().map(|r| r.as_array().map(Vec::len).unwrap_or(0)).max().unwrap_or(1).max(1);
                 let width = twu(210.0 - k.l("body", "left", 20.0) - k.l("body", "right", 16.0));
@@ -632,7 +778,8 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "image" | "diagram" => {
-                if let Some((png, w, h)) = b["image_id"].as_i64().and_then(|id| image_png(c, id)) {
+                num.adv(95.0);
+                if let Some((png, w, h)) = b["image_id"].as_i64().filter(|_| !num.dry).and_then(|id| image_png(c, id)) {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
@@ -640,7 +787,8 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "screenshot" => {
-                if let Some((png, w, h)) = shot_png(c, b) {
+                num.adv(95.0);
+                if let Some((png, w, h)) = (!num.dry).then(|| shot_png(c, b)).flatten() {
                     doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic(png, w, h, 16.5))).align(AlignmentType::Center).keep_next(true));
                 }
                 if !b["caption"].as_str().unwrap_or("").is_empty() {
@@ -648,7 +796,9 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 }
             }
             "field" => {
-                let n = field_number(&bl, b).map(|n| n.to_string()).unwrap_or_else(|| "•".into());
+                num.text(text); num.adv(9.0);
+                if dry { continue; }
+                let n = field_number(bl, b).map(|n| n.to_string()).unwrap_or_else(|| "•".into());
                 let numc = TableCell::new().width(600, WidthType::Dxa).shading(Shading::new().fill("E11D48")).vertical_align(VAlignType::Center)
                     .add_paragraph(Paragraph::new().add_run(Run::new().add_text(n).bold().color("FFFFFF")).align(AlignmentType::Center));
                 let mut head = Paragraph::new().add_run(Run::new().add_text(b["name"].as_str().unwrap_or("")).bold().color(&k.navy));
@@ -670,6 +820,7 @@ fn docx_page(c: &Connection, mut doc: Docx, p: &Value, base: usize, num: &mut Nu
                 doc = doc.add_table(Table::new(vec![TableRow::new(vec![numc, cell])]).width(9600, WidthType::Dxa).set_grid(vec![600, 9000])).add_paragraph(Paragraph::new().size(8));
             }
             "divider" => {
+                num.adv(6.0);
                 doc = doc.add_paragraph(Paragraph::new().add_run(Run::new().add_text("─".repeat(60)).color("CBD5E1")).align(AlignmentType::Center));
             }
             _ => {}
@@ -730,22 +881,6 @@ fn docx_styles(doc: Docx, k: &Kit) -> Docx {
         .add_style(st("ToC2", "toc 2", 20, "334155").indent(Some(480), None, None, None).line_spacing(LineSpacing::new().before(20).after(20)))
 }
 
-/// Ordre d'export : (niveau, page). Dossier = titre de chapitre ; sous-dossier / page = section.
-fn walk_tree(c: &Connection, space: i64, parent: Option<i64>, depth: usize, out: &mut Vec<(usize, Value)>) -> R<()> {
-    let ids: Vec<i64> = {
-        let mut st = c.prepare("SELECT id FROM pages WHERE space_id=?1 AND parent_id IS ?2 AND is_template=0 ORDER BY position, title")?;
-        st.query_map(rusqlite::params![space, parent], |r| r.get(0))?.collect::<Result<_, _>>()?
-    };
-    for id in ids {
-        if let Some(p) = page_row(c, id)? {
-            out.push((depth, p));
-            walk_tree(c, space, Some(id), depth + 1, out)?;
-        }
-        if out.len() > 5000 { break; }
-    }
-    Ok(())
-}
-
 /// Document Word complet : couverture, historique, sommaire, puis le contenu numéroté.
 /// `scope` : une page (ou un dossier et son contenu) ou tout un espace.
 fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8>> {
@@ -765,56 +900,78 @@ fn build_docx(c: &Connection, page: Option<i64>, space: Option<i64>) -> R<Vec<u8
         .footer(footer_cdc(c, &k, &d))
         .first_header(Header::new().add_paragraph(Paragraph::new()))
         .first_footer(Footer::new().add_paragraph(Paragraph::new()));
+    let now: String = c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')", [], |r| r.get(0))?;
+    doc = doc.created_at(&now).updated_at(&now);
+    for (name, value) in crate::fichiers::doc_props(&d) { doc = doc.custom_property(name, value); }
+    doc = doc.custom_property("SD_Created", if d["created"].as_str().unwrap_or("").is_empty() { "—".to_string() } else { d["created"].as_str().unwrap_or("").to_string() });
+    if let Some(id) = page { doc = doc.custom_property("SD_PageId", id.to_string()); }
     doc = cover(c, doc, &k, &d);
-    // 1. Historique
-    let mut num = Num { n1: 0, n2: 0 };
+    // Premier passage, à blanc : titres du contenu (numéros, signets, pages estimées) pour le sommaire
+    let mut pre = Num::new();
+    pre.n1 = 2;
+    pre.page = 0;
+    pre.y = 1.0;
+    pre.dry = true;
+    let pages_v = export_list(c, page, space)?;
+    let mut brk = true;
+    let mut blank = Docx::new();
+    for (depth, p) in &pages_v { blank = docx_page(c, blank, p, *depth, &mut pre, &k, &mut brk); }
+    drop(blank);
+    let hist = d["history"].as_array().cloned().unwrap_or_default();
+    // 1. Historique (page 2)
+    let mut num = Num::new();
     doc = doc.add_paragraph(num.heading(1, &k.text("historique"), &k, false));
     {
         use TableCellBorderPosition as P;
         let cols = [(24.0, "Date"), (20.0, "Version"), (34.0, "Auteur"), (72.0, "Description"), (24.0, "Pages modifiées")];
         let headr = TableRow::new(cols.iter().map(|(w, l)| no_borders(TableCell::new().width(twu(*w), WidthType::Dxa)).set_border(TableCellBorder::new(P::Bottom).color(&k.rouge).size(12))
-            .add_paragraph(Paragraph::new().add_run(run(l, 19, &k.rouge).bold().italic()))).collect());
+            .vertical_align(VAlignType::Bottom).add_paragraph(Paragraph::new().add_run(run(l, 19, &k.rouge).bold().italic()))).collect());
         let mut rows = vec![headr];
-        for (i, h) in d["history"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        for (i, h) in hist.iter().enumerate() {
             let g = |key: &str| h[key].as_str().unwrap_or("").to_string();
-            let fill = if i % 2 == 1 { "F1F5F9" } else { "FFFFFF" };
-            let cell = |w: f64, p: Paragraph| no_borders(TableCell::new().width(twu(w), WidthType::Dxa)).shading(Shading::new().fill(fill)).set_border(TableCellBorder::new(P::Bottom).color("CBD5E1").size(4)).add_paragraph(p);
+            // Comme le PDF : 1re, 3e… lignes sur fond gris clair
+            let fill = if i % 2 == 0 { "F1F5F9" } else { "FFFFFF" };
+            let cell = |w: f64, p: Paragraph| no_borders(TableCell::new().width(twu(w), WidthType::Dxa)).shading(Shading::new().fill(fill)).set_border(TableCellBorder::new(P::Bottom).color("E2E8F0").size(4)).add_paragraph(p);
+            let pill = |r: Run| r.size(15).color("FFFFFF").bold().shading(Shading::new().fill(&k.navy));
             rows.push(TableRow::new(vec![
                 cell(24.0, Paragraph::new().add_run(run(&g("date"), 19, "1E293B").bold().italic())),
-                cell(20.0, Paragraph::new().add_run(run(&format!(" {} ", g("version")), 17, "FFFFFF").bold().shading(Shading::new().fill(&k.navy)))),
+                cell(20.0, Paragraph::new().add_run(pill(Run::new().add_text(format!("\u{a0}\u{a0}{}\u{a0}\u{a0}", g("version")))))),
                 cell(34.0, Paragraph::new().add_run(run(&g("auteur"), 19, "1E293B").italic())),
                 cell(72.0, Paragraph::new().add_run(run(&g("description"), 19, "1E293B").italic())),
                 cell(24.0, Paragraph::new().add_run(run(&{ let x = g("pages"); if x.is_empty() { "–".to_string() } else { x } }, 19, "1E293B").italic())),
             ]));
         }
-        doc = doc.add_table(table_no_borders(Table::new(rows).width(twu(174.0), WidthType::Dxa).set_grid(cols.iter().map(|(w, _)| twu(*w)).collect()).margins(TableCellMargins::new().margin(80, 100, 80, 100))));
+        let pad = twu(2.0);
+        doc = doc.add_table(table_no_borders(Table::new(rows).width(twu(174.0), WidthType::Dxa).set_grid(cols.iter().map(|(w, _)| twu(*w)).collect()).margins(TableCellMargins::new().margin(pad, pad, pad, pad))));
     }
-    // 2. Table des matières (champ Word, mis à jour à l'ouverture)
-    doc = doc.add_paragraph(num.heading(1, &k.text("sommaire"), &k, true));
-    doc = doc.add_table_of_contents(TableOfContents::new().heading_styles_range(1, 2).hyperlink().alias("Table des matières").auto().dirty());
+    num.adv(12.0 + 12.0 * hist.len() as f64);
+    // 2. Table des matières (page 3) : cartes statiques, numéros de page en champs PAGEREF
+    let toc_head = num.heading(1, &k.text("sommaire"), &k, true);
+    let toc_h: f64 = 10.0 + num.log.iter().chain(pre.log.iter()).map(|e| if e.level == 1 { 15.0 } else { 6.5 }).sum::<f64>() + 16.0;
+    num.adv(toc_h);
+    let offset = num.page; // le contenu commence sur la page qui suit le sommaire
+    let mut entries = num.log.clone();
+    entries.extend(pre.log.iter().map(|e| TocEntry { page: e.page + offset, ..e.clone() }));
+    let pages = pre.page + offset;
+    doc = doc.add_paragraph(toc_head);
+    doc = toc_cards(doc, &entries, pages, &k);
     // Contenu
-    let mut first_break = true;
-    match page {
-        Some(pid) => {
-            let p = page_row(c, pid)?.ok_or_else(not_found)?;
-            if p["kind"] == "dossier" {
-                let mut list = vec![];
-                walk_tree(c, p["space_id"].as_i64().unwrap_or(0), Some(pid), 1, &mut list)?;
-                for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
-            } else {
-                doc = docx_page(c, doc, &p, 0, &mut num, &k, &mut first_break);
-            }
-        }
-        None => {
-            let mut list = vec![];
-            walk_tree(c, space.unwrap_or(0), None, 1, &mut list)?;
-            for (depth, x) in &list { doc = docx_page(c, doc, x, *depth, &mut num, &k, &mut first_break); }
-        }
-    }
+    let mut brk = true;
+    for (depth, p) in &pages_v { doc = docx_page(c, doc, p, *depth, &mut num, &k, &mut brk); }
     let mut buf = std::io::Cursor::new(Vec::new());
     doc.build().pack(&mut buf).map_err(|e| AppError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(buf.into_inner())
+    // docx-rs échappe deux fois le texte du sommaire pré-calculé (« d&amp;apos;acceptation »)
+    let data = buf.into_inner();
+    // Word recalcule les numéros de page du sommaire (champs PAGEREF/NUMPAGES) à l'ouverture
+    Ok(crate::fichiers::rewrite_docx(&data, |name, xml| match name {
+        "word/document.xml" if xml.contains("&amp;apos;") || xml.contains("&amp;quot;") => Some(xml.replace("&amp;apos;", "&apos;").replace("&amp;quot;", "&quot;")),
+        "word/settings.xml" if !xml.contains("w:updateFields") => Some(xml.replacen("<w:compat>", "<w:updateFields w:val=\"true\" /><w:compat>", 1)),
+        _ => None,
+    }).unwrap_or(data))
 }
+
+/// Document Word à la charte d'une page (création d'un document de projet).
+pub fn build_docx_page(c: &Connection, id: i64) -> R<Vec<u8>> { build_docx(c, Some(id), None) }
 
 // ---------- Excel ----------
 
@@ -841,7 +998,12 @@ fn header_row(ws: &mut Worksheet, f: &XlsxFormats, cols: &[(&str, f64)]) -> Resu
     Ok(())
 }
 
-fn build_xlsx(c: &Connection, pages: &[ExportPage]) -> Result<Vec<u8>, anyhow::Error> {
+/// Taille maximale d'une cellule Excel (32 767 caractères) : au-delà, l'export entier échouait.
+const CELL_MAX: usize = 32_000;
+
+fn clip(s: &str) -> &str { s.char_indices().nth(CELL_MAX).map(|(i, _)| &s[..i]).unwrap_or(s) }
+
+fn build_xlsx(c: &Connection, pages: &[(usize, Value)]) -> Result<Vec<u8>, anyhow::Error> {
     let f = fmts();
     let mut wb = Workbook::new();
     let multi = pages.len() > 1;
@@ -856,41 +1018,48 @@ fn build_xlsx(c: &Connection, pages: &[ExportPage]) -> Result<Vec<u8>, anyhow::E
         header_row(ws, &f, &cols)?;
         let off = multi as u16;
         let mut row = 1u32;
-        for ep in pages {
-            let p = &ep.page;
+        let title_f = Format::new().set_bold().set_font_size(13);
+        let section_f = Format::new().set_bold().set_font_color(Color::RGB(0x1D4ED8));
+        let callout_f = f.wrap.clone().set_background_color(Color::RGB(0xFEF3C7));
+        for (_, p) in pages {
             let title = p["title"].as_str().unwrap_or("");
             let put = |ws: &mut Worksheet, row: &mut u32, el: &str, content: &str, fmt: &Format| -> Result<(), rust_xlsxwriter::XlsxError> {
-                if multi {
-                    ws.write_with_format(*row, 0, title, &f.wrap)?;
+                // Un texte trop long pour une cellule continue sur la ligne suivante
+                let mut rest = content;
+                loop {
+                    let part = clip(rest);
+                    if multi { ws.write_with_format(*row, 0, title, &f.wrap)?; }
+                    let label = if rest.len() == content.len() { el.to_string() } else { format!("{el} (suite)") };
+                    ws.write_with_format(*row, off, label, &f.wrap)?;
+                    ws.write_with_format(*row, off + 1, part, fmt)?;
+                    *row += 1;
+                    rest = &rest[part.len()..];
+                    if rest.is_empty() { return Ok(()); }
                 }
-                ws.write_with_format(*row, off, el, &f.wrap)?;
-                ws.write_with_format(*row, off + 1, content, fmt)?;
-                *row += 1;
-                Ok(())
             };
-            put(ws, &mut row, "Titre", &format!("{} — {} {}", title, kind_label(p["kind"].as_str().unwrap_or("")), p["code"].as_str().unwrap_or("")), &Format::new().set_bold().set_font_size(13))?;
+            put(ws, &mut row, "Titre", &format!("{} — {} {}", title, kind_label(p["kind"].as_str().unwrap_or("")), p["code"].as_str().unwrap_or("")), &title_f)?;
             if !p["summary"].as_str().unwrap_or("").is_empty() {
                 put(ws, &mut row, "Résumé", p["summary"].as_str().unwrap(), &f.wrap)?;
             }
             let bl = blocks(p);
-            for b in &bl {
+            for b in bl {
                 let text = plain(b["text"].as_str().unwrap_or(""));
                 match b["type"].as_str().unwrap_or("") {
-                    "heading" => put(ws, &mut row, "Titre de section", &text, &Format::new().set_bold().set_font_color(Color::RGB(0x1D4ED8)))?,
+                    "heading" => put(ws, &mut row, "Titre de section", &text, &section_f)?,
                     "text" => put(ws, &mut row, "Texte", &text, &f.wrap)?,
-                    "callout" => put(ws, &mut row, "Encadré", &text, &f.wrap.clone().set_background_color(Color::RGB(0xFEF3C7)))?,
+                    "callout" => put(ws, &mut row, "Encadré", &text, &callout_f)?,
                     "code" => put(ws, &mut row, "Code", b["text"].as_str().unwrap_or(""), &f.mono)?,
                     "table" => {
                         let rows: Vec<String> = b["rows"].as_array().cloned().unwrap_or_default().iter().map(|r| r.as_array().cloned().unwrap_or_default().iter().map(|x| plain(x.as_str().unwrap_or(""))).collect::<Vec<_>>().join(" | ")).collect();
                         put(ws, &mut row, "Tableau", &rows.join("\n"), &f.mono)?
                     }
                     "field" => {
-                        let n = field_number(&bl, b).map(|n| format!("[{n}] ")).unwrap_or_default();
+                        let n = field_number(bl, b).map(|n| format!("[{n}] ")).unwrap_or_default();
                         put(ws, &mut row, "Champ", &format!("{n}{} — {} {}\n{text}", b["name"].as_str().unwrap_or(""), b["column"].as_str().unwrap_or(""), if b["mandatory"].as_bool().unwrap_or(false) { "(obligatoire)" } else { "" }), &f.wrap)?
                     }
-                    "screenshot" | "image" => {
+                    "screenshot" | "image" | "diagram" => {
                         let img = if b["type"] == "screenshot" { shot_png(c, b) } else { b["image_id"].as_i64().and_then(|id| image_png(c, id)) };
-                        put(ws, &mut row, if b["type"] == "screenshot" { "Capture" } else { "Image" }, b["caption"].as_str().unwrap_or(""), &f.wrap)?;
+                        put(ws, &mut row, match b["type"].as_str() { Some("screenshot") => "Capture", Some("diagram") => "Schéma", _ => "Image" }, b["caption"].as_str().unwrap_or(""), &f.wrap)?;
                         if let Some((png, w, h)) = img {
                             let scale = (900.0 / w as f64).min(1.0);
                             let mut image = Image::new_from_buffer(&png)?;
@@ -910,21 +1079,21 @@ fn build_xlsx(c: &Connection, pages: &[ExportPage]) -> Result<Vec<u8>, anyhow::E
         let ws = wb.add_worksheet().set_name("Champs")?;
         header_row(ws, &f, &[("Page", 30.0), ("N°", 5.0), ("Champ", 28.0), ("Colonne", 28.0), ("Type", 16.0), ("Obligatoire", 11.0), ("Défaut", 16.0), ("Description", 70.0)])?;
         let mut row = 1u32;
-        for ep in pages {
-            let bl = blocks(&ep.page);
+        for (_, p) in pages {
+            let bl = blocks(p);
             for b in bl.iter().filter(|b| b["type"] == "field") {
                 let col = b["column"].as_str().unwrap_or("");
                 let ty = resolve_table(c, col).and_then(|t| t["column"]["type"].as_str().map(String::from)).unwrap_or_default();
-                ws.write_with_format(row, 0, ep.page["title"].as_str().unwrap_or(""), &f.wrap)?;
-                if let Some(n) = field_number(&bl, b) {
+                ws.write_with_format(row, 0, p["title"].as_str().unwrap_or(""), &f.wrap)?;
+                if let Some(n) = field_number(bl, b) {
                     ws.write_with_format(row, 1, n as f64, &f.wrap)?;
                 }
                 ws.write_with_format(row, 2, b["name"].as_str().unwrap_or(""), &f.wrap)?;
                 ws.write_with_format(row, 3, col, &f.mono)?;
                 ws.write_with_format(row, 4, ty.as_str(), &f.mono)?;
                 ws.write_with_format(row, 5, if b["mandatory"].as_bool().unwrap_or(false) { "Oui" } else { "Non" }, &f.wrap)?;
-                ws.write_with_format(row, 6, b["default"].as_str().unwrap_or(""), &f.wrap)?;
-                ws.write_with_format(row, 7, plain(b["text"].as_str().unwrap_or("")).as_str(), &f.wrap)?;
+                ws.write_with_format(row, 6, clip(b["default"].as_str().unwrap_or("")), &f.wrap)?;
+                ws.write_with_format(row, 7, clip(&plain(b["text"].as_str().unwrap_or(""))), &f.wrap)?;
                 row += 1;
             }
         }
@@ -935,11 +1104,11 @@ fn build_xlsx(c: &Connection, pages: &[ExportPage]) -> Result<Vec<u8>, anyhow::E
         let ws = wb.add_worksheet().set_name("Dépendances")?;
         header_row(ws, &f, &[("Page", 30.0), ("Type de la page", 22.0), ("Code page", 16.0), ("Dépendance", 24.0), ("Code", 26.0), ("Libellé", 36.0), ("Usage", 16.0)])?;
         let mut row = 1u32;
-        for ep in pages {
-            for (k, code, label, usage) in deps_of(c, &ep.page) {
-                ws.write_with_format(row, 0, ep.page["title"].as_str().unwrap_or(""), &f.wrap)?;
-                ws.write_with_format(row, 1, kind_label(ep.page["kind"].as_str().unwrap_or("")), &f.wrap)?;
-                ws.write_with_format(row, 2, ep.page["code"].as_str().unwrap_or(""), &f.mono)?;
+        for (_, p) in pages {
+            for (k, code, label, usage) in deps_of(c, p) {
+                ws.write_with_format(row, 0, p["title"].as_str().unwrap_or(""), &f.wrap)?;
+                ws.write_with_format(row, 1, kind_label(p["kind"].as_str().unwrap_or("")), &f.wrap)?;
+                ws.write_with_format(row, 2, p["code"].as_str().unwrap_or(""), &f.mono)?;
                 ws.write_with_format(row, 3, kind_label(&k), &f.wrap)?;
                 ws.write_with_format(row, 4, code.as_str(), &f.mono)?;
                 ws.write_with_format(row, 5, label.as_str(), &f.wrap)?;
@@ -953,7 +1122,7 @@ fn build_xlsx(c: &Connection, pages: &[ExportPage]) -> Result<Vec<u8>, anyhow::E
 }
 
 fn build_db_xlsx(c: &Connection, id: i64) -> Result<Vec<u8>, anyhow::Error> {
-    let schema = crate::schema::load_schema(c, id).map_err(|e| anyhow::anyhow!(e.1))?;
+    let schema = serde_json::to_value(crate::schema::load_schema(c, id).map_err(|e| anyhow::anyhow!(e.1))?)?;
     let f = fmts();
     let mut wb = Workbook::new();
     let tables = schema["tables"].as_array().cloned().unwrap_or_default();
@@ -965,7 +1134,7 @@ fn build_db_xlsx(c: &Connection, id: i64) -> Result<Vec<u8>, anyhow::Error> {
             ws.write_with_format(r, 0, t["module"].as_str().unwrap_or(""), &f.wrap)?;
             ws.write_with_format(r, 1, t["name"].as_str().unwrap_or(""), &f.mono)?;
             ws.write_with_format(r, 2, t["label"].as_str().unwrap_or(""), &f.wrap)?;
-            ws.write_with_format(r, 3, t["description"].as_str().unwrap_or(""), &f.wrap)?;
+            ws.write_with_format(r, 3, clip(t["description"].as_str().unwrap_or("")), &f.wrap)?;
             ws.write_with_format(r, 4, t["columns"].as_array().map(|a| a.len()).unwrap_or(0) as f64, &f.wrap)?;
         }
         ws.autofilter(0, 0, tables.len() as u32, 4)?;
@@ -982,7 +1151,7 @@ fn build_db_xlsx(c: &Connection, id: i64) -> Result<Vec<u8>, anyhow::Error> {
                 ws.write_with_format(r, 3, if col["pk"].as_bool().unwrap_or(false) { "PK" } else { "" }, &f.wrap)?;
                 ws.write_with_format(r, 4, if col["nullable"].as_bool().unwrap_or(true) { "oui" } else { "non" }, &f.wrap)?;
                 ws.write_with_format(r, 5, col["label"].as_str().unwrap_or(""), &f.wrap)?;
-                ws.write_with_format(r, 6, col["description"].as_str().unwrap_or(""), &f.wrap)?;
+                ws.write_with_format(r, 6, clip(col["description"].as_str().unwrap_or("")), &f.wrap)?;
                 r += 1;
             }
         }
@@ -1005,7 +1174,7 @@ fn build_db_xlsx(c: &Connection, id: i64) -> Result<Vec<u8>, anyhow::Error> {
             ws.write_with_format(r, 4, rel["kind"].as_str().unwrap_or(""), &f.wrap)?;
             ws.write_with_format(r, 5, rel["cardinality"].as_str().unwrap_or(""), &f.wrap)?;
             ws.write_with_format(r, 6, join.as_str(), &f.mono)?;
-            ws.write_with_format(r, 7, rel["description"].as_str().unwrap_or(""), &f.wrap)?;
+            ws.write_with_format(r, 7, clip(rel["description"].as_str().unwrap_or("")), &f.wrap)?;
         }
         ws.autofilter(0, 0, rels.len() as u32, 7)?;
     }
@@ -1045,10 +1214,14 @@ pub fn find_browser() -> Option<std::path::PathBuf> {
 async fn render_pdf(port: u16, route: &str) -> R<Vec<u8>> {
     let browser = find_browser().ok_or_else(|| AppError(StatusCode::NOT_IMPLEMENTED, "Aucun navigateur Edge/Chrome trouvé pour générer le PDF".into()))?;
     let dir = std::env::temp_dir().join(format!("silverdoc-pdf-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
     std::fs::create_dir_all(&dir)?;
+    let _clean = Temp(dir.clone()); // supprimé aussi quand l'export échoue
     let out = dir.join("out.pdf");
-    let url = format!("http://127.0.0.1:{port}/print.html#{route}");
-    let status = tokio::process::Command::new(&browser)
+    let key = crate::comptes::RenderKey::new()?; // retirée à la fin de l'export
+    let url = format!("http://127.0.0.1:{port}/print.html?cle={}#{route}", key.as_str());
+    let run = tokio::process::Command::new(&browser)
         .args([
             "--headless=new",
             "--disable-gpu",
@@ -1063,10 +1236,10 @@ async fn render_pdf(port: u16, route: &str) -> R<Vec<u8>> {
         ])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
-        .await?;
+        .kill_on_drop(true)
+        .status();
+    let status = tokio::time::timeout(std::time::Duration::from_secs(300), run).await.map_err(|_| AppError(StatusCode::GATEWAY_TIMEOUT, "Le navigateur n'a pas répondu en 5 minutes : export PDF abandonné".into()))??;
     let data = std::fs::read(&out).map_err(|_| AppError(StatusCode::INTERNAL_SERVER_ERROR, format!("Le navigateur n'a pas produit de PDF (code {status})")))?;
-    let _ = std::fs::remove_dir_all(&dir);
     Ok(data)
 }
 
@@ -1096,67 +1269,119 @@ fn deaccent(c: char) -> char {
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-async fn export_page(State(s): State<AppState>, Path((id, fmt)): Path<(i64, String)>) -> R<Response> {
-    let (title, data) = {
-        let c = s.db.lock().unwrap();
-        let page = page_row(&c, id)?.ok_or_else(not_found)?;
-        let title = page["title"].as_str().unwrap_or("page").to_string();
-        let pages = if page["kind"] == "dossier" { folder_pages(&c, page)? } else { vec![ExportPage { page, depth: 0 }] };
-        match fmt.as_str() {
-            "docx" => (title.clone(), Some(build_docx(&c, Some(id), None)?)),
-            "xlsx" => (title, Some(build_xlsx(&c, &pages)?)),
-            "pdf" => (title, None),
-            _ => return Err(bad("Format inconnu")),
-        }
-    };
-    match (fmt.as_str(), data) {
-        ("docx", Some(d)) => Ok(file_response(d, DOCX, &format!("{title}.docx"))),
-        ("xlsx", Some(d)) => Ok(file_response(d, XLSX, &format!("{title}.xlsx"))),
-        _ => Ok(file_response(render_pdf(s.port, &format!("/page/{id}")).await?, "application/pdf", &format!("{title}.pdf"))),
-    }
+async fn export_page(State(s): State<AppState>, Path((id, fmt)): Path<(i64, String)>) -> R<Response> { export_file(&s, "page", id, &fmt).await }
+
+async fn export_space(State(s): State<AppState>, Path((id, fmt)): Path<(i64, String)>) -> R<Response> { export_file(&s, "space", id, &fmt).await }
+
+async fn export_file(s: &AppState, scope: &str, id: i64, fmt: &str) -> R<Response> {
+    let (name, data) = export_bytes(s, scope, id, fmt).await?;
+    let mime = match fmt { "docx" => DOCX, "xlsx" => XLSX, _ => "application/pdf" };
+    Ok(file_response(data, mime, &format!("{name}.{fmt}")))
 }
 
-async fn export_space(State(s): State<AppState>, Path((id, fmt)): Path<(i64, String)>) -> R<Response> {
-    let (name, data) = {
+/// Travail long en lecture, sur sa propre connexion : l'interface reste utilisable pendant l'export.
+async fn in_background<T: Send + 'static>(s: &AppState, f: impl FnOnce(&Connection) -> R<T> + Send + 'static) -> R<T> {
+    let db = s.db.clone();
+    tokio::task::spawn_blocking(move || f(&db.reader()?)).await?
+}
+
+fn export_name(c: &Connection, scope: &str, id: i64) -> R<String> {
+    let sql = match scope { "page" => "SELECT title FROM pages WHERE id=?1", "space" => "SELECT name FROM spaces WHERE id=?1", _ => return Err(bad("Portée inconnue")) };
+    c.query_row(sql, [id], |r| r.get(0)).map_err(|_| not_found())
+}
+
+/// Fichier exporté : nom (sans extension) et contenu.
+async fn export_bytes(s: &AppState, scope: &str, id: i64, fmt: &str) -> R<(String, Vec<u8>)> {
+    let (page, space) = match scope { "page" => (Some(id), None), "space" => (None, Some(id)), _ => return Err(bad("Portée inconnue")) };
+    if !["docx", "xlsx", "pdf"].contains(&fmt) { return Err(bad("Format inconnu")); }
+    let (f, sc) = (fmt.to_string(), scope.to_string());
+    let (name, data) = in_background(s, move |c| {
+        let name = export_name(c, &sc, id)?;
+        let data = match f.as_str() {
+            "docx" => Some(build_docx(c, page, space)?),
+            "xlsx" => Some(build_xlsx(c, &export_list(c, page, space)?)?),
+            _ => None,
+        };
+        Ok((name, data))
+    }).await?;
+    let data = match data { Some(d) => d, None => render_pdf(s.port, &format!("/{scope}/{id}")).await? };
+    Ok((name, data))
+}
+
+/// Dossier OneDrive proposé pour l'export (celui du dossier de la page, ou la racine du projet).
+async fn export_target(State(s): State<AppState>, Path((scope, id)): Path<(String, i64)>) -> R<Json<serde_json::Value>> {
+    let c = s.db.lock().unwrap();
+    let dir = if scope == "page" { crate::fichiers::export_dir(&c, Some(id), None) } else { crate::fichiers::export_dir(&c, None, Some(id)) };
+    let space = if scope == "page" { c.query_row("SELECT COALESCE(space_id,0) FROM pages WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) } else { id };
+    let root = crate::fichiers::space_root(&c, space);
+    Ok(Json(serde_json::json!({
+        "dir": dir.as_ref().map(|d| d.to_string_lossy()),
+        "rel": match (&root, &dir) { (Some(r), Some(d)) => d.strip_prefix(r).ok().map(|x| x.to_string_lossy().replace('\\', "/")), _ => None },
+        "root_ok": root.as_ref().is_some_and(|r| r.is_dir()),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct SaveIn {
+    /// Dossier choisi ; vide = dossier OneDrive de la page / du projet
+    #[serde(default)]
+    dir: String,
+    /// Fichier déjà présent : « replace » le remplace, « both » garde les deux ; sinon la question est posée
+    #[serde(default)]
+    mode: String,
+}
+
+/// Enregistre l'export directement dans un dossier (OneDrive du projet ou dossier local).
+async fn export_save(State(s): State<AppState>, Path((scope, id, fmt)): Path<(String, i64, String)>, Json(b): Json<SaveIn>) -> R<Json<serde_json::Value>> {
+    let dir = if b.dir.trim().is_empty() {
         let c = s.db.lock().unwrap();
-        let name: String = c.query_row("SELECT name FROM spaces WHERE id=?1", [id], |r| r.get(0)).map_err(|_| not_found())?;
-        let pages = space_pages(&c, id)?;
-        match fmt.as_str() {
-            "docx" => (name.clone(), Some(build_docx(&c, None, Some(id))?)),
-            "xlsx" => (name, Some(build_xlsx(&c, &pages)?)),
-            "pdf" => (name, None),
-            _ => return Err(bad("Format inconnu")),
-        }
+        if scope == "page" { crate::fichiers::export_dir(&c, Some(id), None) } else { crate::fichiers::export_dir(&c, None, Some(id)) }
+            .ok_or_else(|| bad("Pas de dossier OneDrive défini pour cet élément"))?
+    } else { std::path::PathBuf::from(b.dir.trim()) };
+    std::fs::create_dir_all(&dir).map_err(|e| bad(format!("Dossier {} inaccessible : {e}", dir.display())))?;
+    let name = export_name(&s.db.lock().unwrap(), &scope, id)?;
+    let base = crate::fichiers::safe_name(&name);
+    // Un document de projet suivi par SilverDoc n'est jamais écrasé par un export
+    let tracked = |p: &std::path::Path| -> bool {
+        let c = s.db.lock().unwrap();
+        let ids: Vec<i64> = c.prepare("SELECT id FROM pages WHERE kind='fichier'").and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+        ids.into_iter().any(|i| crate::fichiers::file_path(&c, i).as_deref() == Some(p))
     };
-    match (fmt.as_str(), data) {
-        ("docx", Some(d)) => Ok(file_response(d, DOCX, &format!("{name}.docx"))),
-        ("xlsx", Some(d)) => Ok(file_response(d, XLSX, &format!("{name}.xlsx"))),
-        _ => Ok(file_response(render_pdf(s.port, &format!("/space/{id}")).await?, "application/pdf", &format!("{name}.pdf"))),
+    let mut path = dir.join(format!("{base}.{fmt}"));
+    let mut n = 2;
+    let keep = |p: &std::path::Path| tracked(p) || crate::fichiers::locked_by(p).is_some();
+    if b.mode.is_empty() && path.exists() && !keep(&path) { return Ok(Json(crate::fichiers::already_there(&path))); }
+    while path.exists() && (b.mode == "both" || keep(&path)) {
+        path = dir.join(format!("{base} - export {n}.{fmt}"));
+        n += 1;
     }
+    let (_, data) = export_bytes(&s, &scope, id, &fmt).await?;
+    crate::fichiers::write_whole(&path, &data).map_err(|e| bad(format!("Écriture de {} impossible : {e}", path.display())))?;
+    crate::fichiers::ignore_written(&s.db.lock().unwrap(), &path);
+    Ok(Json(serde_json::json!({"path": path.to_string_lossy()})))
 }
 
 async fn export_db(State(s): State<AppState>, Path(id): Path<i64>) -> R<Response> {
-    let c = s.db.lock().unwrap();
-    let name: String = c.query_row("SELECT name FROM dbs WHERE id=?1", [id], |r| r.get(0)).map_err(|_| not_found())?;
-    Ok(file_response(build_db_xlsx(&c, id)?, XLSX, &format!("schema-{name}.xlsx")))
+    let (name, data) = in_background(&s, move |c| {
+        let name: String = c.query_row("SELECT name FROM dbs WHERE id=?1", [id], |r| r.get(0)).map_err(|_| not_found())?;
+        Ok((name, build_db_xlsx(c, id)?))
+    }).await?;
+    Ok(file_response(data, XLSX, &format!("schema-{name}.xlsx")))
 }
 
 async fn annotated_shot(State(s): State<AppState>, Path((id, block)): Path<(i64, String)>) -> R<Response> {
-    let c = s.db.lock().unwrap();
-    let page = page_row(&c, id)?.ok_or_else(not_found)?;
-    let b = blocks(&page).into_iter().find(|b| b["id"].as_str() == Some(block.as_str())).ok_or_else(not_found)?;
-    let (png, _, _) = shot_png(&c, &b).ok_or_else(not_found)?;
+    let png = in_background(&s, move |c| {
+        let page = page_row(c, id)?.ok_or_else(not_found)?;
+        let b = blocks(&page).iter().find(|b| b["id"].as_str() == Some(block.as_str())).ok_or_else(not_found)?;
+        Ok(shot_png(c, b).ok_or_else(not_found)?.0)
+    }).await?;
     Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
-}
-
-#[allow(dead_code)]
-pub fn unused(_: Value) -> Value {
-    json!(null)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn exports_build() {
         let db = crate::db::open_memory().unwrap();
@@ -1181,13 +1406,13 @@ mod tests {
         c.execute("UPDATE pages SET content=?1 WHERE id=?2", rusqlite::params![p["content"].to_string(), id]).unwrap();
         let p = page_row(&c, id).unwrap().unwrap();
         assert_eq!(field_number(&blocks(&p), blocks(&p).iter().find(|b| b["name"] == "Code client").unwrap()), Some(1));
-        let pages = vec![ExportPage { page: p, depth: 0 }];
+        let pages = vec![(0, p)];
         let d = build_docx(&c, Some(id), None).unwrap();
         assert!(d.starts_with(b"PK"));
         let x = build_xlsx(&c, &pages).unwrap();
         assert!(x.starts_with(b"PK"));
         let space: i64 = c.query_row("SELECT id FROM spaces WHERE name='SilverCS'", [], |r| r.get(0)).unwrap();
-        let all = space_pages(&c, space).unwrap();
+        let all = pages_under(&c, space, None).unwrap();
         assert!(all.len() >= 3);
         assert!(build_docx(&c, None, Some(space)).unwrap().starts_with(b"PK"));
         let dbid: i64 = c.query_row("SELECT id FROM dbs", [], |r| r.get(0)).unwrap();

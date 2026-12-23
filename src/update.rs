@@ -382,7 +382,8 @@ async fn bye(State(s): State<AppState>, body: String) -> Json<Value> {
 }
 
 fn shutdown(db: &crate::db::Db) -> ! {
-    if let Ok(c) = db.lock() { let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"); }
+    let Ok(c) = db.lock();
+    let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
     crate::say!("SilverDoc arrêté.");
     std::process::exit(0)
 }

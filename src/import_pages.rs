@@ -73,6 +73,8 @@ fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i
     let old_blocks = old.and_then(|o| o["blocks"].as_array()).cloned().unwrap_or_default();
     // Les captures placées dans le texte (cap_…) sont gérées avec le texte, pas dans « Écran et champs »
     let mut old_shots: Vec<Value> = old_blocks.iter().filter(|b| b["type"] == "screenshot" && !b["id"].as_str().unwrap_or("").starts_with("cap_")).cloned().collect();
+    // Une capture ajoutée à la main ailleurs dans la page reste où elle est (voir `keep_manual`)
+    if let Some(old) = old { if old_shots.iter().any(|b| from_import(old, b)) { old_shots.retain(|b| from_import(old, b)); } else if fields.is_empty() { old_shots.clear(); } }
     // Une capture fournie dans le fichier ne remplace qu'une capture vide (jamais une capture déjà posée).
     let has_old_image = old_shots.iter().any(|s| s["image_id"].is_i64());
     if new_image.is_some() && !has_old_image { old_shots.clear(); }
@@ -137,6 +139,91 @@ fn build_content(p: &Value, idx: usize, old: Option<&Value>, new_image: Option<i
     json!({"blocks": blocks, "meta": {"deps": deps, "tables": tables}})
 }
 
+/// Empreinte du contenu d'un bloc, sans son identifiant ni ses valeurs vides.
+fn mark(b: &Value) -> String {
+    let empty = |v: &Value| v.is_null() || *v == json!("") || *v == json!(false) || *v == json!([]);
+    let kept: serde_json::Map<String, Value> = b.as_object().into_iter().flatten().filter(|(k, v)| *k != "id" && !empty(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    // FNV-1a : la même empreinte quelle que soit la version de SilverDoc
+    let h = Value::Object(kept).to_string().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, x| (h ^ x as u64).wrapping_mul(0x0100_0000_01b3));
+    format!("{h:x}")
+}
+
+/// Ce bloc vient-il du dernier import (et non d'un ajout à la main) ? Les pages importées avant que
+/// SilverDoc ne le note sont reconnues à la forme de leurs identifiants (« i0_12 », « cap_… »).
+fn from_import(page: &Value, b: &Value) -> bool {
+    let id = b["id"].as_str().unwrap_or("");
+    match page["meta"]["import"]["blocks"].as_object() {
+        Some(o) => o.contains_key(id),
+        None => id.starts_with("cap_") || id.strip_prefix('i').and_then(|r| r.split_once('_')).is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())),
+    }
+}
+
+/// Note dans la page ce que l'import a produit, pour reconnaître plus tard ce qui a été ajouté ou modifié à la main.
+fn note_import(content: &mut Value) {
+    let blocks: serde_json::Map<String, Value> = content["blocks"].as_array().into_iter().flatten().filter_map(|b| Some((b["id"].as_str()?.to_string(), json!(mark(b))))).collect();
+    content["meta"]["import"] = json!({"blocks": blocks, "deps": content["meta"]["deps"], "tables": content["meta"]["tables"]});
+}
+
+/// Reprend dans le contenu importé ce qui a été fait à la main dans la page : blocs ajoutés (remis après le
+/// même voisin), blocs modifiés que le fichier n'a pas changés, dépendances ajoutées.
+/// Renvoie le nombre d'éléments gardés et de blocs modifiés des deux côtés (le fichier l'emporte).
+fn keep_manual(old: &Value, new: &mut Value) -> (usize, usize) {
+    let (mut kept, mut lost) = (0, 0);
+    let marks = old["meta"]["import"]["blocks"].as_object();
+    let mut blocks = match new["blocks"].take() { Value::Array(b) => b, _ => vec![] };
+    let fresh: Vec<String> = blocks.iter().map(mark).collect();
+    // Position de chaque bloc du fichier dans la page finale (les ajouts décalent les suivants)
+    let mut at: Vec<usize> = (0..blocks.len()).collect();
+    let mut used = vec![false; blocks.len()];
+    let known: std::collections::HashSet<String> = old["blocks"].as_array().into_iter().flatten().flat_map(|b| [Some(mark(b)), b["id"].as_str().and_then(|i| marks?.get(i)?.as_str().map(String::from))]).flatten().collect();
+    let mut last: Option<usize> = None; // dernier bloc du fichier dépassé
+    let mut pos = 0;
+    for b in old["blocks"].as_array().into_iter().flatten() {
+        let id = b["id"].as_str().unwrap_or("");
+        let special = b["type"] == "screenshot" || b["type"] == "field";
+        if from_import(old, b) {
+            let origin = marks.and_then(|m| m.get(id)).and_then(Value::as_str).map(String::from).unwrap_or_else(|| mark(b));
+            let find = |ok: &dyn Fn(usize) -> bool| (0..fresh.len()).find(|&i| !used[i] && ok(i));
+            let src = |i: usize| &blocks[at[i]];
+            let hit = find(&|i| if special { src(i)["type"] == b["type"] && if b["type"] == "field" { src(i)["name"] == b["name"] } else { src(i)["id"] == b["id"] } } else { fresh[i] == origin })
+                .or_else(|| if b["type"] == "heading" { find(&|i| src(i)["type"] == "heading" && src(i)["text"] == b["text"]) } else { None });
+            let edited = !special && marks.is_some() && mark(b) != origin;
+            match hit {
+                Some(i) => {
+                    used[i] = true;
+                    if edited { let id = blocks[at[i]]["id"].take(); blocks[at[i]] = b.clone(); blocks[at[i]]["id"] = id; kept += 1; }
+                    last = Some(i);
+                    pos = at[i] + 1;
+                }
+                None => {
+                    if edited { lost += 1; }
+                    // Remplacé dans le fichier par un nouveau texte au même endroit : la suite se place après lui
+                    let next = last.map_or(0, |l| l + 1);
+                    if next < fresh.len() && !used[next] && blocks[at[next]]["type"] != "heading" && !known.contains(&fresh[next]) { used[next] = true; last = Some(next); pos = at[next] + 1; }
+                }
+            }
+            continue;
+        }
+        // Ajouté à la main
+        let blank = ["text", "items", "rows", "code", "image_id", "name", "data", "caption"].iter().all(|k| b[*k].is_null() || b[*k] == json!("") || b[*k] == json!([]));
+        let there = blocks.iter().any(|n| n["id"] == b["id"] || (b["type"] == "field" && n["type"] == "field" && n["name"] == b["name"]));
+        if blank || there { continue; }
+        blocks.insert(pos, b.clone());
+        for a in at.iter_mut().filter(|a| **a >= pos) { *a += 1; }
+        pos += 1;
+        kept += 1;
+    }
+    new["blocks"] = json!(blocks);
+    for (list, key) in [("deps", "code"), ("tables", "table")] {
+        let same = |a: &Value, b: &Value| a[key].as_str().unwrap_or("").eq_ignore_ascii_case(b[key].as_str().unwrap_or("")) && a["kind"] == b["kind"];
+        let imported = old["meta"]["import"][list].as_array().cloned().unwrap_or_default();
+        let mine: Vec<Value> = old["meta"][list].as_array().into_iter().flatten().filter(|d| !imported.iter().any(|i| same(i, d)) && !new["meta"][list].as_array().into_iter().flatten().any(|n| same(n, d))).cloned().collect();
+        kept += mine.len();
+        if let Some(a) = new["meta"][list].as_array_mut() { a.extend(mine); }
+    }
+    (kept, lost)
+}
+
 /// Décode une capture fournie en `data:image/png;base64,...` (ou base64 brut).
 /// Une image citée par son nom de fichier (« 03-validation.png ») et non jointe à l'import.
 fn is_file_name(src: &str) -> bool {
@@ -152,9 +239,10 @@ fn decode_image(src: &str) -> Result<(String, Vec<u8>, u32, u32), String> {
     let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
     let data = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| format!("base64 invalide : {e}"))?;
     let fmt = image::guess_format(&data).map_err(|e| format!("format inconnu : {e}"))?;
-    let img = image::load_from_memory(&data).map_err(|e| format!("image illisible : {e}"))?;
     let mime = match fmt { image::ImageFormat::Jpeg => "image/jpeg", image::ImageFormat::Png => "image/png", _ => return Err("seuls PNG et JPEG sont acceptés".into()) };
-    Ok((mime.into(), data, img.width(), img.height()))
+    // Les dimensions suffisent : décoder toute l'image ralentirait beaucoup un import illustré
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&data), fmt).into_dimensions().map_err(|e| format!("image illisible : {e}"))?;
+    Ok((mime.into(), data, w, h))
 }
 
 fn resolve_parent(c: &Connection, space: i64, parent: &str) -> rusqlite::Result<Option<i64>> {
@@ -163,9 +251,9 @@ fn resolve_parent(c: &Connection, space: i64, parent: &str) -> rusqlite::Result<
     }
     match parent.split_once(':') {
         Some((k, code)) if normalize_kind(k).is_some() => c
-            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE", params![normalize_kind(k).unwrap(), code.trim()], |r| r.get(0))
+            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE ORDER BY space_id IS ?3 DESC, id", params![normalize_kind(k).unwrap(), code.trim(), space], |r| r.get(0))
             .optional(),
-        _ => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE", params![space, parent], |r| r.get(0)).optional(),
+        _ => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE ORDER BY kind='dossier' DESC, id", params![space, parent], |r| r.get(0)).optional(),
     }
 }
 
@@ -177,12 +265,14 @@ fn find_existing(c: &Connection, space: i64, kind: &str, code: &str, title: &str
     let wanted = if replaces.is_empty() { title } else { replaces };
     if !code.is_empty() {
         return c
-            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE ORDER BY id", params![kind, code, wanted], |r| r.get(0))
+            .query_row("SELECT id FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE AND title=?3 COLLATE NOCASE ORDER BY space_id IS ?4 DESC, id", params![kind, code, wanted, space], |r| r.get(0))
             .optional();
     }
     match resolve_parent(c, space, parent)? {
+        // Parent demandé mais pas encore créé : la page est forcément nouvelle
+        None if !parent.is_empty() => Ok(None),
         Some(p) => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND parent_id=?3", params![space, wanted, p], |r| r.get(0)).optional(),
-        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND kind=?3", params![space, wanted, kind], |r| r.get(0)).optional(),
+        None => c.query_row("SELECT id FROM pages WHERE is_template=0 AND space_id=?1 AND title=?2 COLLATE NOCASE AND kind=?3 ORDER BY parent_id IS NULL DESC, id", params![space, wanted, kind], |r| r.get(0)).optional(),
     }
 }
 
@@ -190,8 +280,8 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
     let pages = data.get("pages").and_then(Value::as_array).ok_or_else(|| bad("Clé \"pages\" manquante ou invalide"))?;
     let mut warnings: Vec<String> = vec![];
     let mut actions: Vec<Value> = vec![];
-    c.execute_batch("BEGIN")?;
-    let res = (|| -> R<()> {
+    let tx = c.unchecked_transaction()?; // annulée si elle n'est pas validée à la fin
+    {
         let space = match space_id {
             Some(id) => id,
             None => {
@@ -207,6 +297,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             }
         };
         let mut created: Vec<(i64, String)> = vec![];
+        let mut new_pages = std::collections::HashSet::new();
         for (i, p) in pages.iter().enumerate() {
             let title = st(p, "title");
             if title.is_empty() {
@@ -221,7 +312,9 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 }
             };
             let code = st(p, "code");
-            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), st(p, "replaces"))?;
+            let existing = find_existing(c, space, kind, code, title, st(p, "parent"), st(p, "replaces"))?
+                // Deux pages de même titre dans le fichier : deux pages, la seconde n'écrase pas la première
+                .filter(|id| kind == "dossier" || !new_pages.contains(id));
             if existing.is_none() && !code.is_empty() {
                 let same: Vec<String> = c
                     .prepare("SELECT title FROM pages WHERE is_template=0 AND kind=?1 AND code=?2 COLLATE NOCASE")?
@@ -239,7 +332,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 let id = match existing {
                     Some(id) => id,
                     None => {
-                        let id = insert_page(c, &PageIn { title: title.into(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: Some(st(p, "summary").into()), content: Some(json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": {"color": if st(p, "color").is_empty() { "#1e3a8a" } else { st(p, "color") }, "icon": st(p, "icon")}})), is_template: false, template_id: None, module: None, author: author.to_string() })?;
+                        let id = insert_page(c, &PageIn { title: title.into(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: Some(st(p, "summary").into()), content: Some(json!({"blocks": [], "meta": {"deps": [], "tables": []}, "folder": {"color": if st(p, "color").is_empty() { "#1e3a8a" } else { st(p, "color") }, "icon": st(p, "icon")}})), is_template: false, template_id: None, module: None, base_rev: None, author: author.to_string() })?;
                         actions.push(json!({"action": "création", "title": title, "kind": "dossier", "code": ""}));
                         id
                     }
@@ -285,29 +378,36 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             if no_image > 0 {
                 warnings.push(format!("« {title} » : {no_image} capture(s) sans image, à coller ensuite dans la page (bloc « Capture » vide, Ctrl+V)"));
             }
-            let content = build_content(p, i, old_content.as_ref(), new_image, &caps);
+            let mut content = build_content(p, i, old_content.as_ref(), new_image, &caps);
+            note_import(&mut content);
+            let (kept, lost) = old_content.as_ref().map(|o| keep_manual(o, &mut content)).unwrap_or((0, 0));
+            if lost > 0 { warnings.push(format!("« {title} » : {lost} bloc(s) modifié(s) à la main ont aussi changé dans le fichier, la version du fichier est prise (la vôtre reste dans l'historique de la page)")); }
+            // Résumé ou module absent du fichier : celui saisi dans SilverDoc est gardé
+            let given = |k: &str| Some(st(p, k).to_string()).filter(|v| !v.is_empty());
             let input = PageIn {
                 title: title.into(),
                 space_id: Some(space),
                 parent_id: None,
                 kind: Some(kind.into()),
                 code: Some(code.into()),
-                summary: Some(st(p, "summary").into()),
+                summary: given("summary"),
                 content: Some(content),
                 is_template: false,
                 template_id: None,
-                module: Some(st(p, "module").into()),
+                module: given("module"),
+                base_rev: None,
                 author: author.to_string(),
             };
             let id = match existing {
                 Some(id) => {
                     let old_title: String = c.query_row("SELECT title FROM pages WHERE id=?1", [id], |r| r.get(0))?;
                     write_page(c, id, &input)?;
-                    actions.push(json!({"action": "mise à jour", "title": title, "old_title": old_title, "page_id": id, "kind": kind, "code": code}));
+                    actions.push(json!({"action": "mise à jour", "title": title, "old_title": old_title, "page_id": id, "kind": kind, "code": code, "kept": kept}));
                     id
                 }
                 None => {
                     let id = insert_page(c, &input)?;
+                    new_pages.insert(id);
                     actions.push(json!({"action": "création", "title": title, "kind": kind, "code": code}));
                     id
                 }
@@ -325,7 +425,7 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
             let mut pid = resolve_parent(c, space, &parent)?;
             if pid.is_none() && !parent.contains(':') {
                 // Parent inconnu : un dossier de rangement à ce nom est créé (jamais une page)
-                let fid = insert_page(c, &PageIn { title: parent.clone(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: None, content: None, is_template: false, template_id: None, module: None, author: author.to_string() })?;
+                let fid = insert_page(c, &PageIn { title: parent.clone(), space_id: Some(space), parent_id: None, kind: Some("dossier".into()), code: Some(String::new()), summary: None, content: None, is_template: false, template_id: None, module: None, base_rev: None, author: author.to_string() })?;
                 actions.push(json!({"action": "création", "title": parent, "kind": "dossier", "code": ""}));
                 pid = Some(fid);
             }
@@ -337,14 +437,8 @@ pub fn run_import(c: &Connection, data: &Value, dry_run: bool, space_id: Option<
                 _ => warnings.push(format!("Page parente « {parent} » introuvable : page laissée à la racine")),
             }
         }
-        Ok(())
-    })();
-    if res.is_err() || dry_run {
-        c.execute_batch("ROLLBACK")?;
-    } else {
-        c.execute_batch("COMMIT")?;
     }
-    res?;
+    if dry_run { tx.rollback()?; } else { tx.commit()?; }
     Ok(json!({"dry_run": dry_run, "actions": actions, "warnings": warnings}))
 }
 
@@ -391,6 +485,58 @@ mod tests {
         assert!(blocks.iter().any(|b| b["name"] == "Code client" && b["zone"] == "z1"));
         let parent: Option<i64> = c.query_row("SELECT parent_id FROM pages WHERE id=?1", [id], |r| r.get(0)).unwrap();
         assert!(parent.is_some());
+    }
+
+    #[test]
+    fn blocks_added_by_hand_survive_a_new_import() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let file = |md: &str| json!({"format": "silverdoc-pages/1", "pages": [{"type": "prog", "code": "P1", "title": "P", "markdown": md, "uses": {"ve": ["SOC"]}}]});
+        run_import(&c, &file("## Rôle\n\nTexte A\n\n## Règles\n\nTexte B\n\nTexte C"), false, None, "test").unwrap();
+        let id: i64 = c.query_row("SELECT id FROM pages WHERE code='P1'", [], |r| r.get(0)).unwrap();
+        let get = || page_row(&c, id).unwrap().unwrap()["content"].clone();
+        let texts = |v: &Value| v["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap_or("?").to_string()).collect::<Vec<_>>();
+        let mut p = get();
+        assert_eq!(texts(&p), ["Rôle", "Texte A", "Règles", "Texte B", "Texte C"]);
+        let b = p["blocks"].as_array_mut().unwrap();
+        b[3]["text"] = json!("Texte B corrigé");
+        b.push(json!({"id": "u3", "type": "heading", "text": "Ma section"}));
+        b.push(json!({"id": "u4", "type": "screenshot", "image_id": 7, "zones": []}));
+        b.push(json!({"id": "u5", "type": "text", "text": ""}));
+        b.insert(2, json!({"id": "u1", "type": "text", "text": "Remarque"}));
+        b.insert(0, json!({"id": "u0", "type": "callout", "text": "Attention"}));
+        p["meta"]["deps"].as_array_mut().unwrap().push(json!({"kind": "ve", "code": "DEPOT", "note": ""}));
+        let save = |v: &Value| c.execute("UPDATE pages SET content=?1 WHERE id=?2", params![v.to_string(), id]).unwrap();
+        save(&p);
+        // Le fichier a changé « Texte A » et ajouté un paragraphe ; il n'a pas touché à « Texte B »
+        let r = run_import(&c, &file("## Rôle\n\nTexte A2\n\n## Règles\n\nTexte B\n\nTexte C\n\nTexte D"), false, None, "test").unwrap();
+        let p = get();
+        assert_eq!(texts(&p), ["Attention", "Rôle", "Texte A2", "Remarque", "Règles", "Texte B corrigé", "Texte C", "Ma section", "?", "Texte D"]);
+        assert_eq!((p["meta"]["deps"].as_array().unwrap().len(), r["actions"][0]["kept"].as_i64()), (2, Some(6)));
+        // Encore une fois : rien n'est doublé ni perdu
+        let r = run_import(&c, &file("## Rôle\n\nTexte A2\n\n## Règles\n\nTexte B3\n\nTexte C"), false, None, "test").unwrap();
+        assert_eq!(texts(&get()), ["Attention", "Rôle", "Texte A2", "Remarque", "Règles", "Texte B3", "Texte C", "Ma section", "?"]);
+        assert!(r["warnings"][0].as_str().unwrap().contains("modifié"), "{r}");
+        // Page importée par une ancienne version : les ajouts sont reconnus à leur identifiant
+        let mut p = get();
+        p["meta"].as_object_mut().unwrap().remove("import");
+        save(&p);
+        run_import(&c, &file("## Rôle\n\nNouveau"), false, None, "test").unwrap();
+        assert_eq!(texts(&get()), ["Attention", "Rôle", "Nouveau", "Remarque", "Ma section", "?"]);
+    }
+
+    #[test]
+    fn same_titles_in_a_file_stay_two_pages() {
+        let db = crate::db::open_memory().unwrap();
+        let c = db.lock().unwrap();
+        crate::db::seed(&c).unwrap();
+        let data = json!({"format": "silverdoc-pages/1", "pages": [
+            {"type": "libre", "title": "Contrôles", "markdown": "premier"}, {"type": "libre", "title": "Contrôles", "markdown": "second"}]});
+        run_import(&c, &data, false, None, "test").unwrap();
+        let text: Vec<String> = c.prepare("SELECT content FROM pages WHERE title='Contrôles' ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert_eq!(text.len(), 2);
+        assert!(text[0].contains("premier") && text[1].contains("second"));
     }
 
     #[test]
