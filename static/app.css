@@ -705,6 +705,16 @@ label.logo-box { height: auto; min-height: 84px; padding: 8px; } label.logo-box 
 .upd-conf { margin-top: 10px; border: 1px solid var(--line-2, #e5e7eb); border-radius: 12px; padding: 8px 12px; }
 .upd-conf summary { cursor: pointer; font-weight: 600; }
 .upd-conf .hint { color: var(--muted); font-size: 12.5px; }
+.settings-btn.has-alert { position: relative; }
+.settings-btn.has-alert::before { content: ""; position: absolute; top: 3px; left: 3px; width: 9px; height: 9px; border-radius: 50%; background: #ff9500; box-shadow: 0 0 0 2px #fff; }
+.bak-dir { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bak-dir .input { flex: 1; min-width: 260px; }
+.bak-opts { display: flex; gap: 20px; flex-wrap: wrap; margin: 12px 0; }
+.bak-list { max-height: 230px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.bak-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+.bak-row + .bak-row { border-top: 1px solid var(--line); }
+.bak-row > div { flex: 1; min-width: 0; }
+.bak-row small, .bak-note { color: var(--muted); font-size: 12.5px; }
 .ok-pill, .warn-pill { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 8px; margin-left: 6px; }
 .ok-pill { background: rgba(52, 199, 89, .16); color: #1d6b34; }
 .warn-pill { background: rgba(255, 149, 0, .18); color: #8a4b00; }

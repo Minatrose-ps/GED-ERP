@@ -267,6 +267,16 @@ fn backup_dir(db_path: &str) -> std::path::PathBuf {
     std::path::Path::new(db_path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).join("backups")
 }
 
+/// Met à niveau une copie à restaurer, avant de s'en servir (contrôle de version puis migrations).
+pub fn preparer(conn: &Connection) -> anyhow::Result<()> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !has_table(conn, "pages")? || v == 0 { anyhow::bail!("Ce fichier n'est pas une base SilverDoc"); }
+    if v > SCHEMA_VERSION { anyhow::bail!("Cette sauvegarde vient d'une version plus récente de SilverDoc : installez d'abord la dernière version"); }
+    setup(conn)?;
+    migrate_from(conn, v)?;
+    Ok(conn.execute_batch(INDEXES)?)
+}
+
 fn has_table(conn: &Connection, name: &str) -> anyhow::Result<bool> {
     Ok(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get::<_, i64>(0))? > 0)
 }

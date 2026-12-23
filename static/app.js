@@ -6,6 +6,7 @@ import { viewEdit, viewHome, viewPage, viewSpace, viewTemplates } from "./pages.
 import { askUser, renderBrand, renderUser } from "./reglages.js";
 import { autoCheckUpdate, setUpdateBadge } from "./maj.js";
 import { viewImport } from "./import.js";
+import { watchBackup } from "./sauvegarde.js";
 import { renderDbList, renderSchema } from "./schema.js";
 import { renderTemplateEditor } from "./tpleditor.js";
 import "./theme.js";
@@ -75,4 +76,4 @@ async function checkLastDoc() {
   if (!p || p.is_template) docLink("");
 }
 addEventListener("silverdoc:connecte", () => { renderUser(); renderBrand(); if (!state.spaces.length) return; loadTree(); if (!state.editor) route(); });
-(async () => { await start(); renderUser(); renderBrand(); await loadSpaces(); state.ready = loadTree(); await route(); checkLastDoc(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); })();
+(async () => { await start(); renderUser(); renderBrand(); await loadSpaces(); state.ready = loadTree(); await route(); checkLastDoc(); askUser(); setUpdateBadge(localStorage.getItem("updAvail") === "1"); autoCheckUpdate(); watchBackup(); })();
