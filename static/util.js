@@ -9,7 +9,9 @@ export const KIND_COLORS = { libre: "#475569", page: "#475569", menu: "#0369a1",
 export const REF_KINDS = ["ve", "param", "menu", "prog", "ecran", "procedure", "page", "table", "db"];
 
 /** Forme de recherche : minuscules sans accents, même longueur que le texte d'origine (« Désignation » → « designation »). */
-export const fold = (s) => Array.from(String(s ?? ""), (c) => { const d = c.normalize("NFD")[0].toLowerCase(); return d === "œ" ? "o" : d === "æ" ? "a" : d === "’" ? "'" : d.length === 1 ? d : c; }).join("");
+export const fold = (s) => { const t = String(s ?? ""); return ASCII.test(t) ? t.toLowerCase() : Array.from(t, foldChar).join(""); };
+const ASCII = /^[\x00-\x7f]*$/;
+const foldChar = (c) => { const d = c.normalize("NFD")[0].toLowerCase(); return d === "œ" ? "o" : d === "æ" ? "a" : d === "’" ? "'" : d.length === 1 ? d : c; };
 
 /** Encadre chaque occurrence de `q` (sans tenir compte des accents ni des majuscules) dans `root`. Renvoie les marques posées. */
 export function highlightText(root, q) {
@@ -53,10 +55,11 @@ export async function api(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.headers || {}) } };
   if (currentUser()) o.headers["X-SilverDoc-User"] = encodeURIComponent(currentUser());
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
-  const r = await fetch(path, o);
+  const r = await fetch(path, o).catch(() => { throw new Error("SilverDoc ne répond plus : relancez l'application."); });
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((data && data.error) || `Erreur ${r.status}`);
+  if (r.status === 401 && data?.login) dispatchEvent(new Event("silverdoc:connexion")); // session expirée
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Erreur ${r.status}`), { status: r.status, data });
   return data;
 }
 
@@ -65,10 +68,13 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 
-export function toast(msg, err = false) {
-  const t = h(`<div class="toast ${err ? "err" : ""}">${esc(msg)}</div>`);
+/** Message bref en bas de l'écran. `action` : { label, run } ajoute un bouton (ex. « Annuler ») et le laisse plus longtemps. */
+export function toast(msg, err = false, action = null) {
+  document.querySelector(".toast")?.remove();
+  const t = h(`<div class="toast ${err ? "err" : ""}" role="status">${esc(msg)}${action ? `<button>${esc(action.label)}</button>` : ""}</div>`);
+  if (action) t.querySelector("button").onclick = () => { t.remove(); action.run(); };
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), err ? 6000 : 2600);
+  setTimeout(() => t.remove(), action ? 10000 : err ? 6000 : 2600);
 }
 
 // ---------- Références ----------
@@ -168,15 +174,21 @@ export function mdText(src, resolved = {}) {
 export function plain(src) { return String(src ?? "").replace(/\[\[[a-z]+:([^\]|]+)(\|([^\]]+))?\]\]/gi, (_, t, __, l) => l || t).replace(/[*`]/g, ""); }
 
 // ---------- Dialogues ----------
-export function modal({ title, body, footer = "", wide = false, onClose }) {
-  const bg = h(`<div class="modal-bg"><div class="modal ${wide ? "wide" : ""}"><header>${esc(title)}<button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
+/** `back` : { label, run }, fenêtre d'où l'on vient ; ajoute « ← … » en haut à gauche.
+ *  Une fenêtre ouverte par-dessus une autre y ramène d'elle-même, sauf si elle a déjà un bouton Annuler (data-c). */
+export function modal({ title, body, footer = "", wide = false, onClose, back }) {
+  const under = $$(".modal-bg").pop();
+  if (!back && under?.dataset.title && !footer.includes("data-c>")) back = { label: under.dataset.title, run: () => {} };
+  const bg = h(`<div class="modal-bg" data-title="${esc(title)}"><div class="modal ${wide ? "wide" : ""}"><header>${back ? `<button class="btn sm m-back" data-back title="Revenir à : ${esc(back.label)}">←&nbsp;${esc(back.label)}</button>` : ""}<span>${esc(title)}</span><button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
   const mb = $(".mbody", bg);
   if (typeof body === "string") mb.innerHTML = body; else if (body) mb.appendChild(body);
   const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); onClose && onClose(); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  // Échap ne ferme que la fenêtre du dessus
+  const onKey = (e) => { if (!bg.isConnected) document.removeEventListener("keydown", onKey); else if (e.key === "Escape" && $$(".modal-bg").pop() === bg) close(); };
   document.addEventListener("keydown", onKey);
   bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
   $("[data-x]", bg).onclick = close;
+  if (back) $("[data-back]", bg).onclick = () => { close(); back.run(); };
   document.body.appendChild(bg);
   return { el: bg, body: mb, close };
 }
@@ -192,7 +204,7 @@ export function confirmBox(msg, okLabel = "Confirmer") {
 // ---------- Autocomplétion (pages typées, tables, colonnes) ----------
 /** Branche une liste de suggestions sur un champ texte. `fetcher(q)` → [{label, value, kind}] */
 export function autocomplete(input, fetcher, onPick) {
-  let list = null, items = [], sel = 0, timer = null;
+  let list = null, items = [], sel = 0, timer = null, asked = 0;
   const close = () => { list && list.remove(); list = null; };
   const render = () => {
     close();
@@ -210,7 +222,12 @@ export function autocomplete(input, fetcher, onPick) {
   const pick = (i) => { const it = items[i]; close(); if (it) onPick(it); };
   input.addEventListener("input", () => {
     clearTimeout(timer);
-    timer = setTimeout(async () => { items = await fetcher(input.value).catch(() => []); sel = 0; render(); }, 150);
+    timer = setTimeout(async () => {
+      const n = ++asked, found = await fetcher(input.value).catch(() => []);
+      // Réponse arrivée après une frappe plus récente, ou après la sortie du champ : ignorée
+      if (n !== asked || document.activeElement !== input) return;
+      items = found; sel = 0; render();
+    }, 150);
   });
   input.addEventListener("keydown", (e) => {
     if (!list) return;
@@ -293,13 +310,32 @@ export async function exportDoc(scope, id, fmt) {
       if (dir) localStorage.setItem("lastExportDir", dir);
       toast(`Export ${label} en cours…`);
       try {
-        const r = await api(`/api/export-save/${scope}/${id}/${fmt}`, { method: "POST", json: { dir: dir || "" } });
-        savedToast(r.path);
+        const r = await saveExport(`/api/export-save/${scope}/${id}/${fmt}`, dir || "");
+        if (r) savedToast(r.path);
       } catch (e) { toast(e.message, true); }
       return;
     }
   }
   return exportDownload(scope, id, fmt);
+}
+
+/** Enregistre un export ; si un fichier du même nom existe déjà, demande d'abord quoi en faire. Renvoie null si l'on renonce. */
+export async function saveExport(url, dir) {
+  const r = await api(url, { method: "POST", json: { dir } });
+  if (!r.exists) return r;
+  const mode = await new Promise((res) => {
+    const m = modal({
+      title: "Ce fichier existe déjà",
+      body: `<p style="margin-top:0"><b class="mono">${esc(r.exists)}</b>${r.mtime ? `<br><small style="color:var(--muted)">modifié le ${esc(new Date(r.mtime * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))}</small>` : ""}</p>
+        <p>Quelqu'un l'a peut-être annoté ou complété depuis le dernier export.</p>`,
+      footer: `<button class="btn" data-m="">Annuler</button><span class="grow"></span><button class="btn" data-m="replace">Remplacer</button><button class="btn primary" data-m="both">Garder les deux</button>`,
+      onClose: () => res(""),
+    });
+    $$("[data-m]", m.el).forEach((b) => (b.onclick = () => { res(b.dataset.m); m.close(); }));
+  });
+  if (!mode) return null;
+  toast("Export en cours…");
+  return api(url, { method: "POST", json: { dir, mode } });
 }
 
 /** Message « Enregistré dans … » avec ouverture du fichier ou du dossier. */
@@ -355,4 +391,19 @@ export function fileDrop(accept, label, onFile) {
   el.ondragleave = () => el.classList.remove("over");
   el.ondrop = (e) => { e.preventDefault(); el.classList.remove("over"); take(e.dataTransfer.files[0]); };
   return el;
+}
+
+/** Menu contextuel : [{ label, run, danger }] ou « - » pour un trait. */
+export function popMenu(anchor, items, ev) {
+  document.querySelector(".ctx-menu")?.remove();
+  const m = h(`<div class="ctx-menu">${items.map((x, i) => (x === "-" ? "<hr>" : `<button data-i="${i}" class="${x.danger ? "danger" : ""}">${x.label}</button>`)).join("")}</div>`);
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(ev ? ev.clientX : r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${Math.min(ev ? ev.clientY : r.bottom + 4, innerHeight - m.offsetHeight - 8)}px`;
+  const close = () => { m.remove(); document.removeEventListener("mousedown", out, true); };
+  const out = (e) => { if (!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener("mousedown", out, true));
+  addEventListener("hashchange", close, { once: true });
+  m.onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; close(); items[+b.dataset.i].run(); };
 }

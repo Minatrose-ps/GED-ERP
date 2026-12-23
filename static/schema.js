@@ -1,4 +1,6 @@
 // Bases de données : import, schéma visuel (cartes colorées, liens courbes), chemin de jointure.
+import { moveToTrash } from "./corbeille.js";
+import { pushInner, state } from "./etat.js";
 import { api, esc, h, $, $$, toast, modal, confirmBox, download, KINDS, fileDrop } from "./util.js";
 
 function askName(title, value = "") {
@@ -19,16 +21,16 @@ const ICON = {
 };
 
 // ---------- Liste des bases + import ----------
-export async function renderDbList(main) {
-  const dbs = await api("/api/dbs");
+export async function renderDbList(main, current = (p) => p) {
+  const dbs = await current(api("/api/dbs"));
   main.innerHTML = `<div class="wrap"><div class="home-hero"><h1>🗄️ Bases de données</h1><p style="color:var(--muted)">Schéma des tables et relations, pour comprendre la base et construire vos états Crystal Reports.</p></div>
     <div class="cards">${dbs.map((d) => `<div class="card"><h3>${esc(d.name)}</h3><p>${esc(d.description || d.engine || "")}</p><small style="color:var(--muted)">${d.tables} tables · ${d.relations} relations · importée le ${esc(d.imported_at)}</small>
       <div class="row" style="margin-top:10px"><a class="btn sm primary" href="#/db/${d.id}">Ouvrir le schéma</a><button class="btn sm" data-x="${d.id}">⬇ Excel</button><button class="btn sm ghost danger" data-del="${d.id}" data-name="${esc(d.name)}">🗑</button></div></div>`).join("") || `<p class="empty-hint">Aucune base importée pour l'instant.</p>`}</div>
     <div class="page-actions" style="margin-top:20px"><a class="btn primary" href="#/import/db">⬆ Importer ou mettre à jour un schéma</a></div></div>`;
   $$("[data-x]", main).forEach((b) => (b.onclick = () => download(`/api/export/db/${b.dataset.x}/xlsx`)));
   $$("[data-del]", main).forEach((b) => (b.onclick = async () => {
-    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ?`, "Supprimer"))) return;
-    await api(`/api/dbs/${b.dataset.del}`, { method: "DELETE" }); renderDbList(main);
+    if (!(await confirmBox(`Supprimer la base « ${b.dataset.name} » de la documentation (descriptions comprises) ? Elle reste 30 jours dans la corbeille.`, "Supprimer"))) return;
+    await moveToTrash(`/api/dbs/${b.dataset.del}`, `Base « ${b.dataset.name} »`); renderDbList(main);
   }));
 
 }
@@ -66,25 +68,35 @@ export function isLookup(t) {
   return /param/i.test(t.module || "") || /^PARAM/i.test(t.name);
 }
 
-/**
- * Chemins de jointure entre a et b, du plus pertinent au moins pertinent.
- * Coût = nombre de jointures + pénalité quand le chemin « pivote » sur une table parente commune
- * (A → X ← B : on rapproche A et B par une valeur partagée), plus forte si X est une table de paramétrage.
- */
-export function findPaths(tables, relations, a, b, maxPaths = 8) {
-  const byName = new Map(tables.map((t) => [t.name.toUpperCase(), t]));
-  const adj = new Map(tables.map((t) => [t.name.toUpperCase(), []]));
+/** Tables et relations sous forme de graphe (à réutiliser d'une recherche à l'autre). */
+function joinGraph(tables, relations) {
+  const byName = new Map(tables.map((t) => [t.name.toUpperCase(), t])), adj = new Map([...byName.keys()].map((n) => [n, []]));
   relations.forEach((r, i) => {
     const f = r.from_table.toUpperCase(), t = r.to_table.toUpperCase();
     if (!adj.has(f) || !adj.has(t) || f === t) return;
     adj.get(f).push({ to: t, rel: i }); adj.get(t).push({ to: f, rel: i });
   });
+  return { byName, adj };
+}
+/** Nombre de jointures entre `src` et chaque table atteignable. */
+function distances(adj, src) {
+  const d = new Map([[src, 0]]), q = [src];
+  for (const n of q) for (const e of adj.get(n)) if (!d.has(e.to)) { d.set(e.to, d.get(n) + 1); q.push(e.to); }
+  return d;
+}
+
+/**
+ * Chemins de jointure entre a et b, du plus pertinent au moins pertinent.
+ * Coût = nombre de jointures + pénalité quand le chemin « pivote » sur une table parente commune
+ * (A → X ← B : on rapproche A et B par une valeur partagée), plus forte si X est une table de paramétrage.
+ */
+export function findPaths(tables, relations, a, b, maxPaths = 8, graph = joinGraph(tables, relations)) {
+  const { byName, adj } = graph;
   const A = a.toUpperCase(), B = b.toUpperCase();
   if (A === B || !adj.has(A) || !adj.has(B)) return [];
-  const bfs = (src) => { const d = new Map([[src, 0]]), q = [src]; while (q.length) { const n = q.shift(); for (const e of adj.get(n)) if (!d.has(e.to)) { d.set(e.to, d.get(n) + 1); q.push(e.to); } } return d; };
-  const distA = bfs(A);
+  const distA = distances(adj, A);
   if (!distA.has(B)) return [];
-  const distB = bfs(B);
+  const distB = distances(adj, B);
   const limit = Math.min(distA.get(B) + 2, 8);
   const out = [];
   // Par longueur croissante : les chemins les plus courts sont toujours trouvés avant la limite de 400
@@ -114,15 +126,15 @@ export function findPaths(tables, relations, a, b, maxPaths = 8) {
 }
 
 // ---------- Schéma ----------
-export async function renderSchema(main, dbId, params) {
-  let S = await api(`/api/dbs/${dbId}`);
+export async function renderSchema(main, dbId, params, current = (p) => p) {
+  let S = await current(api(`/api/dbs/${dbId}`));
   const byName = () => new Map(S.tables.map((t) => [t.name.toUpperCase(), t]));
   let T = byName();
   const UP = (n) => String(n || "").toUpperCase();
   // Domaines d'utilisation (modules) : chacun a sa propre vue (tables ajoutées + positions)
   const normView = (v) => ({ pins: Array.isArray(v?.pins) ? v.pins.map(UP) : [], via: Array.isArray(v?.via) ? v.via.map(UP) : [], pos: v?.pos && typeof v.pos === "object" ? v.pos : {} });
   const views = new Map();
-  let MODS = [], CUSTOMS = [], adj = new Map();
+  let MODS = [], CUSTOMS = [], adj = new Map(), relsOf = new Map(), graph = null;
   function buildMods() {
     const cnt = new Map();
     S.tables.forEach((t) => cnt.set(t.module || "", (cnt.get(t.module || "") || 0) + 1));
@@ -132,7 +144,13 @@ export async function renderSchema(main, dbId, params) {
     if (cnt.has("")) MODS.push({ name: "", color: "#94a3b8", count: cnt.get("") });
     MODS.forEach((m) => { if (!views.has(m.name)) views.set(m.name, normView(null)); });
     adj = new Map(S.tables.map((t) => [UP(t.name), new Set()]));
-    S.relations.forEach((r) => { const a = UP(r.from_table), b = UP(r.to_table); if (a !== b) { adj.get(a)?.add(b); adj.get(b)?.add(a); } });
+    // Relations de chaque table (numéros dans S.relations) : évite de toutes les relire à chaque geste
+    relsOf = new Map(S.tables.map((t) => [UP(t.name), []])); graph = null;
+    S.relations.forEach((r, i) => {
+      const a = UP(r.from_table), b = UP(r.to_table);
+      relsOf.get(a)?.push(i); if (a !== b) relsOf.get(b)?.push(i);
+      if (a !== b) { adj.get(a)?.add(b); adj.get(b)?.add(a); }
+    });
   }
   buildMods();
   S.tables.forEach((t) => { t.gx = t.x; t.gy = t.y; });
@@ -144,6 +162,8 @@ export async function renderSchema(main, dbId, params) {
   const viewKey = () => `view-${dbId}-${focus}`;
   const loadView = () => JSON.parse(localStorage.getItem(viewKey()) || "null");
   const view = loadView() || { tx: 40, ty: 40, k: 0.9 };
+  let viewSave = null; // cadrage à mémoriser : écrit une fois le geste terminé
+  const flushView = () => { if (!viewSave) return; clearTimeout(viewSave.timer); localStorage.setItem(viewSave.key, JSON.stringify(viewSave.view)); viewSave = null; };
   let vis = new Set();
   const tmp = new Set(); // tables affichées le temps d'un chemin
   let showLabels = localStorage.getItem("showLabels") === "1";
@@ -159,7 +179,7 @@ export async function renderSchema(main, dbId, params) {
         <button class="btn primary sm" data-pgo>Trouver les jointures</button></div></details>
       <datalist id="tbl-list">${S.tables.map((t) => `<option value="${esc(t.name)}">${esc(t.label)}</option>`).join("")}</datalist>
     </div><div class="ss-body" data-side></div></aside>
-    <div class="canvas" data-canvas><div class="overview hidden" data-ov></div><div class="world" data-world><svg class="links" data-svg width="1" height="1"></svg></div>
+    <div class="canvas" data-canvas><div class="overview hidden" data-ov></div><div class="world" data-world><svg class="links" data-svg width="1" height="1"></svg><svg class="links live" data-live width="1" height="1"></svg></div>
       <div class="zoombar">
         <div class="grp"><button data-fit title="Tout afficher">⛶</button><button data-layout title="Réorganiser automatiquement (par module)">✣</button></div>
         <div class="grp"><button data-labels title="Afficher les libellés des champs à la place des noms techniques">Aa Libellés</button></div>
@@ -168,7 +188,7 @@ export async function renderSchema(main, dbId, params) {
       </div>
       <div class="hint-bar hidden" data-hint></div>
     </div></div>`;
-  const canvas = $("[data-canvas]", main), world = $("[data-world]", main), svg = $("[data-svg]", main), side = $("[data-side]", main);
+  const canvas = $("[data-canvas]", main), world = $("[data-world]", main), svg = $("[data-svg]", main), live = $("[data-live]", main), side = $("[data-side]", main);
   $("[data-xl]", main).onclick = () => download(`/api/export/db/${dbId}/xlsx`);
 
   // Colonnes participant à une relation (affichées en priorité, icône lien)
@@ -181,14 +201,24 @@ export async function renderSchema(main, dbId, params) {
     return m;
   };
   let FK = fkCols();
-  const visibleCols = (t) => {
-    if (t.columns.length <= MAX_ROWS + 2 || expanded.has(t.id)) return t.columns;
-    const key = (c) => c.pk || FK.has(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`) || hlCol === `${t.name}.${c.name}`.toUpperCase();
+  // Colonnes affichées d'une carte et leur rang, gardés tant que rien ne change
+  const shown = new WeakMap();
+  const cardRows = (t) => {
+    const hl = hlCol?.startsWith(`${UP(t.name)}.`) ? hlCol : null, all = expanded.has(t.id), old = shown.get(t);
+    if (old && old.fk === FK && old.hl === hl && old.all === all) return old;
+    const cols = pickCols(t, all, hl);
+    const r = { fk: FK, hl, all, cols, rank: new Map(cols.map((c, i) => [UP(c.name), i])), height: HEAD + cols.length * ROW + 8 + (cols.length < t.columns.length ? 20 : 0) };
+    shown.set(t, r);
+    return r;
+  };
+  const visibleCols = (t) => cardRows(t).cols, cardHeight = (t) => cardRows(t).height;
+  const pickCols = (t, all, hl) => {
+    if (t.columns.length <= MAX_ROWS + 2 || all) return t.columns;
+    const key = (c) => c.pk || FK.has(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`) || hl === `${t.name}.${c.name}`.toUpperCase();
     const keys = t.columns.filter(key), others = t.columns.filter((c) => !key(c));
     const keep = new Set([...keys, ...others.slice(0, Math.max(0, MAX_ROWS - keys.length))]);
     return t.columns.filter((c) => keep.has(c));
   };
-  const cardHeight = (t) => HEAD + visibleCols(t).length * ROW + 8 + (visibleCols(t).length < t.columns.length ? 20 : 0);
   const isHidden = (t) => !vis.has(UP(t.name));
   const inModule = () => focus !== "*" && focus !== "#home";
   const isCustom = () => CUSTOMS.includes(focus);
@@ -232,8 +262,8 @@ export async function renderSchema(main, dbId, params) {
   // Ordre de parcours en largeur depuis la table la plus connectée : les tables liées restent côte à côte
   function bfsOrder(ts) {
     const left = new Set(ts.map((t) => UP(t.name))), order = [];
-    while (left.size) {
-      const start = [...left].sort((a, b) => adj.get(b).size - adj.get(a).size)[0];
+    for (const start of [...left].sort((a, b) => adj.get(b).size - adj.get(a).size)) {
+      if (!left.has(start)) continue;
       const q = [start]; left.delete(start);
       while (q.length) { const n = q.shift(); order.push(T.get(n)); for (const nb of adj.get(n)) if (left.has(nb)) { left.delete(nb); q.push(nb); } }
     }
@@ -244,17 +274,17 @@ export async function renderSchema(main, dbId, params) {
     const v = views.get(focus);
     if (reset) v.pos = {};
     const own = S.tables.filter((t) => (t.module || "") === focus);
-    const placed = [], missing = [];
+    const placed = [], missing = [], done = new Set();
     if (!own.some((t) => v.pos[UP(t.name)])) {
       const order = bfsOrder(own);
       const area = order.reduce((a, t) => a + (CARD_W + 70) * (cardHeight(t) + 50), 0);
       const ncol = Math.max(1, Math.min(order.length, Math.round(Math.sqrt(area * 2) / (CARD_W + 70))));
       const colH = new Array(ncol).fill(0);
-      order.forEach((t) => { const c = colH.indexOf(Math.min(...colH)); t.x = c * (CARD_W + 70); t.y = colH[c]; colH[c] += cardHeight(t) + 50; placed.push(t); });
+      order.forEach((t) => { const c = colH.indexOf(Math.min(...colH)); t.x = c * (CARD_W + 70); t.y = colH[c]; colH[c] += cardHeight(t) + 50; placed.push(t); done.add(t); });
     }
     for (const n of vis) {
       const t = T.get(n);
-      if (placed.includes(t)) continue;
+      if (done.has(t)) continue;
       const p = v.pos[n];
       if (p) { t.x = p[0]; t.y = p[1]; placed.push(t); } else missing.push(t);
     }
@@ -287,19 +317,25 @@ export async function renderSchema(main, dbId, params) {
     }
     layoutModule(reset);
   }
-  let saveTimer = null;
+  // Positions à enregistrer : une attente par vue, pour ne rien perdre en changeant de domaine ou d'écran
+  const saves = new Map();
+  function saveSoon(key, path, json) {
+    clearTimeout(saves.get(key)?.timer);
+    const run = () => { saves.delete(key); return api(path, { method: "PUT", json: json() }).catch((e) => toast(`Positions non enregistrées : ${e.message}`, true)); };
+    saves.set(key, { run, timer: setTimeout(run, 400) });
+  }
+  const flushSaves = () => Promise.all([...saves.values()].map((s) => { clearTimeout(s.timer); return s.run(); }));
   function saveLayout() {
-    clearTimeout(saveTimer);
     if (inModule()) {
       const v = views.get(focus), m = focus;
       v.pos = {};
       vis.forEach((n) => { if (!tmp.has(n)) { const t = T.get(n); v.pos[n] = [Math.round(t.x), Math.round(t.y)]; } });
-      saveTimer = setTimeout(() => api(`/api/dbs/${dbId}/module-view`, { method: "PUT", json: { module: m, view: v } }).catch(() => {}), 400);
+      saveSoon(`m:${m}`, `/api/dbs/${dbId}/module-view`, () => ({ module: m, view: v }));
       return;
     }
     if (focus !== "*") return;
     S.tables.forEach((t) => { t.gx = t.x; t.gy = t.y; });
-    saveTimer = setTimeout(() => api(`/api/dbs/${dbId}/layout`, { method: "PUT", json: { positions: S.tables.map((t) => [t.id, t.x, t.y]) } }).catch(() => {}), 400);
+    saveSoon("*", `/api/dbs/${dbId}/layout`, () => ({ positions: S.tables.map((t) => [t.id, t.gx, t.gy]) }));
   }
 
   // ---------- Dessin ----------
@@ -312,7 +348,7 @@ export async function renderSchema(main, dbId, params) {
     const hl = inModule() ? hiddenLinks(t).length : 0;
     const isVia = isCustom() && views.get(focus).via.includes(UP(t.name));
     const ext = isExt(t) || isCustom() ? `<div class="ext-tag ${isVia ? "via" : ""}" title="${isVia ? "Table de liaison ajoutée automatiquement" : "Domaine de la table"}">${isVia ? "🔗 liaison · " : isCustom() ? "" : "↗ "}${esc(t.module || "(sans module)")}${tmp.has(UP(t.name)) ? "" : ` <b data-unpin title="Retirer de ce schéma">✕</b>`}</div>` : "";
-    return `${ext}<div class="th" data-drag>${headHtml(t)}${hl ? `<span class="lk" data-lk title="${hl} table(s) liée(s) hors de cette vue : cliquez pour les ajouter">＋${hl}</span>` : ""}<span class="menu" title="Détails">⋮</span></div><div class="cols">${cols.map((c) => {
+    return `${ext}<div class="th" data-drag>${headHtml(t)}${hl ? `<span class="lk" data-lk title="${hl} table(s) liée(s) hors de cette vue : cliquez pour les ajouter">＋${hl}</span>` : ""}<span class="menu" title="Détails">⋮</span></div><div class="cols" style="--ch:${(cols.length * ROW + (hidden > 0 ? 22 : 0)).toFixed(1)}px">${cols.map((c) => {
       const k = FK.get(`${t.name.toUpperCase()}.${c.name.toUpperCase()}`);
       const icon = c.pk ? ICON.pk : k === "fk" ? ICON.fk : k === "ref" ? ICON.idx : "";
       const lbl = showLabels && c.label;
@@ -322,12 +358,10 @@ export async function renderSchema(main, dbId, params) {
   const cards = new Map();
   function drawCards() {
     $$(".tcard", world).forEach((c) => c.remove()); cards.clear();
-    for (const t of S.tables) {
-      if (isHidden(t)) continue;
-      const el = h(`<div class="tcard${isExt(t) ? " ext" : ""}" data-t="${esc(t.name.toUpperCase())}" style="left:${t.x}px;top:${t.y}px;border-top-color:${esc(t.color || "#94a3b8")}">${cardHtml(t)}</div>`);
-      bindCard(el, t);
-      world.appendChild(el); cards.set(t.name.toUpperCase(), el);
-    }
+    const box = document.createElement("template");
+    box.innerHTML = S.tables.filter((t) => !isHidden(t)).map((t) => `<div class="tcard${isExt(t) ? " ext" : ""}" data-t="${esc(UP(t.name))}" style="left:${t.x}px;top:${t.y}px;border-top-color:${esc(t.color || "#94a3b8")}">${cardHtml(t)}</div>`).join("");
+    for (const el of box.content.children) cards.set(el.dataset.t, el);
+    world.appendChild(box.content);
     drawModuleTitles(); drawLinks(); applyHighlight();
     $("[data-hidden-note]", main)?.remove();
   }
@@ -345,8 +379,8 @@ export async function renderSchema(main, dbId, params) {
     groups.forEach((g, m) => world.appendChild(h(`<div class="mod-title" style="left:${g.x}px;top:${g.y - 74}px;color:${esc(g.color || "#475569")}">${esc(m)} <small>${g.n}</small></div>`)));
   }
   function colY(t, colName) {
-    const cols = visibleCols(t), i = cols.findIndex((c) => c.name.toUpperCase() === colName.toUpperCase());
-    return i < 0 ? t.y + 20 : t.y + HEAD + i * ROW + ROW / 2;
+    const i = cardRows(t).rank.get(UP(colName));
+    return i === undefined ? t.y + 20 : t.y + HEAD + i * ROW + ROW / 2;
   }
   function linkGeom(r) {
     const A = T.get(r.from_table.toUpperCase()), B = T.get(r.to_table.toUpperCase());
@@ -360,16 +394,21 @@ export async function renderSchema(main, dbId, params) {
     const off = Math.max(45, Math.abs(x2 - x1) / 2);
     return { x1, y1, x2, y2, d1, d2, path: `M${x1},${y1} C${x1 + d1 * off},${y1} ${x2 + d2 * off},${y2} ${x2},${y2}` };
   }
+  /** Tracés d'une relation : [lien, extrémités], ou null si une des tables n'est pas affichée. */
+  function linkPaths(r) {
+    const g = linkGeom(r);
+    if (!g) return null;
+    // Patte d'oie côté « plusieurs » (clé étrangère), barre côté « un »
+    const fx = g.x1 + g.d1 * 11;
+    const crow = r.cardinality === "1-1" ? `M${g.x1 + g.d1 * 7},${g.y1 - 6} L${g.x1 + g.d1 * 7},${g.y1 + 6}` : `M${fx},${g.y1} L${g.x1},${g.y1 - 6} M${fx},${g.y1} L${g.x1},${g.y1} M${fx},${g.y1} L${g.x1},${g.y1 + 6}`;
+    const bar = `M${g.x2 + g.d2 * 7},${g.y2 - 6} L${g.x2 + g.d2 * 7},${g.y2 + 6}`;
+    return [g.path, `${crow} ${bar}`];
+  }
   function drawLinks() {
     let out = "";
     S.relations.forEach((r, i) => {
-      const g = linkGeom(r);
-      if (!g) return;
-      // Patte d'oie côté « plusieurs » (clé étrangère), barre côté « un »
-      const fx = g.x1 + g.d1 * 11;
-      const crow = r.cardinality === "1-1" ? `M${g.x1 + g.d1 * 7},${g.y1 - 6} L${g.x1 + g.d1 * 7},${g.y1 + 6}` : `M${fx},${g.y1} L${g.x1},${g.y1 - 6} M${fx},${g.y1} L${g.x1},${g.y1} M${fx},${g.y1} L${g.x1},${g.y1 + 6}`;
-      const bar = `M${g.x2 + g.d2 * 7},${g.y2 - 6} L${g.x2 + g.d2 * 7},${g.y2 + 6}`;
-      out += `<path data-r="${i}" class="${r.kind === "logique" ? "logique" : ""}" d="${g.path}"/><path data-r="${i}" class="crow" d="${crow} ${bar}"/>`;
+      const d = linkPaths(r);
+      if (d) out += `<path data-r="${i}" class="${r.kind === "logique" ? "logique" : ""}" d="${d[0]}"/><path data-r="${i}" class="crow" d="${d[1]}"/>`;
     });
     svg.innerHTML = out;
     linkEls = new Map();
@@ -377,10 +416,20 @@ export async function renderSchema(main, dbId, params) {
     world.classList.toggle("big", vis.size > 200);
   }
   let linkEls = new Map();
+  /** Table déplacée : seuls ses propres liens sont redessinés. */
+  function moveLinks(name) {
+    for (const i of relsOf.get(name) || []) {
+      const els = linkEls.get(i), d = els && linkPaths(S.relations[i]);
+      if (d) els.forEach((el, j) => el.setAttribute("d", d[j]));
+    }
+  }
   function applyView() {
+    world.classList.toggle("far", view.k < 0.2); // champs illisibles à cette échelle : inutile de les dessiner
     world.style.transform = `translate(${view.tx}px,${view.ty}px) scale(${view.k})`;
     $("[data-zl]", main).textContent = `${Math.round(view.k * 100)} %`;
-    localStorage.setItem(viewKey(), JSON.stringify(view));
+    if (viewSave && viewSave.key !== viewKey()) flushView();
+    clearTimeout(viewSave?.timer);
+    viewSave = { key: viewKey(), view: { ...view }, timer: setTimeout(flushView, 250) };
   }
   // Mise en évidence : on ne touche qu'aux éléments qui changent (indispensable avec des centaines de tables)
   let hlCards = [], hlColEls = [], hlLinkEls = [];
@@ -388,7 +437,7 @@ export async function renderSchema(main, dbId, params) {
     const p = paths[pathIdx];
     const pathTables = new Set(p ? p.nodes : []), pathRels = new Set(p ? p.rels : []);
     const neighRels = new Set();
-    if (!p && sel) S.relations.forEach((r, i) => { if (r.from_table.toUpperCase() === sel || r.to_table.toUpperCase() === sel) neighRels.add(i); });
+    if (!p && sel) (relsOf.get(sel) || []).forEach((i) => neighRels.add(i));
     const relsOn = p ? pathRels : neighRels;
     hlCards.forEach((el) => el.classList.remove("sel", "path")); hlColEls.forEach((el) => el.classList.remove("hl")); hlLinkEls.forEach((el) => el.classList.remove("hl"));
     hlCards = []; hlColEls = []; hlLinkEls = [];
@@ -403,38 +452,45 @@ export async function renderSchema(main, dbId, params) {
   }
 
   // ---------- Interactions ----------
-  function bindCard(el, t) {
-    const name = t.name.toUpperCase();
-    $("[data-drag]", el).addEventListener("mousedown", (e) => {
-      if (e.button !== 0 || e.target.closest(".menu")) return;
-      e.stopPropagation();
-      const sx = e.clientX, sy = e.clientY, ox = t.x, oy = t.y;
-      let moved = false;
-      const move = (ev) => {
-        const dx = (ev.clientX - sx) / view.k, dy = (ev.clientY - sy) / view.k;
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
-        t.x = Math.round(ox + dx); t.y = Math.round(oy + dy);
-        el.style.left = t.x + "px"; el.style.top = t.y + "px";
-        drawLinks(); applyHighlight();
-      };
-      const up = (ev) => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); if (moved) { saveLayout(); drawModuleTitles(); } else clickTable(name, ev); };
-      document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
-    });
-    el.addEventListener("mousedown", (e) => e.stopPropagation());
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-drag], [data-more], .ext-tag")) return;
-      const row = e.target.closest(".c");
-      if (row && !pathMode && !e.shiftKey && !e.ctrlKey && !e.metaKey) { openColumn(t, row.dataset.col, row); return; }
-      clickTable(name, e);
-    });
-    $(".menu", el).onclick = (e) => { e.stopPropagation(); selectTable(name); };
-    const lk = $("[data-lk]", el);
-    if (lk) { lk.addEventListener("mousedown", (e) => e.stopPropagation()); lk.onclick = (e) => { e.stopPropagation(); openLinks(t); }; }
-    const un = $("[data-unpin]", el);
-    if (un) { un.addEventListener("mousedown", (e) => e.stopPropagation()); un.onclick = (e) => { e.stopPropagation(); unpin(name); }; }
-    const more = $("[data-more]", el);
-    if (more) more.onclick = (e) => { e.stopPropagation(); expanded.add(t.id); el.innerHTML = cardHtml(t); bindCard(el, t); drawLinks(); applyHighlight(); };
-  }
+  // Une seule écoute pour toutes les cartes
+  const cardAt = (e) => { const el = e.target.closest(".tcard"); return el && { el, name: el.dataset.t, t: T.get(el.dataset.t) }; };
+  world.addEventListener("mousedown", (e) => {
+    const c = cardAt(e); if (!c) return;
+    e.stopPropagation();
+    if (e.button !== 0 || !e.target.closest("[data-drag]") || e.target.closest(".menu, [data-lk]")) return;
+    const { el, name, t } = c, sx = e.clientX, sy = e.clientY, ox = t.x, oy = t.y;
+    let moved = false, raf = 0;
+    const paint = () => { raf = 0; el.style.left = t.x + "px"; el.style.top = t.y + "px"; moveLinks(name); };
+    const move = (ev) => {
+      const dx = (ev.clientX - sx) / view.k, dy = (ev.clientY - sy) / view.k;
+      if (!moved && Math.abs(dx) + Math.abs(dy) <= 3) return; // simple clic un peu tremblé : la table ne bouge pas
+      if (!moved) {
+        // Le temps du geste, la table et ses liens passent sur leur propre calque : le reste du plan n'est pas redessiné
+        moved = true; el.classList.add("moving");
+        for (const i of relsOf.get(name) || []) live.append(...(linkEls.get(i) || []));
+      }
+      t.x = Math.round(ox + dx); t.y = Math.round(oy + dy);
+      raf ||= requestAnimationFrame(paint);
+    };
+    const up = (ev) => {
+      document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+      if (!moved) return clickTable(name, ev);
+      cancelAnimationFrame(raf); paint(); el.classList.remove("moving"); svg.append(...live.children); saveLayout(); drawModuleTitles();
+    };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  });
+  world.addEventListener("click", (e) => {
+    const c = cardAt(e); if (!c) return;
+    const { el, name, t } = c, on = (q) => e.target.closest(q);
+    if (on(".menu")) return selectTable(name);
+    if (on("[data-lk]")) return openLinks(t);
+    if (on("[data-unpin]")) return unpin(name);
+    if (on("[data-more]")) { expanded.add(t.id); el.innerHTML = cardHtml(t); drawLinks(); applyHighlight(); return; }
+    if (on("[data-drag], .ext-tag")) return;
+    const row = on(".c");
+    if (row && !pathMode && !e.shiftKey && !e.ctrlKey && !e.metaKey) return openColumn(t, row.dataset.col, row);
+    clickTable(name, e);
+  });
 
   function clickTable(name, e) {
     if (pathMode || e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -535,7 +591,7 @@ export async function renderSchema(main, dbId, params) {
     $$("[data-k]", pop).forEach((inp) => (inp.onchange = async () => {
       c[inp.dataset.k] = inp.value.trim();
       await api(`/api/columns/${c.id}`, { method: "PUT", json: { [inp.dataset.k]: c[inp.dataset.k] } });
-      if (inp.dataset.k === "label") { $("[data-lbshow]", pop).textContent = c.label || "Libellé non renseigné"; if (showLabels) { const card = cards.get(tn); card.innerHTML = cardHtml(t); bindCard(card, t); applyHighlight(); } }
+      if (inp.dataset.k === "label") { $("[data-lbshow]", pop).textContent = c.label || "Libellé non renseigné"; if (showLabels) { cards.get(tn).innerHTML = cardHtml(t); applyHighlight(); } }
       if (sel === tn) renderSide();
       toast("Enregistré");
     }));
@@ -610,8 +666,12 @@ export async function renderSchema(main, dbId, params) {
   };
 
   // ---------- Domaines : changer de vue, ajouter / retirer des tables ----------
-  function setFocus(f, keepSel) {
+  const focusLabel = (f) => (f === "#home" ? "Vue d'ensemble" : f === "*" ? "Toutes les tables" : f || "(sans module)");
+  const knownFocus = (f) => f === "#home" || f === "*" || MODS.some((m) => m.name === f) || CUSTOMS.includes(f);
+  function setFocus(f, keepSel, step = true) {
     if (f === focus && !keepSel) { renderSide(); return; }
+    if (step && f !== focus) pushInner(focus, focusLabel(focus)); // le bouton Retour ramène au domaine précédent
+    flushView();
     closeColumn(); closePathBox(); paths = []; tmp.clear();
     if (!keepSel) { sel = null; hlCol = null; }
     focus = f; localStorage.setItem(`focus-${dbId}`, f);
@@ -622,10 +682,18 @@ export async function renderSchema(main, dbId, params) {
   }
   // Schéma personnalisé : tables à ajouter pour relier n au reste du schéma (chemin le plus court)
   function linkTables(n) {
-    const others = [...vis].filter((x) => x !== n && !tmp.has(x));
+    let others = [...vis].filter((x) => x !== n && !tmp.has(x));
     if (!others.length || others.some((o) => adj.get(n)?.has(o))) return [];
     let best = null;
-    for (const o of others) { const p = findPaths(S.tables, S.relations, n, o, 1)[0]; if (p && (!best || p.cost < best.cost)) best = p; }
+    // De la plus proche à la plus éloignée : un chemin coûte au moins son nombre de jointures, inutile d'aller plus loin
+    graph ||= joinGraph(S.tables, S.relations);
+    const dist = distances(graph.adj, n);
+    others = others.filter((o) => dist.has(o)).sort((a, b) => dist.get(a) - dist.get(b));
+    for (const o of others) {
+      if (best && dist.get(o) >= best.cost) break;
+      const p = findPaths(S.tables, S.relations, n, o, 1, graph)[0];
+      if (p && (!best || p.cost < best.cost)) best = p;
+    }
     return best ? best.nodes.filter((x) => x !== n && !vis.has(x)) : null;
   }
   function pin(names) {
@@ -723,6 +791,14 @@ export async function renderSchema(main, dbId, params) {
 
   // ---------- Panneau latéral : arborescence des domaines, recherche ----------
   const norm = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+  // Nom et libellé d'une table ou d'un champ sous forme de recherche, recalculés seulement si l'un des deux change
+  const texts = new WeakMap();
+  const searchText = (x) => {
+    const raw = `${x.name} ${x.label || ""}`, old = texts.get(x);
+    if (old?.raw === raw) return old.text;
+    const text = norm(raw); texts.set(x, { raw, text });
+    return text;
+  };
   const tl = (t, extra = "") => `<div class="tl ${sel === UP(t.name) ? "sel" : ""}" data-t="${esc(UP(t.name))}"><span class="kdot" style="background:${esc(t.color || "#94a3b8")}"></span><span class="mono">${esc(t.name)}</span><small>${esc(t.label)}</small>${extra}</div>`;
   function renderSide() {
     if (sel && T.get(sel)) return renderDetail(T.get(sel));
@@ -762,6 +838,7 @@ export async function renderSchema(main, dbId, params) {
       return `<div class="mt ${on ? "on" : ""}" data-f="${esc(c)}"><span class="ico">✏️</span><span class="grow">${esc(c)}</span><small>${v.pins.length}</small></div>${body}`;
     }).join("")}<div class="mt newc" data-newc><span class="ico">＋</span><span class="grow">Nouveau schéma</span></div>`;
   }
+  state.goInner = (f) => setFocus(knownFocus(f) ? f : BIG ? "#home" : "*", false, false);
   async function newCustom() {
     const name = await askName("Nouveau schéma personnalisé");
     if (!name) return;
@@ -783,6 +860,7 @@ export async function renderSchema(main, dbId, params) {
     if (ren) ren.onclick = async () => {
       const old = focus, to = await askName("Renommer le schéma", old);
       if (!to || to === old) return;
+      flushView(); await flushSaves();
       try { await api(`/api/dbs/${dbId}/custom-view`, { method: "PUT", json: { name: old, to } }); } catch (e) { return toast(e.message, true); }
       views.set(to, views.get(old)); views.delete(old); CUSTOMS[CUSTOMS.indexOf(old)] = to;
       const sm = (S.modules || []).find((m) => m.name === old); if (sm) sm.name = to;
@@ -793,17 +871,18 @@ export async function renderSchema(main, dbId, params) {
     if (del) del.onclick = async () => {
       if (!(await confirmBox(`Supprimer le schéma « ${focus} » ? Les tables elles-mêmes ne sont pas touchées.`, "Supprimer"))) return;
       const old = focus;
+      clearTimeout(saves.get(`m:${old}`)?.timer); saves.delete(`m:${old}`);
       await api(`/api/dbs/${dbId}/custom-view`, { method: "DELETE", json: { name: old } });
       CUSTOMS = CUSTOMS.filter((c) => c !== old); views.delete(old); S.modules = (S.modules || []).filter((m) => m.name !== old);
-      setFocus(BIG ? "#home" : "*");
+      setFocus(BIG ? "#home" : "*", false, false);
     };
   }
   function renderSearch(q) {
     const words = q.split(/\s+/).filter(Boolean);
-    const hit = (...xs) => { const s = norm(xs.join(" ")); return words.every((w) => s.includes(w)); };
-    const tabs = S.tables.filter((t) => hit(t.name, t.label)).sort((a, b) => (norm(b.name).startsWith(words[0]) - norm(a.name).startsWith(words[0])) || a.name.localeCompare(b.name));
+    const hit = (x) => { const s = searchText(x); return words.every((w) => s.includes(w)); };
+    const tabs = S.tables.filter(hit).sort((a, b) => (norm(b.name).startsWith(words[0]) - norm(a.name).startsWith(words[0])) || a.name.localeCompare(b.name));
     const cols = [];
-    for (const t of S.tables) for (const c of t.columns) if (hit(c.name, c.label)) { cols.push([t, c]); if (cols.length > 150) break; }
+    search: for (const t of S.tables) for (const c of t.columns) if (hit(c)) { cols.push([t, c]); if (cols.length > 150) break search; }
     const canAdd = (t) => inModule() && !vis.has(UP(t.name));
     const mod = (t) => `<em class="mchip" style="--c:${esc(t.color || "#94a3b8")}">${esc(t.module || "(sans module)")}</em>`;
     const add = (t) => canAdd(t) ? `<button class="btn sm ghost addbtn" data-add="${esc(UP(t.name))}" title="Ajouter à la vue « ${esc(focus || "(sans module)")} »">＋</button>` : "";
@@ -855,11 +934,12 @@ export async function renderSchema(main, dbId, params) {
       catch (e) { toast(e.message, true); }
     };
     const us = await api(`/api/tables/${t.id}/usages`);
-    const box = $("[data-usages]", side);
+    const box = sel === UP(t.name) && $("[data-usages]", side); // une autre table a pu être choisie entre-temps
     if (box) box.innerHTML = us.length ? us.map((u) => `<a class="ref r-${esc(u.kind === "libre" ? "page" : u.kind)}" href="#/page/${u.id}" title="${esc(KINDS[u.kind] || "")}${u.columns ? " · colonnes : " + esc(u.columns) : ""}">${esc(u.title)}${u.usage ? ` <small>(${esc(u.usage)})</small>` : ""}</a>`).join("") : `<span class="empty-hint">aucune page ne cite cette table</span>`;
   }
   function selectTable(name) { sel = name; paths = []; closePathBox(); applyHighlight(); renderSide(); }
   async function reload() {
+    await flushSaves();
     const keep = new Map(S.tables.map((t) => [UP(t.name), t]));
     S = await api(`/api/dbs/${dbId}`); T = byName(); FK = fkCols();
     S.tables.forEach((t) => { const o = keep.get(UP(t.name)); t.gx = t.x; t.gy = t.y; if (o) { t.x = o.x; t.y = o.y; } });
@@ -871,5 +951,5 @@ export async function renderSchema(main, dbId, params) {
   const want = params.get("table");
   if (want && T.has(want.toUpperCase())) showTable(want, params.get("col"));
   else if (focus !== "#home" && (!loadView() || S.tables.length < 40)) requestAnimationFrame(() => fit(null, inModule()));
-  return () => {};
+  return () => { flushView(); flushSaves(); };
 }

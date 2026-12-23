@@ -5,33 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SilverDoc — Documentation SilverCS</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/theme-doux.css">
+<script>
+  // Thème choisi sur ce poste (Réglages) : appliqué avant l'affichage pour éviter un flash
+  (function () { try { var s = localStorage, c = document.documentElement.classList;
+    if (s.getItem("theme") === "doux") { c.add("th-doux"); if (s.getItem("nuit") === "1") c.add("nuit"); if (s.getItem("menuCol") === "1") c.add("m-col"); }
+  } catch (e) {} })();
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M9 8h10l4 4v12H9z' fill='white'/></svg>">
 </head>
 <body>
 <header id="topbar">
-  <a class="logo" href="#/">📘 <span>SilverDoc</span></a>
+  <a class="logo" id="brand" href="#/">📘 <span>SilverDoc</span></a>
   <button id="back" class="back hidden" title="Revenir à l'écran précédent">←&nbsp;<span></span></button>
-  <nav>
-    <a href="#/" data-nav="doc">Documentation</a>
-    <a href="#/db" data-nav="db">Bases de données</a>
-    <a href="#/templates" data-nav="templates">Templates</a>
-    <a href="#/import" data-nav="import">Import</a>
+  <nav id="mainnav">
+    <a href="#/" data-nav="doc" data-tip="Documentation"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></i><span class="nl">Documentation</span></a>
+    <a href="#/db" data-nav="db" data-tip="Bases de données"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></i><span class="nl">Bases de données</span></a>
+    <a href="#/templates" data-nav="templates" data-tip="Templates"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/></svg></i><span class="nl">Templates</span></a>
+    <a href="#/import" data-nav="import" data-tip="Import"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg></i><span class="nl">Import</span></a>
   </nav>
   <div id="search-wrap"><input id="search" placeholder="Rechercher (Ctrl+K) : page, programme, VE, table…" autocomplete="off"><div id="search-results" class="hidden"></div></div>
   <button id="user-chip" class="user-chip" title="Changer d'utilisateur"></button>
-  <button id="settings" class="settings-btn" title="Logo, thème, cartouche des exports, menu et mises à jour">⚙<span class="lbl"> Réglages</span></button>
-  <button id="quit" class="settings-btn quit-btn" title="Quitter SilverDoc">⏻</button>
+  <button id="nuit-btn" class="settings-btn dx-only" title="Mode nuit" aria-label="Mode nuit" aria-pressed="false"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/></svg></i></button>
+  <button id="settings" data-tip="Réglages" class="settings-btn" title="Logo, thème, cartouche des exports, menu et mises à jour"><span class="em">⚙</span><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></i><span class="lbl"> Réglages</span></button>
+  <button id="quit" class="settings-btn quit-btn" title="Quitter SilverDoc"><span class="em">⏻</span><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg></i></button>
 </header>
 <div id="layout">
   <aside id="sidebar">
+    <button id="menu-col" class="mt-col dx-only" title="Replier ou déplier le menu" aria-label="Replier ou déplier le menu"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></i></button>
+    <button id="menu-spaces" class="mt-item" data-tip="Espaces et pages" aria-label="Afficher les espaces et les pages"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></i></button>
     <div class="side-head">
       <div class="row"><select class="input" id="space-select"></select><button class="btn sm" id="space-menu" title="Espaces">⋯</button></div>
       <div class="row"><input class="input" id="tree-filter" placeholder="Filtrer l'arborescence"><button class="btn sm" id="new-folder" title="Nouveau dossier : un libellé dans le menu pour ranger les pages">📁＋</button><button class="btn primary sm" id="new-page" title="Nouvelle page">+ Page</button></div>
     </div>
     <div id="tree"></div>
+    <a id="trash-link" href="#/corbeille" data-tip="Corbeille" title="Éléments supprimés depuis 30 jours"><i class="ni" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></i><span class="nl">Corbeille</span></a>
   </aside>
   <main id="main"></main>
 </div>
 <script type="module" src="/app.js"></script>
+<script type="module" src="/effects.js"></script>
 </body>
 </html>

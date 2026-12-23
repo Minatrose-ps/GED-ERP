@@ -4,12 +4,16 @@
 mod annotate;
 mod api;
 mod cartouche;
+mod comptes;
+mod corbeille;
 mod db;
 mod doc;
 mod export;
 mod fichiers;
+mod graph;
 mod import_pages;
 mod md;
+mod nettoyage;
 mod refs;
 mod sauvegarde;
 mod schema;
@@ -47,14 +51,14 @@ pub static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::n
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::get,
 };
 
 macro_rules! asset {
     ($path:literal, $mime:literal) => {
-        get(|| async { ([(header::CONTENT_TYPE, $mime), (header::CACHE_CONTROL, "no-cache")], include_str!(concat!("../", $path))) })
+        get(|h: HeaderMap| async move { embedded(&h, $mime, include_bytes!(concat!("../", $path))) })
     };
 }
 
@@ -64,12 +68,57 @@ macro_rules! bin {
     };
 }
 
-pub fn app(state: api::AppState) -> Router {
+/// Fichier de l'interface, embarqué dans le programme. Le navigateur redemande à chaque fois s'il a
+/// changé (mise à jour) et garde sa copie si l'empreinte est la même.
+fn embedded(h: &HeaderMap, mime: &'static str, body: &'static [u8]) -> Response {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    body.hash(&mut hash);
+    let tag = format!("\"{:x}\"", hash.finish());
+    let head = [(header::CONTENT_TYPE, mime.to_string()), (header::CACHE_CONTROL, "no-cache".into()), (header::ETAG, tag.clone())];
+    if h.get(header::IF_NONE_MATCH).is_some_and(|t| t.as_bytes() == tag.as_bytes()) { return (StatusCode::NOT_MODIFIED, head).into_response(); }
+    (head, body).into_response()
+}
+
+/// Seule l'interface de SilverDoc doit pouvoir lui parler (les comptes sont contrôlés ensuite, voir `comptes`). Un site
+/// ouvert dans le même navigateur ne peut ni lire ni modifier la documentation.
+fn allowed(h: &HeaderMap, local_only: bool) -> bool {
+    let text = |k: header::HeaderName| h.get(k).map(|v| v.to_str().unwrap_or("?"));
+    let host = text(header::HOST).unwrap_or("");
+    let name = if let Some(v6) = host.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    if local_only && !["127.0.0.1", "localhost", "::1", ""].contains(&name.to_ascii_lowercase().as_str()) { return false; }
+    text(header::ORIGIN).is_none_or(|o| o.split_once("://").is_some_and(|(_, o)| o.eq_ignore_ascii_case(host)))
+}
+
+pub fn app(state: api::AppState, local_only: bool) -> Router {
     Router::new()
         .route("/", asset!("static/index.html", "text/html; charset=utf-8"))
-        .route("/print.html", asset!("static/print.html", "text/html; charset=utf-8"))
+        .route("/print.html", get(|h: HeaderMap, q: axum::extract::RawQuery| async move {
+            let mut r = embedded(&h, "text/html; charset=utf-8", include_bytes!("../static/print.html"));
+            if let Some(c) = comptes::render_cookie(q.0.as_deref()) { r.headers_mut().insert(header::SET_COOKIE, c); }
+            r
+        }))
         .route("/app.css", asset!("static/app.css", "text/css; charset=utf-8"))
+        .route("/theme-doux.css", asset!("static/theme-doux.css", "text/css; charset=utf-8"))
         .route("/app.js", asset!("static/app.js", "text/javascript; charset=utf-8"))
+        .route("/etat.js", asset!("static/etat.js", "text/javascript; charset=utf-8"))
+        .route("/theme.js", asset!("static/theme.js", "text/javascript; charset=utf-8"))
+        .route("/arbre.js", asset!("static/arbre.js", "text/javascript; charset=utf-8"))
+        .route("/dossiers.js", asset!("static/dossiers.js", "text/javascript; charset=utf-8"))
+        .route("/espaces.js", asset!("static/espaces.js", "text/javascript; charset=utf-8"))
+        .route("/pages.js", asset!("static/pages.js", "text/javascript; charset=utf-8"))
+        .route("/projet.js", asset!("static/projet.js", "text/javascript; charset=utf-8"))
+        .route("/fiche.js", asset!("static/fiche.js", "text/javascript; charset=utf-8"))
+        .route("/recherche.js", asset!("static/recherche.js", "text/javascript; charset=utf-8"))
+        .route("/reglages.js", asset!("static/reglages.js", "text/javascript; charset=utf-8"))
+        .route("/maj.js", asset!("static/maj.js", "text/javascript; charset=utf-8"))
+        .route("/import.js", asset!("static/import.js", "text/javascript; charset=utf-8"))
+        .route("/corbeille.js", asset!("static/corbeille.js", "text/javascript; charset=utf-8"))
+        .route("/brouillon.js", asset!("static/brouillon.js", "text/javascript; charset=utf-8"))
+        .route("/nettoyage.js", asset!("static/nettoyage.js", "text/javascript; charset=utf-8"))
+        .route("/comptes.js", asset!("static/comptes.js", "text/javascript; charset=utf-8"))
+        .route("/m365.js", asset!("static/m365.js", "text/javascript; charset=utf-8"))
+        .route("/effects.js", asset!("static/effects.js", "text/javascript; charset=utf-8"))
         .route("/editor.js", asset!("static/editor.js", "text/javascript; charset=utf-8"))
         .route("/viewer.js", asset!("static/viewer.js", "text/javascript; charset=utf-8"))
         .route("/util.js", asset!("static/util.js", "text/javascript; charset=utf-8"))
@@ -98,8 +147,16 @@ pub fn app(state: api::AppState) -> Router {
         .merge(fichiers::routes())
         .merge(update::routes())
         .merge(sauvegarde::routes())
+        .merge(corbeille::routes())
+        .merge(nettoyage::routes())
+        .merge(comptes::routes())
+        .merge(graph::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, "Introuvable").into_response() })
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), comptes::guard))
+        .layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| async move {
+            if allowed(req.headers(), local_only) { next.run(req).await } else { (StatusCode::FORBIDDEN, "Accès refusé").into_response() }
+        }))
         .with_state(state)
 }
 
@@ -110,7 +167,7 @@ fn arg(name: &str) -> Option<String> {
 
 /// Dossier de données stable, indépendant du dossier où l'on décompresse le programme :
 /// une mise à jour (nouveau zip) retrouve donc toujours les mêmes données.
-fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> std::path::PathBuf {
     use std::path::PathBuf;
     if let Some(d) = std::env::var_os("SILVERDOC_DATA") { return PathBuf::from(d); }
     #[cfg(windows)]
@@ -143,7 +200,7 @@ fn default_db_path() -> anyhow::Result<String> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
-        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --onglet             ouvre SilverDoc dans un onglet du navigateur (et non dans sa propre fenêtre)\n  --sans-fenetre       n'ouvre rien au démarrage (serveur seul)\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
+        println!("SilverDoc {}\n\nOptions :\n  --port 8080          port HTTP\n  --host 127.0.0.1     adresse d'écoute (0.0.0.0 pour l'ouvrir au réseau)\n  --db FICHIER         base de données (défaut : dossier de données, voir ci-dessous)\n  --onglet             ouvre SilverDoc dans un onglet du navigateur (et non dans sa propre fenêtre)\n  --retirer-comptes    supprime tous les comptes (mot de passe administrateur perdu)\n  --sans-fenetre       n'ouvre rien au démarrage (serveur seul)\n\nDonnées par défaut :\n  Mac     ~/Library/Application Support/SilverDoc/silverdoc.db\n  Windows %APPDATA%\\SilverDoc\\silverdoc.db\n  Une sauvegarde est faite à chaque démarrage dans le sous-dossier backups/.\nVariable SILVERDOC_DATA : autre dossier de données.\nVariable SILVERDOC_BROWSER : chemin d'Edge/Chrome pour l'export PDF (détecté sinon).", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let _ = EXE.set(std::env::current_exe().unwrap_or_default());
@@ -176,6 +233,12 @@ async fn main() -> anyhow::Result<()> {
         Err(e) => fatal(&e.to_string()),
     };
     db::seed(&db.lock().unwrap())?;
+    if std::env::args().any(|a| a == "--retirer-comptes") {
+        let c = db.lock().unwrap();
+        db::backup(&c, &path, "avant-retrait-comptes")?;
+        say!("Comptes retirés : {}. SilverDoc s'ouvre de nouveau sans mot de passe.", comptes::clear(&c)?);
+    }
+    corbeille::purge(&db.lock().unwrap())?;
     say!("SilverDoc {} (compilation {}) démarré : {url}  (base : {path})", env!("CARGO_PKG_VERSION"), update::BUILD);
     match export::find_browser() {
         Some(b) => say!("Export PDF via : {}", b.display()),
@@ -189,7 +252,9 @@ async fn main() -> anyhow::Result<()> {
     if local && !std::env::args().any(|a| a == "--sans-fenetre" || a == "--no-browser") {
         tokio::spawn(update::idle_watchdog(ping.clone(), db.clone()));
     }
-    axum::serve(listener, app(api::AppState { db, port, ping })).await?;
+    tokio::spawn(graph::keep_in_sync(db.clone()));
+    let app = app(api::AppState { db, port, ping }, local);
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }
 
@@ -216,4 +281,25 @@ pub fn open_path(target: &str) {
     let _ = std::process::Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_its_own_interface_is_allowed() {
+        let ask = |host: &str, origin: Option<&str>, local: bool| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin { h.insert(header::ORIGIN, o.parse().unwrap()); }
+            allowed(&h, local)
+        };
+        assert!(ask("127.0.0.1:8080", None, true) && ask("localhost:8080", Some("http://localhost:8080"), true));
+        assert!(!ask("localhost:8080", Some("https://exemple.com"), true) && !ask("localhost:8080", Some("null"), true));
+        // Nom de domaine étranger pointant vers ce poste
+        assert!(!ask("piege.exemple.com:8080", None, true));
+        // Ouvert volontairement au réseau : tout nom de machine, mais toujours depuis sa propre interface
+        assert!(ask("serveur-doc:8080", Some("http://serveur-doc:8080"), false) && !ask("serveur-doc:8080", Some("http://autre"), false));
+    }
 }

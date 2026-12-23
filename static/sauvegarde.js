@@ -1,5 +1,6 @@
 // Sauvegarde de la base et de la configuration dans un dossier choisi (OneDrive).
 import { api, esc, $, $$, toast, modal, confirmBox, openOnPc, pickFolder } from "./util.js";
+import { isAdmin } from "./comptes.js";
 
 // Préférences du poste gardées par le navigateur : tout sauf la navigation du moment.
 const NOT_PREFS = /^(space|collapsed|lastDoc|lastExportDir|updCheck|updAvail|focus-.*|.*recent.*)$/i;
@@ -8,6 +9,8 @@ function localPrefs() {
 }
 let sentPrefs = "";
 async function sendPrefs() {
+  // Seulement depuis le poste où tourne SilverDoc : ce sont ses préférences qui sont sauvegardées
+  if (!["127.0.0.1", "localhost"].includes(location.hostname)) return;
   const p = localPrefs(), txt = JSON.stringify(p);
   if (txt === sentPrefs) return;
   await api("/api/backup/prefs", { method: "PUT", json: p });
@@ -28,16 +31,17 @@ function showAlert(err) {
 /** Suivi discret : transmet les préférences et signale une sauvegarde en échec. */
 export function watchBackup() {
   const tick = async () => {
+    if (!isAdmin()) return;
     try { await sendPrefs(); showAlert((await api("/api/backup")).erreur); } catch { /* programme arrêté : déjà signalé ailleurs */ }
   };
   tick(); setTimeout(tick, 30000); setInterval(tick, 120000);
 }
 
-export async function backupDialog() {
+export async function backupDialog(back) {
   let c = await api("/api/backup");
   const opts = (list, cur) => [...new Set([...list.map((x) => x[0]), cur])].sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(list.find((x) => x[0] === v)?.[1] || v)}</option>`).join("");
   const m = modal({
-    title: "Sauvegarde OneDrive", wide: true,
+    title: "Sauvegarde OneDrive", wide: true, back,
     body: `<p style="margin-top:0">SilverDoc dépose dans le dossier de votre choix une copie complète de la <b>base</b> (pages, images, schémas) et de la <b>configuration</b> (template, logos, thèmes, préférences). OneDrive l'envoie ensuite en ligne.</p>
       <label class="lbl">Dossier de sauvegarde</label>
       <div class="bak-dir"><input class="input mono" data-dir placeholder="ex. C:\\Users\\vous\\OneDrive - Société"><button class="btn" data-pick>📂 Choisir…</button><button class="btn primary" data-save>Utiliser ce dossier</button></div>
@@ -46,7 +50,7 @@ export async function backupDialog() {
       <div class="bak-opts"><label>Sauvegarder après une modification : <select class="input" style="width:auto" data-min>${opts([[5, "toutes les 5 min au plus"], [15, "toutes les 15 min au plus"], [30, "toutes les 30 min au plus"], [60, "toutes les heures au plus"]], c.minutes)}</select></label>
         <label>Copies gardées : <select class="input" style="width:auto" data-keep>${opts([[10, "10 jours d'utilisation"], [30, "30 jours d'utilisation"], [90, "90 jours d'utilisation"]], c.garder)}</select></label></div>
       <label class="lbl">Restaurer une sauvegarde</label><div data-list></div>
-      <p class="bak-note">La base de travail reste sur ce PC (<span class="mono">${esc(c.local)}</span>) : ouverte directement dans OneDrive, elle pourrait être abîmée par la synchronisation. Le jeton GitHub des mises à jour n'est pas copié.</p>`,
+      <p class="bak-note">La base de travail reste sur ce PC (<span class="mono">${esc(c.local)}</span>) : ouverte directement dans OneDrive, elle pourrait être abîmée par la synchronisation. Les comptes et les jetons de connexion (GitHub, Microsoft 365) ne sont pas copiés : une restauration garde ceux de ce PC.</p>`,
     footer: `<button class="btn ghost danger" data-off>Arrêter la sauvegarde</button><button class="btn" data-open>Ouvrir le dossier</button><span class="grow"></span><button class="btn primary" data-now>Sauvegarder maintenant</button>`,
   });
   const q = (s) => $(s, m.el), dir = q("[data-dir]"), st = q("[data-st]");

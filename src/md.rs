@@ -25,8 +25,24 @@ fn is_table_sep(line: &str) -> bool {
 }
 
 fn split_row(line: &str) -> Vec<String> {
-    let l = line.trim().trim_start_matches('|').trim_end_matches('|');
-    l.split('|').map(|c| c.trim().to_string()).collect()
+    let mut l = line.trim();
+    l = l.strip_prefix('|').unwrap_or(l);
+    if !l.ends_with("\\|") { l = l.strip_suffix('|').unwrap_or(l); }
+    // Une barre protégée (\|) ou dans un lien [[prog:X|libellé]] ne sépare pas deux cellules
+    let (mut cells, mut cell, mut link) = (vec![], String::new(), false);
+    let mut it = l.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if it.peek() == Some(&'|') => { it.next(); cell.push('|'); }
+            '|' if !link => cells.push(std::mem::take(&mut cell).trim().to_string()),
+            _ => {
+                cell.push(c);
+                if cell.ends_with("[[") { link = it.clone().collect::<String>().contains("]]"); } else if cell.ends_with("]]") { link = false; }
+            }
+        }
+    }
+    cells.push(cell.trim().to_string());
+    cells
 }
 
 pub fn to_blocks(md: &str, ids: &mut IdGen) -> Vec<Value> {
@@ -250,6 +266,12 @@ pub fn plain(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn table_cells_with_bars() {
+        assert_eq!(split_row("| a | [[prog:X|Libellé]] | b \\| c |"), ["a", "[[prog:X|Libellé]]", "b | c"]);
+        assert_eq!(split_row("| [[ouvert | b | |"), ["[[ouvert", "b", ""]);
+    }
+
     #[test]
     fn md_blocks() {
         let md = "# Titre\nIntro **gras**\n- a\n- b\n\n> [!WARNING] Attention\n> suite\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```sql\nSELECT 1\n```\n";

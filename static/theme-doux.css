@@ -1,0 +1,274 @@
+/* =====================================================================
+   Thème « Doux » (choisi dans Réglages, propre au poste) : blanc cassé
+   en relief, ombres douces, champs en creux, menu principal en haut,
+   arborescence repliable. Mode nuit en option. Tout est sous html.th-doux : le thème
+   d'origine (« Verre lumineux ») n'est pas touché.
+   ===================================================================== */
+
+/* Éléments propres au thème Doux : masqués dans le thème d'origine */
+.dx-only, #menu-spaces, #mainnav .ni, #settings .ni, #quit .ni { display: none; }
+
+html.th-doux {
+  --sf: #e8e6e3; --hi: #ffffff; --lo: #c6c2bd; --sf-2: #efedea;
+  --ink: #26262a; --ink-2: #3d3d43; --muted: #5c5c63; --line: rgba(40, 30, 20, .09); --line-2: rgba(40, 30, 20, .16);
+  --accent: #c8372f; --accent-soft: rgba(200, 55, 47, .13); --accent-ink: #a92c25;
+  --panel: var(--sf); --bg: var(--sf);
+  --glass: var(--sf); --glass-strong: var(--sf); --glass-solid: var(--sf); --glass-border: transparent; --glass-edge: transparent;
+  --up: 7px 7px 16px var(--lo), -7px -7px 16px var(--hi);
+  --up-s: 3px 3px 8px var(--lo), -3px -3px 8px var(--hi);
+  --in: inset 3px 3px 7px var(--lo), inset -3px -3px 7px var(--hi);
+  --shadow: var(--up); --shadow-lg: 0 2px 6px rgba(30, 24, 18, .14), 0 22px 54px rgba(30, 24, 18, .30); --edge: rgba(40, 30, 20, .20); --highlight: 0 0 0 transparent;
+  --blur: none;
+  --sb: #b3aea8;
+}
+html.th-doux.nuit {
+  --sf: #26272b; --hi: #313237; --lo: #17181b; --sf-2: #2c2d32;
+  --ink: #ececee; --ink-2: #d2d2d7; --muted: #a6a6ad; --line: rgba(255, 255, 255, .08); --line-2: rgba(255, 255, 255, .15);
+  --accent: #e5574e; --accent-soft: rgba(229, 87, 78, .18); --accent-ink: #ff8a80;
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, .4), 0 22px 54px rgba(0, 0, 0, .6); --edge: rgba(255, 255, 255, .17);
+  --sb: #55565d;
+  color-scheme: dark;
+}
+html.th-doux body { background: var(--sf); color: var(--ink); transition: background .3s, color .3s; }
+html.th-doux * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.th-doux a { color: var(--accent-ink); }
+
+/* ---------- Barre du haut : retour, menu principal, recherche, utilisateur ---------- */
+html.th-doux #topbar { inset: 14px 18px auto 18px; height: 60px; padding: 0 12px 0 18px; border: 0; border-radius: 22px; background: var(--sf); color: var(--ink); box-shadow: var(--up); }
+html.th-doux #brand, html.th-doux #brand span { color: var(--ink); }
+html.th-doux #brand span { background: none; -webkit-text-fill-color: currentColor; }
+html.th-doux #back { height: 36px; background: var(--sf); color: var(--accent-ink); border-radius: 12px; box-shadow: var(--up-s); }
+html.th-doux #back:hover { background: var(--sf); filter: brightness(1.03); }
+html.th-doux #back:active { box-shadow: var(--in); }
+html.th-doux #mainnav { display: flex; gap: 4px; padding: 0; background: none; }
+html.th-doux #mainnav a { position: relative; display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 14px; border-radius: 12px; background: none; box-shadow: none; color: var(--muted); font: 500 14px var(--font); text-decoration: none; box-sizing: border-box; }
+html.th-doux #mainnav a:hover { color: var(--ink); background: none; }
+html.th-doux #mainnav a.active { color: var(--ink); background: none; box-shadow: var(--up-s); }
+html.th-doux #mainnav a.active .ni { color: var(--accent); }
+html.th-doux #mainnav .ni, html.th-doux #topbar .settings-btn .ni, html.th-doux .mt-item .ni, html.th-doux .mt-col .ni { display: inline-flex; flex: none; }
+html.th-doux #topbar .settings-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 12px; background: var(--sf); color: var(--ink-2); box-shadow: var(--up-s); }
+html.th-doux #topbar .settings-btn:hover { color: var(--accent-ink); }
+html.th-doux #topbar .settings-btn:active, html.th-doux #nuit-btn[aria-pressed="true"] { box-shadow: var(--in) !important; }
+html.th-doux #nuit-btn[aria-pressed="true"] .ni { color: var(--accent); }
+html.th-doux #topbar .settings-btn .em { display: none; }
+html.th-doux .settings-btn.has-update::after { background: var(--accent); box-shadow: 0 0 0 2px var(--sf); }
+html.th-doux .user-chip { background: none; padding: 0 4px 0 0; color: var(--ink); }
+html.th-doux .user-chip:hover { background: none; }
+html.th-doux .user-chip .avatar { width: 34px; height: 34px; background: var(--sf); color: var(--accent); box-shadow: var(--in); font-size: 14px; }
+
+/* Recherche en creux */
+html.th-doux #search { height: 38px; background-color: var(--sf); border: 0; border-radius: 14px; box-shadow: var(--in); color: var(--ink); }
+html.th-doux #search:focus { background-color: var(--sf); box-shadow: var(--in), 0 0 0 3px var(--accent-soft); }
+html.th-doux #search-results { top: 48px; background: var(--sf); border: 0; box-shadow: var(--shadow-lg); z-index: 60; }
+html.th-doux #search-results a { color: var(--ink); border-bottom: 0; }
+@media (max-width: 1450px) { html.th-doux #mainnav .ni { display: none; } }
+@media (max-width: 1350px) { html.th-doux #mainnav a { padding: 0 11px; } html.th-doux #topbar .settings-btn { padding: 0 9px; } html.th-doux .user-chip { padding: 0; } }
+@media (max-width: 1050px) { html.th-doux #mainnav a { padding: 0 8px; } html.th-doux #topbar { gap: 8px; } }
+
+/* ---------- Arborescence à gauche : espaces, pages, corbeille ---------- */
+html.th-doux #layout { inset: 74px 0 0 0; padding: 0 0 0 18px; gap: 6px; }
+html.th-doux #main { padding: 16px 18px 18px; border-radius: 0; }
+html.th-doux #main.full { margin: 16px 18px 16px 0; padding: 0; border-radius: 20px; }
+html.th-doux #sidebar { width: 288px; margin: 16px 0; padding: 10px; background: var(--sf); border: 0; border-radius: 24px; box-shadow: var(--up); overflow: visible; transition: width .25s ease; z-index: 30; }
+html.th-doux #sidebar .side-head { border: 0; padding: 4px 2px 8px; }
+html.th-doux #sidebar .side-head > .row:first-child { padding-right: 14px; }
+html.th-doux #tree { padding: 2px 2px 16px; }
+html.th-doux .mt-col { position: absolute; right: -14px; top: 14px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--sf); color: var(--ink); box-shadow: var(--up-s); display: grid; place-items: center; cursor: pointer; z-index: 25; }
+html.th-doux .mt-col .ni { transition: transform .25s; }
+html.th-doux .mt-col svg { width: 16px; height: 16px; }
+
+/* Arborescence repliée : barre d'icônes avec bulles */
+html.th-doux.m-col #sidebar { width: 66px !important; padding: 52px 10px 10px; }
+html.th-doux.m-col #sidebar .side-head, html.th-doux.m-col #tree, html.th-doux.m-col #sidebar .nl, html.th-doux.m-col .side-resizer { display: none; }
+html.th-doux.m-col .mt-col .ni { transform: rotate(180deg); }
+html.th-doux.m-col #menu-spaces, html.th-doux.m-col #trash-link { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 42px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--muted); cursor: pointer; }
+html.th-doux.m-col #menu-spaces:hover, html.th-doux.m-col #trash-link:hover { color: var(--ink); }
+html.th-doux.m-col #trash-link { margin-top: auto; }
+html.th-doux.m-col #sidebar [data-tip]:hover::after, html.th-doux.m-col #sidebar [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%); white-space: nowrap;
+  background: var(--sf); color: var(--ink); font: 500 12.5px var(--font); padding: 6px 11px; border-radius: 10px; border: 1px solid var(--edge); box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; }
+
+/* ---------- Arborescence ---------- */
+html.th-doux .tree-item { color: var(--ink-2); border-radius: 11px; }
+html.th-doux .tree-item:hover { background: rgba(127, 120, 110, .09); }
+html.th-doux .tree-item.active { background: var(--sf); color: var(--ink); font-weight: 600; box-shadow: var(--up-s); }
+html.th-doux .tree-item.active small, html.th-doux .tree-item.active .tw { color: var(--muted) !important; }
+html.th-doux .tree-children { border-left-color: var(--line-2); }
+
+/* ---------- Contrôles ---------- */
+html.th-doux .btn { background: var(--sf); border: 1px solid transparent; box-shadow: var(--up-s); color: var(--ink); }
+html.th-doux .btn:hover { background: var(--sf); border-color: transparent; color: var(--accent-ink); box-shadow: var(--up-s); }
+html.th-doux .btn:active { box-shadow: var(--in); transform: none; }
+html.th-doux .btn.primary { background: var(--accent); color: #fff; box-shadow: var(--up-s); }
+html.th-doux .btn.primary:hover { background: var(--accent); color: #fff; filter: brightness(1.06); }
+html.th-doux .btn.ghost { background: transparent; box-shadow: none; }
+html.th-doux .btn.ghost:hover { background: rgba(127, 120, 110, .1); }
+html.th-doux .btn.danger { color: #b3261e; }
+html.th-doux.nuit .btn.danger { color: #ff8a80; }
+html.th-doux .input, html.th-doux select.input, html.th-doux textarea.input { background: var(--sf); border: 1px solid transparent; box-shadow: var(--in); color: var(--ink); border-radius: 12px; }
+html.th-doux .input:focus { background: var(--sf); border-color: transparent; box-shadow: var(--in), 0 0 0 3px var(--accent-soft); }
+html.th-doux .kind { box-shadow: none; }
+html.th-doux code { background: rgba(127, 120, 110, .14); }
+html.th-doux.nuit code { color: #f9a8d4; }
+
+/* ---------- Surfaces : relief au lieu du verre ---------- */
+html.th-doux .doc, html.th-doux .wrap, html.th-doux .editor, html.th-doux .modal, html.th-doux .schema-side, html.th-doux .shot-panel,
+html.th-doux .pathbox, html.th-doux .colpop, html.th-doux .add-menu, html.th-doux .ac-list, html.th-doux .zoombar .grp,
+html.th-doux .slash-menu, html.th-doux .ctx-menu, html.th-doux .hl-bar { background: var(--sf); border-color: transparent; color: var(--ink); }
+html.th-doux .card, html.th-doux .ed-section, html.th-doux .eblk, html.th-doux .field, html.th-doux .deps, html.th-doux .shot-marker,
+html.th-doux .folder-row, html.th-doux .sec, html.th-doux .seg-tabs a, html.th-doux .tcard, html.th-doux .app-closed > div { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); color: var(--ink); }
+html.th-doux a.card:hover { transform: translateY(-2px); box-shadow: var(--up); }
+html.th-doux .eblk:focus-within { box-shadow: var(--up-s), 0 0 0 3px var(--accent-soft); }
+html.th-doux .ed-bar, html.th-doux .te-actions { background: var(--sf); border-bottom-color: var(--line); }
+html.th-doux .modal-bg { background: rgba(40, 36, 32, .42); }
+html.th-doux.nuit .modal-bg { background: rgba(0, 0, 0, .55); }
+html.th-doux .modal header, html.th-doux .modal footer { border-color: var(--line); }
+html.th-doux .canvas { background-color: var(--sf-2); border-color: transparent; box-shadow: var(--in); }
+html.th-doux .ariane, html.th-doux .doc-strip, html.th-doux .fo-prev, html.th-doux .page-head .code { background: var(--sf); border-color: transparent; box-shadow: var(--in); }
+html.th-doux .ariane a, html.th-doux .page-head .meta .module-tag { color: var(--accent-ink); }
+html.th-doux .page-head .meta .module-tag { background: var(--accent-soft); }
+html.th-doux .blk table.t { border-color: var(--line-2); }
+html.th-doux .blk table.t th { background: rgba(127, 120, 110, .1); }
+html.th-doux .seg-tabs a.on { border-color: transparent; background: var(--sf); box-shadow: var(--in), 0 0 0 2px var(--accent); }
+html.th-doux .logo-box { background: var(--sf); box-shadow: var(--in); border-color: var(--line-2); }
+html.th-doux .file-drop { border-color: var(--line-2); background: var(--sf); box-shadow: var(--in); }
+html.th-doux .tree-item.drop-inside { background: var(--accent-soft); outline-color: var(--accent); }
+html.th-doux .step i, html.th-doux .zoombar .grp button.on { background: var(--accent); color: #fff; }
+html.th-doux .add-menu button:hover, html.th-doux .ac-list div.sel, html.th-doux .ac-list div:hover, html.th-doux #search-results a:hover, html.th-doux #search-results a.sel { background: var(--accent-soft); }
+html.th-doux .side-resizer:hover::after, html.th-doux.resizing .side-resizer::after { background: var(--accent); }
+
+/* ---------- Mode nuit : surfaces encore claires dans le thème d'origine ---------- */
+html.th-doux.nuit .ed-ident, html.th-doux.nuit .ed-ident .ed-title, html.th-doux.nuit .sec-body .eblk, html.th-doux.nuit .sec.intro .sec-head,
+html.th-doux.nuit .sec-title:hover, html.th-doux.nuit .sec-title:focus, html.th-doux.nuit .sec-sugg .btn, html.th-doux.nuit .logo-box,
+html.th-doux.nuit .theme-opt, html.th-doux.nuit .theme-mini, html.th-doux.nuit .te-panel, html.th-doux.nuit .fo-ic, html.th-doux.nuit .fo-proc,
+html.th-doux.nuit .dg-editor, html.th-doux.nuit .dg-top, html.th-doux.nuit .dg-palette, html.th-doux.nuit .dg-pal, html.th-doux.nuit .dg-props,
+html.th-doux.nuit .dg-th, html.th-doux.nuit .dg-lay button.on, html.th-doux.nuit .seg button.on, html.th-doux.nuit .ed-deps-wrap .ed-section,
+html.th-doux.nuit .mods button, html.th-doux.nuit .insert button, html.th-doux.nuit .fo-prev .tree-item, html.th-doux.nuit .mini-tb kbd,
+html.th-doux.nuit .cart-preview { background: var(--sf-2); border-color: var(--line); color: var(--ink); }
+html.th-doux.nuit .dg-stage { background: #1f2024; }
+html.th-doux.nuit .ed-step i { background: var(--ink); color: var(--sf); }
+html.th-doux.nuit .callout.info { background: rgba(80, 140, 255, .14); } html.th-doux.nuit .callout.warn { background: rgba(255, 170, 40, .14); }
+html.th-doux.nuit .callout.danger { background: rgba(255, 80, 70, .14); } html.th-doux.nuit .callout.tip { background: rgba(60, 200, 110, .14); }
+html.th-doux.nuit .tcard .th .tt small { color: var(--muted); }
+html.th-doux.nuit mark.hl { color: #1d1d1f; }
+html.th-doux.nuit .doc-strip .ds-type { color: #9cc0ff; }
+html.th-doux.nuit a.ref { filter: saturate(.9) brightness(.92); }
+/* Les pièces « papier » (aperçus d'export, cartouches) restent blanches : c'est le rendu imprimé */
+html.th-doux.nuit .cp-sheet { color: #26262a; }
+
+/* ---------- Réglages : choix du thème ---------- */
+.app-th-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; margin: 4px 0 2px; }
+.app-th { flex: 1 1 200px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px 12px; border-radius: 14px; border: 2px solid var(--line); background: rgba(255, 255, 255, .7); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.app-th small { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+.app-th.on { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.app-th-nuit { display: flex; align-items: center; gap: 6px; font-size: 14px; flex: 1 1 100%; margin-top: 2px; }
+.app-th-nuit small { color: var(--muted); }
+.app-th-nuit:has(input:disabled) { opacity: .55; }
+.app-th-note { margin: 4px 0 14px; color: var(--muted); font-size: 13px; }
+.ath-mini { display: grid; grid-template-columns: 26% 1fr; grid-template-rows: 9px 1fr; gap: 4px; width: 100%; height: 58px; padding: 5px; border-radius: 9px; margin-bottom: 6px; box-sizing: border-box; }
+.ath-mini i, .ath-mini b, .ath-mini em { display: block; border-radius: 4px; }
+.ath-verre { background: linear-gradient(135deg, #cfe0ff, #eadcff 55%, #ffe3d0); }
+.ath-verre i { grid-column: 1 / -1; background: rgba(255, 255, 255, .85); }
+.ath-verre b { background: rgba(255, 255, 255, .8); } .ath-verre em { background: rgba(255, 255, 255, .95); }
+.ath-doux { background: #e8e6e3; }
+.ath-doux i { grid-column: 1 / -1; background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; border-left: 3px solid #c8372f; }
+.ath-doux b, .ath-doux em { background: #e8e6e3; box-shadow: 2px 2px 4px #c6c2bd, -2px -2px 4px #fff; }
+html.th-doux .app-th { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .app-th.on { box-shadow: var(--up-s), 0 0 0 2px var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  html.th-doux #sidebar, html.th-doux .mt-col .ni, html.th-doux body { transition: none; }
+}
+@media print {
+  html.th-doux body { background: #fff !important; color: #000; }
+  html.th-doux #sidebar { display: none !important; }
+  html.th-doux .doc, html.th-doux .wrap { box-shadow: none; background: #fff; }
+}
+
+/* =====================================================================
+   Effets (static/effects.js) : sobres, rapides, coupés si l'utilisateur
+   a demandé de réduire les animations. Seuls transform, opacity et
+   clip-path sont animés : pas de flou, pas de boucle, rien en continu.
+   ===================================================================== */
+#nav-ind { display: none; }
+html.th-doux #mainnav { position: relative; }
+html.th-doux #mainnav a { z-index: 1; transition: color .2s ease; }
+html.th-doux #nav-ind { display: block; position: absolute; left: 0; top: 0; height: 38px; border-radius: 12px; box-shadow: var(--up-s); opacity: 0; pointer-events: none;
+  transition: transform .42s cubic-bezier(.34, 1.36, .5, 1), width .3s ease, opacity .2s ease; will-change: transform; }
+/* Trait lumineux de l'onglet actif (« glow line ») */
+html.th-doux #nav-ind::before { content: ""; position: absolute; left: 50%; bottom: 2px; width: 22px; height: 3px; margin-left: -11px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 10px 1px var(--accent);
+  transform: scaleX(0); opacity: 0; transition: transform .3s ease, opacity .25s ease; }
+html.th-doux #nav-ind.is-active::before { transform: none; opacity: .9; }
+html.th-doux #nav-ind.no-anim, html.th-doux #nav-ind.no-anim::before { transition: none; }
+html.th-doux #mainnav.has-ind a.active { box-shadow: none; }
+
+/* Icônes : léger soulèvement au survol, petit rebond quand l'onglet devient actif */
+html.th-doux #mainnav .ni, html.th-doux .mt-item .ni, html.th-doux #settings .ni { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1), color .2s ease; }
+html.th-doux #mainnav a:hover .ni, html.th-doux .mt-item:hover .ni, html.th-doux #settings:hover .ni { transform: translateY(-1px); }
+html.th-doux #mainnav a.active .ni { animation: fx-pop .38s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes fx-pop { 0% { transform: scale(.82); } 100% { transform: scale(1); } }
+
+/* Boutons et cartes : enfoncement au clic, lueur discrète sur l'action principale */
+html.th-doux .btn { transition: transform .12s ease, box-shadow .2s ease, color .2s ease; }
+html.th-doux .btn:active { transform: scale(.98); }
+html.th-doux .btn.primary:hover { box-shadow: var(--up-s), 0 8px 20px -8px var(--accent); }
+html.th-doux .card, html.th-doux .folder-row { transition: transform .2s ease, box-shadow .2s ease; }
+html.th-doux .tree-item { transition: background-color .15s ease, box-shadow .2s ease; }
+html.th-doux .input, html.th-doux #search { transition: box-shadow .2s ease; }
+html.th-doux .user-chip .avatar { transition: transform .25s ease; }
+html.th-doux .user-chip:hover .avatar { transform: scale(1.05); }
+
+/* Bulles du menu replié : apparition glissée */
+html.th-doux.m-col [data-tip]:hover::after, html.th-doux.m-col [data-tip]:focus-visible::after { animation: fx-tip .16s ease-out; }
+@keyframes fx-tip { from { opacity: 0; transform: translate(-4px, -50%); } }
+
+/* Entrée de chaque écran, fenêtres et listes flottantes */
+html.th-doux .fx-in { animation: fx-in .24s cubic-bezier(.2, .7, .3, 1); }
+@keyframes fx-in { from { opacity: 0; transform: translateY(8px); } }
+html.th-doux .modal { animation: fx-modal .2s cubic-bezier(.2, .7, .3, 1); }
+@keyframes fx-modal { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+html.th-doux #search-results:not(.hidden), html.th-doux .ctx-menu, html.th-doux .add-menu { animation: fx-drop .16s ease-out; }
+@keyframes fx-drop { from { opacity: 0; transform: translateY(-4px); } }
+
+/* Changement de thème ou mode nuit : révélation circulaire (View Transitions) */
+html.fx-vt::view-transition-old(root), html.fx-vt::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  html.th-doux #nav-ind, html.th-doux #nav-ind::before, html.th-doux .btn, html.th-doux .card, html.th-doux .tree-item, html.th-doux .ni { transition: none !important; }
+  html.th-doux .fx-in, html.th-doux .modal, html.th-doux #search-results, html.th-doux .ctx-menu, html.th-doux .add-menu,
+  html.th-doux #mainnav a.active .ni, html.th-doux.m-col [data-tip]:hover::after { animation: none !important; }
+  html.th-doux .btn:active { transform: none; }
+}
+
+/* ---------- Tableau de pilotage, fiches de fichiers et éditeur : surfaces du thème, de jour comme de nuit ---------- */
+html.th-doux .kpi, html.th-doux .proj-stats, html.th-doux .file-card, html.th-doux .model-grid .model, html.th-doux .dest-list .dest, html.th-doux .libs .lib { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); color: var(--ink); }
+html.th-doux .model-grid .model.on { box-shadow: 0 0 0 2px var(--accent); }
+html.th-doux button.kpi:hover, html.th-doux .proj-stats button.stat:hover { background: var(--sf-2); }
+html.th-doux .proj-table { border-collapse: separate; border-spacing: 0; background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .proj-table th, html.th-doux .proj-table tr.doc-row:hover td, html.th-doux .file-text pre { background: var(--sf-2); }
+html.th-doux .proj-table tr.grp td, html.th-doux .proj-table .st-sel { background-color: var(--sf); }
+html.th-doux .proj-table td { border-bottom-color: var(--line); }
+html.th-doux .proj-table tr:last-child td { border-bottom: 0; }
+html.th-doux .st-bar { background: var(--line-2); }
+html.th-doux .ed-ident, html.th-doux .ed-deps-wrap .ed-section { background: var(--sf); border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .ed-ident .ed-title { background: var(--sf); border-color: transparent; box-shadow: var(--in); }
+html.th-doux .sec-head { background: var(--sf-2); border-bottom-color: var(--line); }
+html.th-doux .sec-title:hover, html.th-doux .sec-title:focus { background: var(--sf); }
+html.th-doux.nuit .kpi b, html.th-doux.nuit .proj-stats .stat b, html.th-doux.nuit .proj-group h3 { color: var(--ink); }
+html.th-doux.nuit .proj-where, html.th-doux.nuit .proj .proj-root, html.th-doux.nuit .proj-alert .mono, html.th-doux.nuit .st-brouillon { color: var(--ink-2); }
+html.th-doux.nuit .kpi.warn b, html.th-doux.nuit .proj-stats .stat.warn b { color: #ff9d66; }
+html.th-doux.nuit .kpi.st-enrelecture b, html.th-doux.nuit .st-enrelecture, html.th-doux.nuit .file-card .lock { color: #f5c451; }
+html.th-doux.nuit .kpi.st-valide b, html.th-doux.nuit .st-valide { color: #5fd48a; }
+html.th-doux.nuit .kpi.info b, html.th-doux.nuit .kpi.st-diffuse b, html.th-doux.nuit .st-diffuse { color: #8db4ff; }
+html.th-doux.nuit .proj-where.bad, html.th-doux.nuit .proj .proj-root.bad, html.th-doux.nuit .file-card.bad, html.th-doux.nuit .file-card .bad { color: #ff8a80; }
+html.th-doux.nuit .proj-alert { background: rgba(80, 140, 255, .14); color: #b9d0ff; }
+html.th-doux.nuit .proj-alert.bad { background: rgba(255, 80, 70, .14); color: #ff9d95; }
+html.th-doux.nuit .proj-alert.lock { background: rgba(255, 170, 40, .14); color: #f5c451; }
+
+/* ---------- Ce qui flotte au-dessus de la page : contour net et ombre portée, jamais de halo clair ---------- */
+html.th-doux .modal, html.th-doux #search-results, html.th-doux .ctx-menu, html.th-doux .add-menu, html.th-doux .slash-menu, html.th-doux .ac-list,
+html.th-doux .colpop, html.th-doux .pathbox, html.th-doux .hl-bar, html.th-doux .login-box { border: 1px solid var(--edge); box-shadow: var(--shadow-lg); }
+html.th-doux .shot-panel, html.th-doux a.card:hover { box-shadow: var(--up); }
+html.th-doux.nuit .te-stage, html.th-doux.nuit .te-bar { background: #1f2024; }
+html.th-doux.nuit .te-bar, html.th-doux.nuit .te-cap, html.th-doux.nuit .te-sec summary, html.th-doux.nuit .te-sec h3, html.th-doux.nuit .te-sec h4 { color: var(--ink); }
+html.th-doux.nuit .te-panel label, html.th-doux.nuit .te-hint, html.th-doux.nuit .te-zoom { color: var(--muted); }

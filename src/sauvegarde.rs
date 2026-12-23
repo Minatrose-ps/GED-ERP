@@ -170,7 +170,7 @@ impl Drop for Temp {
 }
 
 /// Copie cohérente de la base, sans bloquer l'application (seconde connexion, en lecture seule),
-/// et sans le jeton GitHub : le dossier choisi peut être partagé.
+/// et sans le jeton GitHub ni les comptes : le dossier choisi peut être partagé.
 fn instantane(base: &Path, vers: &Path) -> Result<Value, String> {
     let go = || -> anyhow::Result<Value> {
         let src = Connection::open_with_flags(base, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -178,7 +178,7 @@ fn instantane(base: &Path, vers: &Path) -> Result<Value, String> {
         db::register_functions(&src)?;
         src.execute("VACUUM INTO ?1", [vers.to_string_lossy()])?;
         let c = Connection::open(vers)?;
-        c.execute_batch("PRAGMA secure_delete=ON")?;
+        c.execute_batch("PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM users;")?;
         let mut reglages = serde_json::Map::new();
         for r in c.prepare("SELECT key, value FROM settings ORDER BY key")?.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (k, v) = r?;
@@ -272,7 +272,7 @@ fn libre(histo: &Path, date: &str) -> PathBuf {
 /// Sauvegarde si un dossier est choisi ; note le résultat pour l'affichage et le journal.
 fn executer(db: &Db) -> Result<bool, String> {
     let _v = VERROU.lock().unwrap_or_else(|e| e.into_inner());
-    let (base, compteur) = { let c = db.lock().map_err(|e| e.to_string())?; (chemin_base(&c), c.total_changes()) };
+    let (base, compteur) = { let Ok(c) = db.lock(); (chemin_base(&c), c.total_changes()) };
     let Some(base) = base else { return Ok(false) };
     if lire_conf(&base).dossier.is_empty() { return Ok(false); }
     let r = sauver(&base, &poste());
@@ -292,14 +292,14 @@ fn executer(db: &Db) -> Result<bool, String> {
 }
 
 fn a_sauver(db: &Db) -> bool {
-    let n = match db.lock() { Ok(c) => c.total_changes(), Err(_) => return false };
+    let n = db.lock().unwrap().total_changes();
     SUIVI.lock().unwrap_or_else(|e| e.into_inner()).compteur != Some(n)
 }
 
 /// Tâche de fond : au démarrage, puis après chaque modification (au plus une fois par délai choisi).
 pub async fn surveiller(db: Db) {
     tokio::time::sleep(Duration::from_secs(15)).await;
-    let Some(base) = db.lock().ok().and_then(|c| chemin_base(&c)) else { return };
+    let Some(base) = chemin_base(&db.lock().unwrap()) else { return };
     let mut dernier: Option<Instant> = None;
     loop {
         let conf = lire_conf(&base);
@@ -349,7 +349,7 @@ fn lister(dossier: &Path) -> Vec<Value> {
 /// Renvoie les préférences d'affichage enregistrées.
 fn restaurer(db: &Db, src: &Path) -> Result<Value, String> {
     let _v = VERROU.lock().unwrap_or_else(|e| e.into_inner());
-    let base = chemin_base(&*db.lock().map_err(|e| e.to_string())?).ok_or("Base en mémoire")?;
+    let base = chemin_base(&db.lock().unwrap()).ok_or("Base en mémoire")?;
     let tmp = Temp::new(&base, "restauration-en-cours.db");
     std::fs::copy(src, &tmp.0).map_err(|e| format!("Lecture de la sauvegarde impossible : {e} (OneDrive est-il connecté ?)"))?;
     let neuf = Connection::open(&tmp.0).map_err(|e| e.to_string())?;
@@ -357,8 +357,10 @@ fn restaurer(db: &Db, src: &Path) -> Result<Value, String> {
     db::preparer(&neuf).map_err(|e| format!("{e}. Votre base n'a pas été modifiée."))?;
     let go = || -> anyhow::Result<Value> {
         let prefs: Option<String> = neuf.query_row("SELECT value FROM settings WHERE key=?1", [PREFS], |r| r.get(0)).optional()?;
-        let mut c = db.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
-        // La connexion au dépôt GitHub (jeton) de ce poste est conservée
+        let Ok(mut c) = db.lock();
+        // Les comptes et la connexion au dépôt GitHub (jeton) de ce poste sont conservés
+        neuf.execute("ATTACH ?1 AS poste", [base.to_string_lossy()])?;
+        neuf.execute_batch("DELETE FROM sessions; DELETE FROM users; INSERT INTO users SELECT * FROM poste.users; INSERT INTO sessions SELECT * FROM poste.sessions; DETACH poste;")?;
         let maj: Option<String> = c.query_row("SELECT value FROM settings WHERE key='update'", [], |r| r.get(0)).optional()?;
         if let Some(m) = maj {
             neuf.execute("INSERT INTO settings(key, value) VALUES ('update', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [m])?;
@@ -494,6 +496,7 @@ mod tests {
     fn saves_only_when_changed_and_without_token() {
         let e = essai("copie");
         e.db.lock().unwrap().execute("INSERT INTO settings(key, value) VALUES ('update', '{\"repo\":\"a/b\",\"token\":\"github_pat_SECRET\"}')", []).unwrap();
+        e.db.lock().unwrap().execute_batch("INSERT INTO users(id, name, password) VALUES (1, 'Nico', 'argon-EMPREINTE'); INSERT INTO sessions(token, user_id) VALUES ('session-EMPREINTE', 1);").unwrap();
         page(&e.db, "Une");
         assert!(sauver(&e.base, "PC").unwrap());
         assert!(!sauver(&e.base, "PC").unwrap(), "rien n'a changé : rien n'est réécrit");
@@ -501,6 +504,7 @@ mod tests {
         for f in [BASE, "configuration.json", "informations.json"] {
             let b = std::fs::read(dir.join(f)).unwrap();
             assert!(!b.windows(17).any(|w| w == b"github_pat_SECRET"), "jeton présent dans {f}");
+            assert!(!b.windows(9).any(|w| w == b"EMPREINTE"), "comptes présents dans {f}");
         }
         assert!(std::fs::read_to_string(dir.join("configuration.json")).unwrap().contains("a/b"));
         page(&e.db, "Deux");
@@ -551,12 +555,14 @@ mod tests {
         sauver(&e.base, "PC").unwrap();
         page(&e.db, "Après");
         e.db.lock().unwrap().execute("INSERT INTO settings(key, value) VALUES ('update', '{\"token\":\"t\"}')", []).unwrap();
+        e.db.lock().unwrap().execute_batch("INSERT INTO users(id, name, password) VALUES (1, 'Nico', 'x'); INSERT INTO sessions(token, user_id) VALUES ('s', 1);").unwrap();
         let src = e.od.join("SilverDoc/PC").join(BASE);
         assert_eq!(restaurer(&e.db, &src).unwrap()["theme"], "doux");
         {
             let c = e.db.lock().unwrap();
             assert!(a_page(&c, "Avant") && !a_page(&c, "Après"));
             assert_eq!(c.query_row("SELECT value FROM settings WHERE key='update'", [], |r| r.get::<_, String>(0)).unwrap(), "{\"token\":\"t\"}");
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM sessions JOIN users ON users.id=user_id", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "les comptes du poste restent");
             assert_eq!(c.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
         }
         page(&e.db, "Suite"); // la base reste utilisable

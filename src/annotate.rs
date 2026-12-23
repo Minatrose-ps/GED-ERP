@@ -66,21 +66,21 @@ fn badge(img: &mut RgbaImage, cx: i64, cy: i64, r: i64, n: u32) {
     }
 }
 
-/// Renvoie un PNG avec les zones dessinées. `zones` : [{n, x, y, w, h}] en coordonnées relatives (0..1).
-pub fn annotate(data: &[u8], zones: &Value) -> anyhow::Result<Vec<u8>> {
+/// Renvoie un PNG avec les zones dessinées, et ses dimensions. `zones` : [{n, x, y, w, h}] en coordonnées relatives (0..1).
+pub fn annotate(data: &[u8], zones: &Value) -> anyhow::Result<(Vec<u8>, u32, u32)> {
     let mut img = image::load_from_memory(data)?.to_rgba8();
     let (w, h) = (img.width() as f64, img.height() as f64);
     let t = ((w.max(h) / 500.0).round() as i64).clamp(2, 6);
     let r = ((w.max(h) / 90.0).round() as i64).clamp(9, 22);
     for (i, z) in zones.as_array().into_iter().flatten().enumerate() {
-        let g = |k: &str| z.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        let g = |k: &str| z.get(k).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
         let (x0, y0) = ((g("x") * w) as i64, (g("y") * h) as i64);
-        let (x1, y1) = (((g("x") + g("w")) * w) as i64, ((g("y") + g("h")) * h) as i64);
+        let (x1, y1) = (((g("x") + g("w")).min(1.0) * w) as i64, ((g("y") + g("h")).min(1.0) * h) as i64);
         rect(&mut img, x0, y0, x1, y1, t);
         let n = z.get("n").and_then(Value::as_u64).unwrap_or(i as u64 + 1) as u32;
         badge(&mut img, (x0 - r / 2).max(r), (y0 - r / 2).max(r), r, n);
     }
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png)?;
-    Ok(out.into_inner())
+    Ok((out.into_inner(), img.width(), img.height()))
 }

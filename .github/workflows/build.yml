@@ -17,14 +17,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
 
-  windows:
-    needs: test
+  # Les mêmes tests sur le système réellement utilisé : chemins, renommages et verrous de fichiers y diffèrent
+  test-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # Remplacement et verrouillage de fichiers diffèrent sous Windows : la sauvegarde y est testée aussi
-      - run: cargo test sauvegarde
+      - run: cargo test
+
+  windows:
+    needs: [test, test-windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
       - run: Compress-Archive -Path target/release/silverdoc.exe -DestinationPath SilverDoc-windows.zip
       - name: Installeur (Inno Setup)
