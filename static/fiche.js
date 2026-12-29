@@ -3,8 +3,19 @@ import { $, $$, api, esc, h, modal, toast } from "./util.js";
 import { PROCS } from "./dossiers.js";
 import { CLASSES, STATUTS, statutClass } from "./projet.js";
 import { route } from "./app.js";
+import { openFrom } from "./etat.js";
+import { cartouchePreview } from "./cdc.js";
 
 // ---------- Fiche document (cartouche des exports) ----------
+
+/** Cartouche d'en-tête de la page, tel que le template le définit, avec un accès direct à son réglage. */
+export async function cartoucheCard(page, host, note) {
+  const x = await api(`/api/doc-data?page=${page.id}`).catch(() => null);
+  if (!x || !host.isConnected) return;
+  const el = h(`<div class="cart-card"><div class="row"><b>Cartouche d'en-tête</b><small class="muted grow">${esc(note)}</small><button class="btn sm" data-tpl>🎨 Régler le cartouche</button></div></div>`);
+  el.append(cartouchePreview(x)); host.after(el);
+  $("[data-tpl]", el).onclick = () => openFrom("#/modele", { label: page.title, run: () => {} });
+}
 
 /** Bandeau résumé de la fiche, sous le titre de la page. */
 export async function docStrip(page, host) {
@@ -92,6 +103,7 @@ export async function modelStrip(page, host) {
   const d = r.doc || {};
   const el = h(`<div class="doc-strip"><span>Modèle de document Word :</span><span class="ds-type">${esc(d.type_doc || "Documentation")}</span>${d.dossier_cible ? `<span>dossier proposé : <b>${esc(d.dossier_cible)}</b></span>` : ""}<span class="grow"></span><button class="btn sm" data-set>⚙ Réglages du modèle</button></div>`);
   host.after(el);
+  cartoucheCard(page, el, "Le même pour tous les modèles. Posé sur chaque page du document Word, sauf la couverture.");
   $("[data-set]", el).onclick = () => {
     const m = modal({ title: `Modèle « ${page.title} »`, body: `<datalist id="dl-types2">${r.types.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
       <label class="lbl">Type de document (cartouche)</label><input class="input" data-k="type_doc" list="dl-types2" value="${esc(d.type_doc || "")}">

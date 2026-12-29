@@ -1,11 +1,11 @@
 // Projets rangés dans OneDrive / Teams : nouveau document, tableau de pilotage, fiche d'un document.
 import { $, $$, api, confirmBox, esc, exportDoc, fold, modal, openOnPc, pickFolder, popMenu, saveExport, savedToast, toast } from "./util.js";
 import { crumbsHtml, current, isProjectOnDisk, main, spaceOf, state } from "./etat.js";
-import { loadTree } from "./arbre.js";
+import { loadTree, spaceLink } from "./arbre.js";
 import { PROCS } from "./dossiers.js";
 import { spaceDialog } from "./espaces.js";
 import { newPageDialog } from "./pages.js";
-import { docSheetDialog, newVersionDialog } from "./fiche.js";
+import { cartoucheCard, docSheetDialog, newVersionDialog } from "./fiche.js";
 import { iconById, iconSvg } from "./diagram-icons.js";
 import { moveToTrash } from "./corbeille.js";
 
@@ -106,7 +106,7 @@ export async function viewProject(sp) {
       <div class="kpi"><b>${docs.length}</b><span>documents</span></div>
       <button class="kpi warn" data-chg title="Afficher seulement les documents modifiés"><b>${n((d) => d.changed)}</b><span>modifiés par l'équipe</span></button>
       <div class="kpi"><b>${n((d) => d.locked_by)}</b><span>ouverts en ce moment</span></div>
-      ${STATUTS.slice(0, 4).map((x) => `<div class="kpi ${statutClass(x)}"><b>${n((d) => (d.statut || "Brouillon") === x)}</b><span>${x.toLowerCase()}</span></div>`).join("")}
+      ${STATUTS.slice(0, 4).map((x) => `<button class="kpi ${statutClass(x)}" data-kst="${x}" title="Afficher seulement ces documents"><b>${n((d) => (d.statut || "Brouillon") === x)}</b><span>${x === "En relecture" ? "à valider (en relecture)" : x.toLowerCase()}</span></button>`).join("")}
     </div>
     ${v.missing_dirs.length ? `<div class="proj-alert">📁 ${v.missing_dirs.length} dossier(s) du menu absent(s) de OneDrive <span class="mono">${v.missing_dirs.slice(0, 3).map((d) => esc(d.rel)).join(", ")}${v.missing_dirs.length > 3 ? "…" : ""}</span><button class="btn sm" data-a="sync">Les créer</button></div>` : ""}
     <div class="row proj-filter"><input class="input grow" data-f="q" placeholder="Filtrer : titre, type, auteur…" value="${esc(filt.q || "")}">
@@ -121,6 +121,7 @@ export async function viewProject(sp) {
   const paint = () => {
     const q = fold($("[data-f=q]", body).value.trim()), st = $("[data-f=st]", body).value, chg = $("[data-f=chg]", body).checked;
     sessionStorage.setItem(`projFilter${sp.id}`, JSON.stringify({ q: $("[data-f=q]", body).value, st, chg }));
+    $$("[data-kst]", body).forEach((b) => b.classList.toggle("on", b.dataset.kst === st));
     const shown = docs.filter((d) => (!st || (d.statut || "Brouillon") === st) && (!chg || d.changed) && (!q || fold([d.title, d.type_doc, d.modified_by, d.rel, d.sous_processus].join(" ")).includes(q)));
     const groups = [...PROCS.map(([k, l, c]) => [k, l, c]), ["", "Hors processus", "#64748b"]];
     const rows = groups.map(([k, l, c]) => {
@@ -142,6 +143,8 @@ export async function viewProject(sp) {
     $$("[data-st]", list).forEach((x) => (x.onchange = async () => {
       await api(`/api/pages/${x.dataset.st}/doc`, { method: "PUT", json: { statut: x.value } });
       const d = docs.find((y) => y.id === +x.dataset.st); if (d) d.statut = x.value;
+      const p = state.byId.get(+x.dataset.st); if (p) { p.statut = x.value; spaceLink(); }
+      $$("[data-kst] b", body).forEach((b) => (b.textContent = n((y) => (y.statut || "Brouillon") === b.parentElement.dataset.kst)));
       x.className = `st-sel ${statutClass(x.value)}`; toast(`Statut : ${x.value}`);
     }));
   };
@@ -165,6 +168,7 @@ export async function viewProject(sp) {
   };
   $$("[data-a]", body).forEach((b) => (b.onclick = act[b.dataset.a]));
   $("[data-chg]", body).onclick = () => { const c = $("[data-f=chg]", body); c.checked = !c.checked; paint(); };
+  $$("[data-kst]", body).forEach((b) => (b.onclick = () => { const s = $("[data-f=st]", body); s.value = s.value === b.dataset.kst ? "" : b.dataset.kst; paint(); }));
   $("[data-more]", body).onclick = (e) => popMenu(e.currentTarget, [
     { label: "✓ Tout marquer comme vu", run: act.seen },
     { label: "＋ Nouvelle page SilverDoc", run: act.page },
@@ -199,6 +203,7 @@ export async function viewFile(page) {
     ${f.text ? `<details class="file-text"><summary>Aperçu du texte (utilisé par la recherche)</summary><pre>${esc(f.text)}</pre></details>` : ""}
   </div></div>`;
   const doc = $(".doc", main);
+  if (r && isDocx) cartoucheCard(page, $(".file-card", doc), "Réglage actuel. Un document garde le modèle de cartouche de sa création, un fichier ajouté à la main garde sa présentation.");
   if (f.changed) api(`/api/pages/${page.id}/file/seen`, { method: "POST" }).catch(() => {});
   const act = {
     open: () => openOnPc({ page: page.id }), dir: () => openOnPc({ page: page.id, folder: true }),

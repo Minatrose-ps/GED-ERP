@@ -172,8 +172,8 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
     };
     // Les dossiers portent leur couleur et leur icône (content.folder)
     let mut st = c.prepare_cached(
-        "SELECT id, parent_id, title, kind, code, x->>'$.folder.color', x->>'$.folder.icon', x->>'$.folder.processus', x->>'$.file.name'
-         FROM (SELECT id, parent_id, title, kind, code, position, CASE WHEN kind IN ('dossier','fichier') AND json_valid(content) THEN content END AS x
+        "SELECT id, parent_id, title, kind, code, x->>'$.folder.color', x->>'$.folder.icon', x->>'$.folder.processus', x->>'$.file.name', statut
+         FROM (SELECT id, parent_id, title, kind, code, position, CASE WHEN kind='fichier' AND json_valid(doc) THEN doc->>'$.statut' END AS statut, CASE WHEN kind IN ('dossier','fichier') AND json_valid(content) THEN content END AS x
                FROM pages WHERE space_id=?1 AND is_template=0) ORDER BY position, title",
     )?;
     let rows: Vec<Value> = st
@@ -188,6 +188,7 @@ async fn space_tree(State(s): State<AppState>, Path(id): Path<i64>) -> R<Json<Va
                 if let Some((disk, setting)) = layout.as_ref().and_then(|l| l.shown(id)) { v["disk"] = json!(disk); v["disk_setting"] = json!(setting); }
             } else if kind == "fichier" {
                 if let Some(f) = r.get::<_, Option<String>>(8)? { v["file"] = json!(f); }
+                if let Some(s) = r.get::<_, Option<String>>(9)? { v["statut"] = json!(s); }
             }
             v["kind"] = json!(kind);
             Ok(v)
