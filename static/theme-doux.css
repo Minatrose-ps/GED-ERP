@@ -230,8 +230,6 @@ html.th-doux .modal { animation: fx-modal .2s cubic-bezier(.2, .7, .3, 1); }
 html.th-doux #search-results:not(.hidden), html.th-doux .ctx-menu, html.th-doux .add-menu { animation: fx-drop .16s ease-out; }
 @keyframes fx-drop { from { opacity: 0; transform: translateY(-4px); } }
 
-/* Changement de thème ou mode nuit : révélation circulaire (View Transitions) */
-html.fx-vt::view-transition-old(root), html.fx-vt::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 @media (prefers-reduced-motion: reduce) {
   html.th-doux #nav-ind, html.th-doux #nav-ind::before, html.th-doux .btn, html.th-doux .card, html.th-doux .tree-item, html.th-doux .ni { transition: none !important; }
@@ -278,3 +276,9 @@ html.th-doux.m-col #space-home { margin: 0; }
 html.th-doux.m-col #space-home .cnt { position: absolute; top: 2px; right: 2px; }
 html.th-doux .kpi.on { box-shadow: var(--up-s), 0 0 0 2px var(--accent); }
 html.th-doux .m-tabs button[aria-current] { background: var(--sf); box-shadow: var(--up-s); color: var(--accent); }
+
+/* Cercle de couleur du changement de thème (effects.js) : couleur de fond du thème choisi */
+.fx-cercle { position: fixed; inset: 0; z-index: 9999; pointer-events: none; will-change: clip-path, opacity; }
+.fx-cercle.jour { background: #e8e6e3; }
+.fx-cercle.nuit { background: #26272b; }
+.fx-cercle.verre { background: #f3f5fb; }

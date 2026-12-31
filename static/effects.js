@@ -50,34 +50,43 @@ if (main) {
   }).observe(main, { childList: true });
 }
 
-// ---------- Changement de thème : révélation circulaire depuis le bouton ----------
-// Le navigateur fige une image de l'écran et révèle le nouveau rendu en cercle :
-// coût négligeable (une seule image animée par la carte graphique).
-function reveal(e, change) {
-  if (!document.startViewTransition || reduced.matches) return change();
-  const r = e.target.getBoundingClientRect();
-  const x = r.left + r.width / 2, y = r.top + r.height / 2;
-  const end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-  root.classList.add("fx-vt");
-  const t = document.startViewTransition(change);
-  t.ready.then(() => root.animate(
-    { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`] },
-    { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" },
-  )).catch(() => {});
-  t.finished.finally(() => root.classList.remove("fx-vt"));
+// ---------- Changement de thème : un cercle de couleur part du coin et recouvre l'écran ----------
+// Le cercle a la couleur de fond du thème choisi ; une fois l'écran couvert, le thème change
+// dessous et le cercle s'efface. « Réduire les animations » : simple fondu, sans mouvement.
+let finishNow = null; // changement en cours : terminé d'un coup si on clique de nouveau
+function sweep(btn, look, change) {
+  finishNow?.();
+  const r = btn.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  const x = r.left + r.width / 2 > W / 2 ? W : 0, y = r.top + r.height / 2 > H / 2 ? H : 0;
+  const el = document.createElement("div");
+  el.className = `fx-cercle ${look}`; el.setAttribute("aria-hidden", "true");
+  document.body.append(el);
+  const cover = reduced.matches ? { opacity: [0, 1] } : { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${Math.hypot(W, H)}px at ${x}px ${y}px)`] };
+  const time = reduced.matches ? 140 : 560;
+  let done = false;
+  const apply = () => {
+    if (done) return; done = true; finishNow = null; clearTimeout(late); change();
+    const out = el.animate({ opacity: [1, 0] }, { duration: 240, easing: "ease-out", fill: "forwards" });
+    out.onfinish = () => el.remove(); setTimeout(() => el.remove(), 600);
+  };
+  const late = setTimeout(apply, time + 250); // fenêtre masquée : l'animation peut ne jamais finir
+  finishNow = () => { apply(); el.remove(); };
+  el.animate(cover, { duration: time, easing: "cubic-bezier(.45, 0, .25, 1)", fill: "forwards" }).onfinish = apply;
 }
 document.addEventListener("click", (e) => {
   const nuit = e.target.closest("#nuit-btn"), th = e.target.closest("[data-th]");
   const btn = nuit || th;
   if (!btn || btn.dataset.fxPass) return;
-  if (th && !doux() && th.dataset.th === "verre") return;
+  if (th && (th.dataset.th === "doux") === doux()) return; // déjà ce thème
   e.stopPropagation(); e.preventDefault();
-  reveal(e, () => { btn.dataset.fxPass = "1"; btn.click(); delete btn.dataset.fxPass; });
+  finishNow?.();
+  const dark = nuit ? !root.classList.contains("nuit") : localStorage.getItem("nuit") === "1";
+  sweep(btn, th?.dataset.th === "verre" ? "verre" : dark ? "nuit" : "jour", () => { btn.dataset.fxPass = "1"; btn.click(); delete btn.dataset.fxPass; });
 }, true);
 document.addEventListener("change", (e) => {
   const c = e.target.closest?.("[data-nuit]");
   if (!c || c.dataset.fxPass) return;
-  // case « Mode nuit » des Réglages : même révélation, à partir de la case
+  // case « Mode nuit » des Réglages : même effet
   e.stopPropagation();
-  reveal(e, () => { c.dataset.fxPass = "1"; c.dispatchEvent(new Event("change", { bubbles: true })); delete c.dataset.fxPass; });
+  sweep(c, c.checked ? "nuit" : "jour", () => { c.dataset.fxPass = "1"; c.dispatchEvent(new Event("change", { bubbles: true })); delete c.dataset.fxPass; });
 }, true);
