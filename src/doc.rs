@@ -173,12 +173,25 @@ pub fn process_in(chain: &[(&str, bool, &str)]) -> (String, String) {
     (chain[i].2.to_string(), sub)
 }
 
+/// Processus et sous-processus du dossier conseillé par un modèle (« Copil » → Suivi › Comité de pilotage).
+fn process_of_target(folder: &str) -> Option<(String, String)> {
+    let want = crate::db::fold(folder.trim());
+    if want.is_empty() { return None; }
+    let is = |t: &str| crate::db::fold(t) == want;
+    PROCESS_TREE.iter().find_map(|(key, _, subs)| {
+        if is(proc_info(key)?.1) { return Some((key.to_string(), String::new())); }
+        subs.iter().find(|(t, _, kids)| is(t) || kids.iter().any(|(k, _)| is(k))).map(|(t, _, _)| (key.to_string(), t.to_string()))
+    })
+}
+
 /// Champs de suivi d'une fiche, avec leurs valeurs par défaut (`auto` : processus hérité des dossiers).
 pub fn summary(d: &Value, meta: &Value, kind: &str, auto: (String, String)) -> Value {
     let s = |k: &str| d[k].as_str().map(str::trim).unwrap_or("");
     let or = |k: &str, def: &str| { let v = s(k); if v.is_empty() { def.to_string() } else { v.to_string() } };
     let type_doc = match kind { "fichier" => "Document", "procedure" => "Mode opératoire", _ if meta["type"] == "projet" => "Cahier des charges", _ => "Documentation" };
     let class = s("classification");
+    // Rangé hors des dossiers du processus : le cartouche suit le dossier conseillé par le modèle
+    let auto = if auto.0.is_empty() { process_of_target(s("dossier_cible")).unwrap_or(auto) } else { auto };
     json!({
         "type_doc": or("type_doc", type_doc), "version": or("version", "1.0"), "statut": or("statut", "Brouillon"), "valideur": s("valideur"),
         "processus": or("processus", &auto.0), "sous_processus": or("sous_processus", &auto.1),
@@ -199,7 +212,8 @@ pub fn resolve_doc(c: &Connection, id: i64) -> R<Value> {
     let meta = space_meta(c, space);
     let s = |v: &Value, k: &str| v[k].as_str().map(str::trim).unwrap_or("").to_string();
     let or = |a: String, b: String| if a.is_empty() { b } else { a };
-    let projet = meta["type"] == "projet";
+    // Un modèle de document Word n'a pas d'espace : son cartouche est celui d'un projet
+    let projet = meta["type"] == "projet" || (space == 0 && p["kind"] == "fichier");
     let sum = summary(&d, &meta, p["kind"].as_str().unwrap_or(""), process_of(c, id));
     let (processus, classification) = (s(&sum, "processus"), s(&sum, "classification"));
     let created = fr_date(c, &s(&p, "created_at"));
@@ -455,6 +469,16 @@ mod tests {
         merge_doc(&c, p, &json!({"processus": "Surveillance", "classification": "c3 - Confidential", "valideur": "R. Morin", "version": "V2.1"})).unwrap();
         let d = resolve_doc(&c, p).unwrap();
         assert_eq!((d["processus"].as_str(), d["classification"].as_str(), d["version"].as_str()), (Some("surveillance"), Some("C3"), Some("2.1")));
+        // Hors des dossiers du processus : celui du dossier conseillé par le modèle, tant que le document n'est pas rangé
+        c.execute("INSERT INTO pages(space_id, title, kind, doc) VALUES (?1, 'Plan de formation', 'fichier', '{\"dossier_cible\":\"Documentation & formation\"}')", [sp]).unwrap();
+        let p = c.last_insert_rowid();
+        let proc = |p| { let d = resolve_doc(&c, p).unwrap(); (d["processus"].as_str().unwrap().to_string(), d["sous_processus"].as_str().unwrap().to_string()) };
+        assert_eq!(proc(p), ("execution".into(), "Préparation démarrage".into()));
+        let suivi: i64 = c.query_row("SELECT id FROM pages WHERE title='Suivi'", [], |r| r.get(0)).unwrap();
+        c.execute("UPDATE pages SET parent_id=?1 WHERE id=?2", [suivi, p]).unwrap();
+        assert_eq!(proc(p), ("suivi".into(), String::new()));
+        assert_eq!(process_of_target("Lancement"), Some(("lancement".into(), String::new())));
+        assert_eq!(process_of_target("Dossier inconnu"), None);
         let t = load_template(&c);
         assert_eq!(t["layout"]["header"]["h"], 33);
     }

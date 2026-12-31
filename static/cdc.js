@@ -165,6 +165,17 @@ export function headerHtml(d, t, urls) {
     </div>`;
 }
 
+/** Aperçu du cartouche à l'écran, ajusté à la largeur disponible : `x` = { doc, template, urls }. */
+export function cartouchePreview(x) {
+  const box = document.createElement("div"); box.className = "cart-live cdc";
+  const H = { x: 0, y: 0, w: x.template.layout?.header?.w || 188, h: x.template.layout?.header?.h || 33 };
+  box.innerHTML = `<style>${cdcCss(x.template, x.doc)}</style>` + headerHtml(x.doc, { ...x.template, layout: { ...x.template.layout, header: H } }, x.urls);
+  box.querySelector(".lisere").remove();
+  const hdr = box.querySelector(".hdr"), PX = 96 / 25.4;
+  new ResizeObserver(() => { const k = Math.min(1, box.clientWidth / (H.w * PX)); hdr.style.transform = `scale(${k})`; box.style.height = `${H.h * PX * k}px`; }).observe(box);
+  return box;
+}
+
 /** Pied de page ; `n` et `N` : numéro de page et nombre de pages. */
 export function footerHtml(d, t, urls, n = "{n}", N = "{N}") {
   const L = t.layout || {}, T = t.texts || {};

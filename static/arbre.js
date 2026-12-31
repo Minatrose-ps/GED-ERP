@@ -28,8 +28,20 @@ export async function loadTree() {
   renderTree();
 }
 
+/** Accès permanent à la vue d'ensemble de l'espace, avec le nombre de documents à valider. */
+export function spaceLink() {
+  const a = $("#space-home"), sp = state.spaces.find((s) => s.id === state.space);
+  a.classList.toggle("hidden", !sp); if (!sp) return;
+  const projet = sp.meta?.type === "projet", n = state.tree.filter((p) => p.statut === "En relecture").length;
+  const label = projet ? "Vue d'ensemble du projet" : "Accueil de l'espace";
+  a.setAttribute("href", `#/space/${sp.id}`); a.dataset.tip = label;
+  a.classList.toggle("active", location.hash === `#/space/${sp.id}`);
+  $(".nl", a).textContent = label;
+  const b = $(".cnt", a); b.textContent = n; b.title = `${n} document(s) à valider`; b.classList.toggle("hidden", !n);
+}
 /** Menu des pages : construit en une seule fois ; les clics et glissers sont suivis sur le menu entier (voir plus bas). */
 export function renderTree() {
+  spaceLink();
   const mp = menuPrefs(), filter = fold($("#tree-filter").value.trim());
   // Avec un filtre : les pages trouvées et leurs parents
   const shown = filter ? new Set() : null;
@@ -55,7 +67,7 @@ function pageItemHtml(p, kids, open, mp) {
 }
 /** Page ouverte : ses parents sont dépliés et elle est surlignée, sans reconstruire le menu quand c'est inutile. */
 export function markPage(id) {
-  state.pageId = id;
+  state.pageId = id; spaceLink();
   let unfolded = false;
   for (let x = state.byId.get(state.byId.get(id)?.parent_id); x; x = state.byId.get(x.parent_id)) if (state.collapsed.delete(x.id)) unfolded = true;
   if (unfolded) { saveCollapsed(); return renderTree(); }

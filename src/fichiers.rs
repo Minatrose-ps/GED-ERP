@@ -1325,7 +1325,7 @@ async fn new_document(State(s): State<AppState>, headers: HeaderMap, Json(b): Js
     let id = insert_tracked(&c, b.space_id, b.parent_id, &title, "fichier", &json!({"blocks": blocks, "meta": {"deps": [], "tables": []}, "file": {"name": name}}), &author)?;
     // Fiche : celle du modèle (type de document…) puis les choix de l'assistant
     let mut fiche = json!({});
-    for k in ["type_doc", "classification", "nature", "destination", "sous_nature"] {
+    for k in ["type_doc", "classification", "nature", "destination", "sous_nature", "dossier_cible"] {
         if let Some(v) = model_doc[k].as_str().filter(|v| !v.is_empty()) { fiche[k] = json!(v); }
     }
     if let Some(o) = b.doc.as_object() { for (k, v) in o { fiche[k] = v.clone(); } }

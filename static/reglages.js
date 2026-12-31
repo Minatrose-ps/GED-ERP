@@ -4,7 +4,8 @@ import { $, $$, api, currentUser, esc, modal, setCurrentUser, toast, uploadImage
 import { openFrom } from "./etat.js";
 import { appTheme, applyMenuPrefs, applyTheme, menuPrefs, resetSideWidth } from "./theme.js";
 import { renderTree } from "./arbre.js";
-import { account, accountMenu, accountsDialog, isAdmin } from "./comptes.js";
+import { account, accountMenu, accountsDialog, canEdit, isAdmin } from "./comptes.js";
+import { trashDialog } from "./corbeille.js";
 import { cleanupDialog } from "./nettoyage.js";
 import { updateDialog } from "./maj.js";
 import { backupDialog } from "./sauvegarde.js";
@@ -31,14 +32,22 @@ export async function renderBrand(conf) {
   logo.innerHTML = conf?.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><span>SilverDoc</span>` : `📘 <span>SilverDoc</span>`;
 }
 
-/** `draft` : logo choisi mais pas encore enregistré, gardé quand on revient d'une fenêtre des réglages. */
-export async function settingsDialog(draft) {
+const TABS = [
+  ["apparence", "Apparence", appearanceDialog], ["export", "Template Word et PDF", templateDialog], ["menu", "Menu", menuDialog],
+  ["upd", "Mises à jour", updateDialog], ["clean", "Nettoyage de la base", cleanupDialog, canEdit], ["trash", "Corbeille", trashDialog, canEdit],
+  ["bak", "Sauvegarde OneDrive", backupDialog, isAdmin], ["acc", "Comptes", accountsDialog, isAdmin], ["m365", "Microsoft 365", m365Dialog, isAdmin],
+];
+/** Réglages : une fenêtre, un onglet par sujet. */
+export function settingsDialog(on = "apparence") {
+  const list = TABS.filter((t) => !t[3] || t[3]()).map(([id, l]) => [id, l, id === "upd" && localStorage.getItem("updAvail") === "1"]);
+  return TABS.find((t) => t[0] === on)[2]({ label: "Réglages", run: () => settingsDialog(on), tabs: { list, on, go: settingsDialog } });
+}
+$("#settings").onclick = () => settingsDialog();
+
+async function appearanceDialog(back) {
   const { conf } = await api("/api/settings/cartouche");
-  const tplName = (await api("/api/settings/template").catch(() => null))?.template?.name || "Cahier des charges";
-  let logoId = draft === undefined ? conf.logo_id || null : draft;
-  const back = { label: "Réglages", run: () => settingsDialog(logoId) };
   const m = modal({
-    title: "Réglages", wide: true,
+    title: "Apparence", back,
     body: `<label class="lbl" style="margin-top:0">Thème de l'application</label>
       <div class="app-th-row">
         <button type="button" class="app-th" data-th="verre"><span class="ath-mini ath-verre"><i></i><b></b><em></em></span><b>Verre lumineux</b><small>Le thème d'origine : transparence et couleurs vives</small></button>
@@ -46,32 +55,18 @@ export async function settingsDialog(draft) {
         <label class="app-th-nuit"><input type="checkbox" data-nuit> Mode nuit <small>(thème Doux)</small></label>
       </div>
       <p class="app-th-note">Propre à ce poste, appliqué tout de suite.</p>
-      <div class="set-grid">
-        <div><label class="lbl">Template des exports Word et PDF</label>
-          <p style="margin:0 0 10px;color:var(--muted)">Un seul modèle, « ${esc(tplName)} » (renommable dans l'éditeur) : couverture, historique, sommaire, cartouche processus et pied de page. Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
-          <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button></div>
-        <div><label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
-          <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div></div>
-      </div>
-      <label class="lbl">Entretien</label><div class="set-tools"><button class="btn" data-menu>🧭 Menu</button><button class="btn" data-upd>🔄 Mises à jour</button><button class="btn" data-clean>🧹 Nettoyage de la base</button><button class="btn" data-trash>🗑 Corbeille</button>${isAdmin() ? `<button class="btn" data-bak>☁ Sauvegarde OneDrive</button><button class="btn" data-acc>👥 Comptes</button><button class="btn" data-m365>☁ Microsoft 365</button>` : ""}</div>`,
-    footer: `<span class="grow"></span><button class="btn primary" data-ok>Enregistrer</button>`,
+      <label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div>`,
   });
-  const renderLogo = () => { $("[data-logo]", m.el).innerHTML = logoId ? `<img src="/api/images/${logoId}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !logoId; };
+  const renderLogo = () => { $("[data-logo]", m.el).innerHTML = conf.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !conf.logo_id; };
+  const setLogo = async (id) => { await api("/api/settings/cartouche", { method: "PUT", json: { ...conf, logo_id: id } }); conf.logo_id = id; renderLogo(); renderBrand(conf); toast(id ? "Logo enregistré" : "Logo retiré"); };
   $("[data-lch]", m.el).onclick = () => $("[data-lf]", m.el).click();
   $("[data-lf]", m.el).onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { logoId = (await uploadImage(f)).id; renderLogo(); } catch (err) { toast(err.message, true); }
+    try { await setLogo((await uploadImage(f)).id); } catch (err) { toast(err.message, true); }
+    e.target.value = "";
   };
-  $("[data-lrm]", m.el).onclick = () => { logoId = null; renderLogo(); };
-  $("[data-ok]", m.el).onclick = async () => { const c = { ...conf, logo_id: logoId }; await api("/api/settings/cartouche", { method: "PUT", json: c }); m.close(); renderBrand(c); toast("Réglages enregistrés"); };
-  $("[data-tpl]", m.el).onclick = () => { m.close(); openFrom("#/modele", back); };
-  $("[data-upd]", m.el).onclick = () => { m.close(); updateDialog(back); };
-  const bak = $("[data-bak]", m.el); if (bak) bak.onclick = () => { m.close(); backupDialog(back); };
-  const acc = $("[data-acc]", m.el); if (acc) acc.onclick = () => { m.close(); accountsDialog(back); };
-  const ms = $("[data-m365]", m.el); if (ms) ms.onclick = () => { m.close(); m365Dialog(back); };
-  $("[data-clean]", m.el).onclick = () => { m.close(); cleanupDialog(back); };
-  $("[data-trash]", m.el).onclick = () => { m.close(); openFrom("#/corbeille", back); };
-  $("[data-menu]", m.el).onclick = () => { m.close(); menuDialog(back); };
+  $("[data-lrm]", m.el).onclick = () => setLogo(null);
   renderLogo();
   const renderTh = () => {
     $$("[data-th]", m.el).forEach((b) => b.classList.toggle("on", b.dataset.th === appTheme()));
@@ -81,7 +76,17 @@ export async function settingsDialog(draft) {
   $("[data-nuit]", m.el).onchange = (e) => { localStorage.setItem("nuit", e.target.checked ? "1" : "0"); applyTheme(); };
   renderTh();
 }
-$("#settings").onclick = () => settingsDialog();
+
+async function templateDialog(back) {
+  const name = (await api("/api/settings/template").catch(() => null))?.template?.name || "Cahier des charges";
+  const m = modal({
+    title: "Template Word et PDF", back,
+    body: `<p style="margin-top:0">Un seul modèle, « ${esc(name)} » (renommable dans l'éditeur), sert à tous les exports : couverture, historique, sommaire, cartouche d'en-tête et pied de page.</p>
+      <p style="color:var(--muted)">Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
+      <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button>`,
+  });
+  $("[data-tpl]", m.el).onclick = () => { m.close(); openFrom("#/modele", back); };
+}
 
 function menuDialog(back) {
   const m0 = menuPrefs();
