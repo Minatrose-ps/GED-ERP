@@ -15,7 +15,7 @@ Adresses utilisées : `login.microsoftonline.com`, `graph.microsoft.com`, et `*.
 
 ## Dans SilverDoc
 
-⚙ Réglages › ☁ Microsoft 365 : saisir les deux identifiants, se connecter avec le code affiché, puis coller le lien du dossier (Teams, onglet Fichiers, ⋯, Copier le lien) pour l'espace projet voulu.
+⚙ Réglages › Microsoft 365 : saisir les deux identifiants, se connecter avec le code affiché, puis coller le lien du dossier (Teams, onglet Fichiers, ⋯, Copier le lien) pour l'espace projet voulu.
 
 ## Ce que fait la synchronisation
 

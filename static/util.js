@@ -176,10 +176,11 @@ export function plain(src) { return String(src ?? "").replace(/\[\[[a-z]+:([^\]|
 // ---------- Dialogues ----------
 /** `back` : { label, run }, fenêtre d'où l'on vient ; ajoute « ← … » en haut à gauche.
  *  Une fenêtre ouverte par-dessus une autre y ramène d'elle-même, sauf si elle a déjà un bouton Annuler (data-c). */
+/** `back.tabs` ({ list: [[id, libellé, à signaler]], on, go }) : la fenêtre est un onglet, et remplace celui déjà ouvert. */
 export function modal({ title, body, footer = "", wide = false, onClose, back }) {
-  const under = $$(".modal-bg").pop();
+  const under = $$(".modal-bg").pop(), tabs = back?.tabs, before = tabs && $(".modal-bg[data-tabs]");
   if (!back && under?.dataset.title && !footer.includes("data-c>")) back = { label: under.dataset.title, run: () => {} };
-  const bg = h(`<div class="modal-bg" data-title="${esc(title)}"><div class="modal ${wide ? "wide" : ""}"><header>${back ? `<button class="btn sm m-back" data-back title="Revenir à : ${esc(back.label)}">←&nbsp;${esc(back.label)}</button>` : ""}<span>${esc(title)}</span><button class="btn ghost x" data-x>✕</button></header><div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
+  const bg = h(`<div class="modal-bg" data-title="${esc(title)}"><div class="modal ${tabs ? "tabbed" : wide ? "wide" : ""}"><header>${back && !tabs ? `<button class="btn sm m-back" data-back title="Revenir à : ${esc(back.label)}">←&nbsp;${esc(back.label)}</button>` : ""}<span>${esc(tabs ? back.label : title)}</span><button class="btn ghost x" data-x aria-label="Fermer">✕</button></header>${tabs ? `<nav class="m-tabs" aria-label="${esc(back.label)}">${tabs.list.map(([id, l, dot]) => `<button type="button" data-tab="${id}" ${id === tabs.on ? `aria-current="page"` : ""}>${esc(l)}${dot ? `<i title="À voir"></i>` : ""}</button>`).join("")}</nav>` : ""}<div class="mbody"></div>${footer ? `<footer>${footer}</footer>` : ""}</div></div>`);
   const mb = $(".mbody", bg);
   if (typeof body === "string") mb.innerHTML = body; else if (body) mb.appendChild(body);
   const close = () => { bg.remove(); document.removeEventListener("keydown", onKey); onClose && onClose(); };
@@ -188,8 +189,14 @@ export function modal({ title, body, footer = "", wide = false, onClose, back })
   document.addEventListener("keydown", onKey);
   bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
   $("[data-x]", bg).onclick = close;
-  if (back) $("[data-back]", bg).onclick = () => { close(); back.run(); };
+  if (tabs) {
+    bg.dataset.tabs = tabs.on;
+    $$("[data-tab]", bg).forEach((b) => (b.onclick = () => b.dataset.tab !== tabs.on && tabs.go(b.dataset.tab)));
+  } else if (back) $("[data-back]", bg).onclick = () => { close(); back.run(); };
+  if (before) { bg.classList.add("swap"); before.dispatchEvent(new Event("remplace")); }
+  bg.addEventListener("remplace", close);
   document.body.appendChild(bg);
+  if (before) $("[aria-current]", bg).focus({ preventScroll: true });
   return { el: bg, body: mb, close };
 }
 
