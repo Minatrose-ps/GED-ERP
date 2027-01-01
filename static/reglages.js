@@ -1,6 +1,6 @@
 // Utilisateur, logo et réglages.
 import { m365Dialog } from "./m365.js";
-import { $, $$, api, currentUser, esc, modal, setCurrentUser, toast, uploadImage } from "./util.js";
+import { $, $$, api, currentUser, esc, modal, part, setCurrentUser, toast, uploadImage } from "./util.js";
 import { openFrom } from "./etat.js";
 import { appTheme, applyMenuPrefs, applyTheme, menuPrefs, resetSideWidth } from "./theme.js";
 import { renderTree } from "./arbre.js";
@@ -48,15 +48,13 @@ async function appearanceDialog(back) {
   const { conf } = await api("/api/settings/cartouche");
   const m = modal({
     title: "Apparence", back,
-    body: `<label class="lbl" style="margin-top:0">Thème de l'application</label>
-      <div class="app-th-row">
+    body: `${part("ecran", "#2563eb", "Thème de l'application", "Propre à ce poste, appliqué tout de suite.", `<div class="app-th-row">
         <button type="button" class="app-th" data-th="verre"><span class="ath-mini ath-verre"><i></i><b></b><em></em></span><b>Verre lumineux</b><small>Le thème d'origine : transparence et couleurs vives</small></button>
         <button type="button" class="app-th" data-th="doux"><span class="ath-mini ath-doux"><i></i><b></b><em></em></span><b>Doux</b><small>Blanc cassé en relief, arborescence repliable, mode nuit</small></button>
         <label class="app-th-nuit"><input type="checkbox" data-nuit> Mode nuit <small>(thème Doux)</small></label>
-      </div>
-      <p class="app-th-note">Propre à ce poste, appliqué tout de suite.</p>
-      <label class="lbl">Logo de l'application (barre du haut)</label><label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
-      <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div>`,
+      </div>`)}
+      ${part("etoile", "#f6610e", "Logo", "Affiché dans la barre du haut, à la place du livre.", `<label class="logo-box" data-logo-wrap title="Cliquez pour choisir ou changer le logo"><span data-logo></span><input type="file" accept="image/png,image/jpeg" data-lf hidden></label>
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-lch>📁 Changer le logo</button><button class="btn sm ghost danger" data-lrm>Retirer le logo</button></div>`)}`,
   });
   const renderLogo = () => { $("[data-logo]", m.el).innerHTML = conf.logo_id ? `<img src="/api/images/${conf.logo_id}" alt=""><small class="logo-hint">Cliquer pour changer</small>` : `<span class="empty-hint">＋ Cliquez pour ajouter un logo (PNG ou JPEG)</span>`; $("[data-lrm]", m.el).disabled = !conf.logo_id; };
   const setLogo = async (id) => { await api("/api/settings/cartouche", { method: "PUT", json: { ...conf, logo_id: id } }); conf.logo_id = id; renderLogo(); renderBrand(conf); toast(id ? "Logo enregistré" : "Logo retiré"); };
@@ -81,9 +79,8 @@ async function templateDialog(back) {
   const name = (await api("/api/settings/template").catch(() => null))?.template?.name || "Cahier des charges";
   const m = modal({
     title: "Template Word et PDF", back,
-    body: `<p style="margin-top:0">Un seul modèle, « ${esc(name)} » (renommable dans l'éditeur), sert à tous les exports : couverture, historique, sommaire, cartouche d'en-tête et pied de page.</p>
-      <p style="color:var(--muted)">Couleurs, logos, textes et position de chaque élément se règlent dans l'éditeur, avec aperçu.</p>
-      <button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button>`,
+    body: `${part("fichier", "#2563eb", `Modèle « ${esc(name)} »`, "Le même pour tous les exports. Son nom se change dans l'éditeur.", `<ul class="set-list"><li><b>Couverture</b> et classification</li><li><b>Historique</b> des versions</li><li><b>Sommaire</b></li><li><b>Cartouche d'en-tête</b> et pied de page</li></ul>`)}
+      ${part("engrenage", "#7c3aed", "Personnaliser", "Couleurs, logos, textes et position de chaque élément, avec aperçu.", `<button class="btn primary" data-tpl>🎨 Ouvrir l'éditeur du template</button>`)}`,
   });
   $("[data-tpl]", m.el).onclick = () => { m.close(); openFrom("#/modele", back); };
 }
@@ -94,12 +91,11 @@ function menuDialog(back) {
   const chk = (k, label) => `<label class="mp-opt"><input type="checkbox" data-k="${k}" ${m0[k] ? "checked" : ""}> ${label}</label>`;
   const m = modal({
     title: "Menu de la documentation", back,
-    body: `<p style="margin-top:0;color:var(--muted)">Ces réglages sont propres à ce poste et s'appliquent tout de suite.</p>
-      <label class="lbl">Nom du programme (code)</label><div class="mp-row">${opt("code", "below", "En petit sous le titre")}${opt("code", "side", "À droite du titre")}${opt("code", "hide", "Masqué")}</div>
-      <label class="lbl">Titres longs</label><div class="mp-row">${opt("wrap", "false", "Coupés avec « … »")}${opt("wrap", "true", "Sur plusieurs lignes")}</div>
-      <label class="lbl">Taille du texte</label><div class="mp-row">${opt("size", "compact", "Compacte")}${opt("size", "normal", "Normale")}${opt("size", "large", "Grande")}</div>
-      <label class="lbl">Affichage</label><div class="mp-row">${chk("dot", "Pastille de couleur du type de page")}${chk("add", "Bouton « + » de sous-page au survol")}</div>
-      <label class="lbl">Largeur du menu</label><div class="mp-row"><span style="color:var(--muted);font-size:13px">Glissez le bord droit du menu pour l'élargir ou le rétrécir.</span><button class="btn sm" data-w>Largeur d'origine</button></div>`,
+    body: `${part("etiquette", "#2563eb", "Titres", "Propre à ce poste, appliqué tout de suite.", `<label class="lbl">Nom du programme (code)</label><div class="mp-row">${opt("code", "below", "En petit sous le titre")}${opt("code", "side", "À droite du titre")}${opt("code", "hide", "Masqué")}</div>
+      <label class="lbl">Titres longs</label><div class="mp-row">${opt("wrap", "false", "Coupés avec « … »")}${opt("wrap", "true", "Sur plusieurs lignes")}</div>`)}
+      ${part("menu", "#7c3aed", "Présentation", "Taille du texte et repères de chaque ligne.", `<label class="lbl">Taille du texte</label><div class="mp-row">${opt("size", "compact", "Compacte")}${opt("size", "normal", "Normale")}${opt("size", "large", "Grande")}</div>
+      <label class="lbl">Repères</label><div class="mp-row">${chk("dot", "Pastille de couleur du type de page")}${chk("add", "Bouton « + » de sous-page au survol")}</div>`)}
+      ${part("fenetre", "#0e7490", "Largeur", "Glissez le bord droit du menu pour l'élargir ou le rétrécir.", `<button class="btn sm" data-w>Largeur d'origine</button>`)}`,
     footer: `<button class="btn ghost" data-def>Valeurs par défaut</button><span class="grow"></span><button class="btn primary" data-ok>Fermer</button>`,
   });
   const save = () => {

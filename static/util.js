@@ -1,4 +1,5 @@
 // Utilitaires partagés : appels API, rendu du markdown léger, références, dialogues.
+import { iconSvg } from "./diagram-icons.js";
 
 export const KINDS = {
   libre: "Page", menu: "Menu", prog: "Programme", ve: "Variable d'environnement",
@@ -176,6 +177,9 @@ export function plain(src) { return String(src ?? "").replace(/\[\[[a-z]+:([^\]|
 // ---------- Dialogues ----------
 /** `back` : { label, run }, fenêtre d'où l'on vient ; ajoute « ← … » en haut à gauche.
  *  Une fenêtre ouverte par-dessus une autre y ramène d'elle-même, sauf si elle a déjà un bouton Annuler (data-c). */
+export const ico = (id, color, size = 20) => `<span class="sp-ico" style="--ic:${color}"><svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${iconSvg(id, 0, 0, 24, "currentColor", 2)}</svg></span>`;
+/** Partie d'une fenêtre : pastille de couleur, titre, une ligne d'explication, puis les champs. */
+export const part = (id, color, title, hint, body, attr = "") => `<section class="sp-part" ${attr}><header>${ico(id, color)}<div><h4>${title}</h4><p>${hint}</p></div></header>${body}</section>`;
 /** `back.tabs` ({ list: [[id, libellé, à signaler]], on, go }) : la fenêtre est un onglet, et remplace celui déjà ouvert. */
 export function modal({ title, body, footer = "", wide = false, onClose, back }) {
   const under = $$(".modal-bg").pop(), tabs = back?.tabs, before = tabs && $(".modal-bg[data-tabs]");

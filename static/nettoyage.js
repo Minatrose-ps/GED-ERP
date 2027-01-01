@@ -1,14 +1,14 @@
 // Nettoyage de la base : aperçu, puis effacement des versions très anciennes et des images inutilisées.
-import { $, api, esc, modal, toast } from "./util.js";
+import { $, api, esc, modal, part, toast } from "./util.js";
 
 const size = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : `${Math.round(n / 1e3).toLocaleString("fr-FR")} Ko`);
 
 export function cleanupDialog(back) {
   const m = modal({
     title: "Nettoyage de la base", back,
-    body: `<p style="margin-top:0">SilverDoc garde toutes les versions des pages et toutes les images collées. Ce nettoyage efface ce qui ne sert plus. Une <b>sauvegarde complète</b> est faite juste avant.</p>
-      <label class="lbl">Effacer les versions des pages de plus de</label><select class="input" data-m style="width:auto"><option value="6">6 mois</option><option value="12" selected>1 an</option><option value="24">2 ans</option><option value="36">3 ans</option></select>
-      <div data-res class="clean-res" aria-live="polite"></div>`,
+    body: `${part("archive", "#2563eb", "Quoi effacer", "Une sauvegarde complète est faite juste avant.", `<p class="sp-txt">SilverDoc garde toutes les versions des pages et toutes les images collées. Ce nettoyage efface ce qui ne sert plus.</p>
+      <label class="lbl">Versions des pages de plus de</label><select class="input" data-m style="width:auto"><option value="6">6 mois</option><option value="12" selected>1 an</option><option value="24">2 ans</option><option value="36">3 ans</option></select>`)}
+      ${part("bdd", "#7c3aed", "Ce qui sera effacé", "Calculé avec la durée choisie.", `<div data-res class="clean-res" aria-live="polite"></div>`)}`,
     footer: `<span class="grow"></span><button class="btn" data-no>Fermer</button><button class="btn primary" data-ok disabled>Nettoyer</button>`,
   });
   const res = $("[data-res]", m.el), ok = $("[data-ok]", m.el), months = $("[data-m]", m.el);

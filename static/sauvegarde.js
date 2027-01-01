@@ -1,5 +1,5 @@
 // Sauvegarde de la base et de la configuration dans un dossier choisi (OneDrive).
-import { api, esc, $, $$, toast, modal, confirmBox, openOnPc, pickFolder } from "./util.js";
+import { api, esc, $, $$, toast, modal, part, confirmBox, openOnPc, pickFolder } from "./util.js";
 import { isAdmin } from "./comptes.js";
 
 // Préférences du poste gardées par le navigateur : tout sauf la navigation du moment.
@@ -42,15 +42,14 @@ export async function backupDialog(back) {
   const opts = (list, cur) => [...new Set([...list.map((x) => x[0]), cur])].sort((a, b) => a - b).map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(list.find((x) => x[0] === v)?.[1] || v)}</option>`).join("");
   const m = modal({
     title: "Sauvegarde OneDrive", wide: true, back,
-    body: `<p style="margin-top:0">SilverDoc dépose dans le dossier de votre choix une copie complète de la <b>base</b> (pages, images, schémas) et de la <b>configuration</b> (template, logos, thèmes, préférences). OneDrive l'envoie ensuite en ligne.</p>
-      <label class="lbl">Dossier de sauvegarde</label>
+    body: `${part("cloud", "#2563eb", "Dossier de sauvegarde", "Choisissez un dossier de votre OneDrive.", `<p class="sp-txt">SilverDoc dépose dans le dossier de votre choix une copie complète de la <b>base</b> (pages, images, schémas) et de la <b>configuration</b> (template, logos, thèmes, préférences). OneDrive l'envoie ensuite en ligne.</p>
       <div class="bak-dir"><input class="input mono" data-dir placeholder="ex. C:\\Users\\vous\\OneDrive - Société"><button class="btn" data-pick>📂 Choisir…</button><button class="btn primary" data-save>Utiliser ce dossier</button></div>
       <div class="bak-dir" data-od></div>
-      <div class="upd-st" data-st></div>
-      <div class="bak-opts"><label>Sauvegarder après une modification : <select class="input" style="width:auto" data-min>${opts([[5, "toutes les 5 min au plus"], [15, "toutes les 15 min au plus"], [30, "toutes les 30 min au plus"], [60, "toutes les heures au plus"]], c.minutes)}</select></label>
-        <label>Copies gardées : <select class="input" style="width:auto" data-keep>${opts([[10, "10 jours d'utilisation"], [30, "30 jours d'utilisation"], [90, "90 jours d'utilisation"]], c.garder)}</select></label></div>
-      <label class="lbl">Restaurer une sauvegarde</label><div data-list></div>
-      <p class="bak-note">La base de travail reste sur ce PC (<span class="mono">${esc(c.local)}</span>) : ouverte directement dans OneDrive, elle pourrait être abîmée par la synchronisation. Les comptes et les jetons de connexion (GitHub, Microsoft 365) ne sont pas copiés : une restauration garde ceux de ce PC.</p>`,
+      <div class="upd-st" data-st></div>`)}
+      ${part("horloge", "#7c3aed", "Fréquence", "Les copies se font toutes seules.", `<div class="bak-opts"><label>Sauvegarder après une modification : <select class="input" style="width:auto" data-min>${opts([[5, "toutes les 5 min au plus"], [15, "toutes les 15 min au plus"], [30, "toutes les 30 min au plus"], [60, "toutes les heures au plus"]], c.minutes)}</select></label>
+        <label>Copies gardées : <select class="input" style="width:auto" data-keep>${opts([[10, "10 jours d'utilisation"], [30, "30 jours d'utilisation"], [90, "90 jours d'utilisation"]], c.garder)}</select></label></div>`)}
+      ${part("archive", "#f6610e", "Restaurer une sauvegarde", "Remet la base dans l'état de la copie choisie.", `<div data-list></div>
+      <p class="bak-note">La base de travail reste sur ce PC (<span class="mono">${esc(c.local)}</span>) : ouverte directement dans OneDrive, elle pourrait être abîmée par la synchronisation. Les comptes et les jetons de connexion (GitHub, Microsoft 365) ne sont pas copiés : une restauration garde ceux de ce PC.</p>`)}`,
     footer: `<button class="btn ghost danger" data-off>Arrêter la sauvegarde</button><button class="btn" data-open>Ouvrir le dossier</button><span class="grow"></span><button class="btn primary" data-now>Sauvegarder maintenant</button>`,
   });
   const q = (s) => $(s, m.el), dir = q("[data-dir]"), st = q("[data-st]");

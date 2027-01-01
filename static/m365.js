@@ -1,5 +1,5 @@
 // Liaison Microsoft 365 (facultative) : un espace projet relié directement à son dossier Teams.
-import { $, $$, api, confirmBox, esc, modal, toast } from "./util.js";
+import { $, $$, api, confirmBox, esc, modal, part, toast } from "./util.js";
 
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 function statusText(s) {
@@ -22,15 +22,15 @@ export async function m365Dialog(back) {
   const linked = s.spaces.filter((x) => x.linked), free = s.spaces.filter((x) => !x.linked && x.projet);
   const m = modal({
     title: "Liaison Microsoft 365", wide: true, back,
-    body: `<p style="margin-top:0">Relie un espace projet à son dossier Teams <b>sans passer par OneDrive</b> sur ce poste. Si vos équipes Teams sont déjà synchronisées par OneDrive, vous n'en avez pas besoin.</p>
-      <details class="sp-box" ${ready ? "" : "open"}><summary>1. Application Microsoft ${ready ? "✅" : ""}</summary>
+    body: `<p class="sp-txt">Relie un espace projet à son dossier Teams <b>sans passer par OneDrive</b> sur ce poste. Si vos équipes Teams sont déjà synchronisées par OneDrive, vous n'en avez pas besoin.</p>
+      ${part("cle", "#f6610e", `1. Application Microsoft ${ready ? `<span class="sp-pill ok">enregistrée</span>` : `<span class="sp-pill">à renseigner</span>`}`, "Deux identifiants donnés par le service informatique.", `<details class="sp-more" ${ready ? "" : "open"}><summary>Identifiants</summary>
         <p>Le service informatique doit inscrire SilverDoc dans Microsoft Entra : application <b>cliente publique</b> (flux d'appareil autorisé), autorisation déléguée <span class="mono">Files.ReadWrite.All</span>. Il vous donne alors ces deux identifiants.</p>
-        <div class="row" style="flex-wrap:wrap"><input class="input grow mono" data-c placeholder="ID d'application (client)" aria-label="ID d'application" value="${esc(s.client_id)}"><input class="input grow mono" data-t placeholder="ID de locataire" aria-label="ID de locataire" value="${esc(s.tenant)}"><button class="btn" data-conf>Enregistrer</button></div></details>
-      <div class="sp-box"><label class="lbl">2. Votre compte</label><div data-login aria-live="polite"></div></div>
-      ${s.signed_in ? `<div class="sp-box"><label class="lbl">3. Espaces reliés</label>
+        <div class="row" style="flex-wrap:wrap"><input class="input grow mono" data-c placeholder="ID d'application (client)" aria-label="ID d'application" value="${esc(s.client_id)}"><input class="input grow mono" data-t placeholder="ID de locataire" aria-label="ID de locataire" value="${esc(s.tenant)}"><button class="btn" data-conf>Enregistrer</button></div></details>`)}
+      ${part("utilisateur", "#2563eb", "2. Votre compte", "Connexion avec un code, sans mot de passe dans SilverDoc.", `<div data-login aria-live="polite"></div>`)}
+      ${s.signed_in ? part("groupe", "#00863d", "3. Espaces reliés", "Chaque espace suit son dossier Teams.", `
         <div class="acc-list">${linked.map((x) => `<div class="folder-row acc" data-s="${x.id}"><span class="tr-main"><b>${esc(x.name)}</b><small>Teams : ${esc(x.folder || "")}</small><small data-st>${statusText(x.status)}</small></span><button class="btn sm" data-sync>Synchroniser</button><button class="btn sm ghost danger" data-un>Délier</button></div>`).join("") || `<small style="color:var(--muted)">Aucun espace relié pour l'instant.</small>`}</div>
-        ${free.length ? `<div class="row" style="flex-wrap:wrap"><select class="input" data-sp style="width:auto" aria-label="Espace à relier">${free.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><input class="input grow" data-url placeholder="Lien du dossier : Teams, onglet Fichiers, ⋯, Copier le lien" aria-label="Lien du dossier Teams"><button class="btn primary" data-link>Relier</button></div>` : `<small style="color:var(--muted)">Pour en relier un autre, créez d'abord un espace de type projet.</small>`}</div>
-        <ul class="acc-help"><li>Synchronisation toutes les deux minutes, tant que SilverDoc est ouvert.</li><li>SilverDoc ne supprime jamais rien dans Teams : un fichier supprimé seulement ici revient.</li><li>Un fichier modifié des deux côtés est gardé en double.</li></ul>` : ""}`,
+        ${free.length ? `<div class="row" style="flex-wrap:wrap"><select class="input" data-sp style="width:auto" aria-label="Espace à relier">${free.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><input class="input grow" data-url placeholder="Lien du dossier : Teams, onglet Fichiers, ⋯, Copier le lien" aria-label="Lien du dossier Teams"><button class="btn primary" data-link>Relier</button></div>` : `<small style="color:var(--muted)">Pour en relier un autre, créez d'abord un espace de type projet.</small>`}
+        <ul class="acc-help"><li>Synchronisation toutes les deux minutes, tant que SilverDoc est ouvert.</li><li>SilverDoc ne supprime jamais rien dans Teams : un fichier supprimé seulement ici revient.</li><li>Un fichier modifié des deux côtés est gardé en double.</li></ul>`) : ""}`,
     footer: `<span class="grow"></span><button class="btn" data-close>Fermer</button>`,
   });
   const again = () => { m.close(); m365Dialog(back); };

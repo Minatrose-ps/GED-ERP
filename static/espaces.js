@@ -1,14 +1,10 @@
 // Fenêtre des espaces de documentation et dossier OneDrive / Teams d'un projet.
-import { $, $$, api, confirmBox, esc, modal, pickFolder, toast } from "./util.js";
+import { $, $$, api, confirmBox, esc, ico, modal, part, pickFolder, toast } from "./util.js";
 import { state } from "./etat.js";
-import { iconSvg } from "./diagram-icons.js";
 import { loadSpaces, loadTree } from "./arbre.js";
 import { route } from "./app.js";
 import { moveToTrash } from "./corbeille.js";
 
-const ico = (id, color, size = 20) => `<span class="sp-ico" style="--ic:${color}"><svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${iconSvg(id, 0, 0, 24, "currentColor", 2)}</svg></span>`;
-/** Partie d'une fenêtre : pastille de couleur, titre, une ligne d'explication, puis les champs. */
-const part = (id, color, title, hint, body, attr = "") => `<section class="sp-part" ${attr}><header>${ico(id, color)}<div><h4>${title}</h4><p>${hint}</p></div></header>${body}</section>`;
 const TYPES = [["projet", "groupe", "#00863d", "Projet", "Le projet d'un site, rangé selon le processus : Lancement, Suivi, Exécution, Surveillance."], ["doc", "fichier", "#2563eb", "Documentation Silver", "Le fonctionnement du logiciel, en pages libres."]];
 
 /** `tab` : « cur » (espace affiché) ou « new » (création). */

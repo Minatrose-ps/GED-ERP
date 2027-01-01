@@ -284,7 +284,11 @@ html.th-doux .m-tabs button[aria-current] { background: var(--sf); box-shadow: v
 .fx-cercle.verre { background: #f3f5fb; }
 html.th-doux .sp-tabs { background: none; box-shadow: var(--in); }
 html.th-doux .sp-tabs button[aria-selected="true"] { background: var(--sf); box-shadow: var(--up-s); }
-html.th-doux .sp-part { border-color: transparent; box-shadow: var(--up-s); }
+html.th-doux .sp-part { background: var(--sf-2); border-color: var(--line-2); box-shadow: 0 2px 7px rgba(30, 24, 18, .10); }
+html.th-doux.nuit .sp-part { background: #303138; }
 html.th-doux.nuit .sp-ico { color: color-mix(in srgb, var(--ic) 55%, #fff); background: color-mix(in srgb, var(--ic) 30%, transparent); }
 html.th-doux.nuit .sp-banner .sp-ico { color: #fff; background: var(--ic); }
 html.th-doux.nuit .sp-banner { background: color-mix(in srgb, var(--ic) 20%, transparent); }
+html.th-doux.nuit :is(.upd-st.warn, .warn-pill) { background: rgba(255, 170, 60, .18); color: #ffc98a; }
+html.th-doux.nuit :is(.upd-st.ok, .ok-pill) { background: rgba(80, 210, 120, .18); color: #9be8b4; }
+html.th-doux.nuit .upd-st.new { background: rgba(90, 160, 255, .2); color: #a9cdff; }

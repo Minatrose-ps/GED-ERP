@@ -1,5 +1,5 @@
 // Corbeille : ce qui a été supprimé depuis 30 jours, et l'annulation juste après une suppression.
-import { KINDS, $, $$, api, confirmBox, esc, frDate, modal, toast } from "./util.js";
+import { KINDS, $, $$, api, confirmBox, esc, frDate, modal, part, toast } from "./util.js";
 import { current, docLink, main, setLabel, setNav, showSidebar, state } from "./etat.js";
 import { loadSpaces, loadTree } from "./arbre.js";
 import { route } from "./app.js";
@@ -33,9 +33,9 @@ export async function viewTrash() {
 /** Corbeille dans un onglet des réglages. */
 export async function trashDialog(back) {
   const list = await api("/api/trash");
-  const m = modal({ title: "Corbeille", back, body: `<p style="margin-top:0;color:var(--muted)">${INTRO}</p><div></div>` });
-  const again = async () => renderTrash(m.body.lastElementChild, await api("/api/trash"), again, m.close);
-  renderTrash(m.body.lastElementChild, list, again, m.close);
+  const m = modal({ title: "Corbeille", back, body: part("archive", "#f6610e", "Éléments supprimés", INTRO, `<div data-trash></div>`) });
+  const again = async () => renderTrash($("[data-trash]", m.el), await api("/api/trash"), again, m.close);
+  renderTrash($("[data-trash]", m.el), list, again, m.close);
 }
 
 /** `again` : relit la liste ; `leave` : avant d'aller voir l'élément restauré. */
