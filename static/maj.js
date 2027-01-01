@@ -1,5 +1,5 @@
 // Vie de l'application (signe de vie, fermeture) et mises à jour.
-import { $, api, confirmBox, esc, frDate, h, modal, toast } from "./util.js";
+import { $, api, confirmBox, esc, frDate, h, modal, part, toast } from "./util.js";
 import { state } from "./etat.js";
 import { settingsDialog } from "./reglages.js";
 
@@ -57,14 +57,14 @@ export async function updateDialog(back) {
   const c = await api("/api/update/config");
   const m = modal({
     title: "Mises à jour de SilverDoc", back,
-    body: `<div class="upd-cur"><div><small>Version installée</small><b>${esc(buildLabel(c.current))}</b></div><div data-st class="upd-st"></div></div>
-      <p style="margin:14px 0 6px">SilverDoc récupère la dernière version publiée sur GitHub, fait une <b>sauvegarde de la base</b>, remplace le programme et redémarre. Vos données ne sont pas modifiées.</p>
-      <details ${c.has_token ? "" : "open"} class="upd-conf"><summary>Connexion au dépôt GitHub ${c.has_token ? "<span class='ok-pill'>jeton enregistré</span>" : "<span class='warn-pill'>jeton à saisir</span>"}</summary>
+    body: `${part("ok", "#00863d", "Version installée", esc(buildLabel(c.current)), `<div data-st class="upd-st"></div>`)}
+      ${part("sync", "#2563eb", "Comment se passe une mise à jour", "« Installer et redémarrer » fait tout, en une fois.", `<p class="sp-txt">SilverDoc récupère la dernière version publiée sur GitHub, fait une <b>sauvegarde de la base</b>, remplace le programme et redémarre. Vos données ne sont pas modifiées.</p>`)}
+      ${part("cle", "#f6610e", "Connexion au dépôt GitHub", "Nécessaire pour recevoir les nouvelles versions.", `<details ${c.has_token ? "" : "open"} class="upd-conf"><summary>Dépôt et jeton ${c.has_token ? "<span class='ok-pill'>jeton enregistré</span>" : "<span class='warn-pill'>jeton à saisir</span>"}</summary>
         <label class="lbl">Dépôt</label><input class="input" data-repo value="${esc(c.repo)}">
         <label class="lbl">Jeton GitHub (lecture seule)</label><input class="input" type="password" data-tok placeholder="${c.has_token ? "•••••••• (laisser vide pour garder le jeton actuel)" : "github_pat_…"}" autocomplete="off">
         <p class="hint">Le dépôt est privé : créez un jeton sur <b>github.com › Settings › Developer settings › Fine-grained tokens</b>, limité au dépôt ${esc(c.repo)}, avec la seule permission <b>Contents : Read-only</b>. Il reste sur ce poste.</p>
         <div class="row"><button class="btn sm" data-save>Enregistrer</button>${c.has_token ? `<button class="btn sm ghost danger" data-rm>Supprimer le jeton</button>` : ""}</div>
-      </details>`,
+      </details>`)}`,
     footer: `<span class="grow"></span><button class="btn" data-chk>Vérifier</button><button class="btn primary" data-inst disabled>Installer et redémarrer</button>`,
   });
   const st = $("[data-st]", m.el), inst = $("[data-inst]", m.el);

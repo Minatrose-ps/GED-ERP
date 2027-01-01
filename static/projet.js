@@ -175,7 +175,7 @@ export async function viewProject(sp) {
     "-",
     { label: "⬇ Exporter les pages SilverDoc en Word", run: () => exportDoc("space", sp.id, "docx") }, { label: "⬇ Exporter les pages SilverDoc en PDF", run: () => exportDoc("space", sp.id, "pdf") },
     "-",
-    { label: "⚙ Réglages du projet", run: () => spaceDialog(sp) },
+    { label: "⚙ Réglages du projet", run: () => spaceDialog() },
   ]);
   const all = $("[data-all]", body); if (all) all.onchange = () => $$("[data-od],[data-of]", body).forEach((x) => (x.checked = all.checked));
 }
