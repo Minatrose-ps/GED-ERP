@@ -285,6 +285,6 @@ html.th-doux .m-tabs button[aria-current] { background: var(--sf); box-shadow: v
 html.th-doux .sp-tabs { background: none; box-shadow: var(--in); }
 html.th-doux .sp-tabs button[aria-selected="true"] { background: var(--sf); box-shadow: var(--up-s); }
 html.th-doux .sp-part { border-color: transparent; box-shadow: var(--up-s); }
-html.th-doux.nuit .ico { color: color-mix(in srgb, var(--ic) 55%, #fff); background: color-mix(in srgb, var(--ic) 30%, transparent); }
-html.th-doux.nuit .sp-head .ico { color: #fff; background: var(--ic); }
-html.th-doux.nuit .sp-head { background: color-mix(in srgb, var(--ic) 20%, transparent); }
+html.th-doux.nuit .sp-ico { color: color-mix(in srgb, var(--ic) 55%, #fff); background: color-mix(in srgb, var(--ic) 30%, transparent); }
+html.th-doux.nuit .sp-banner .sp-ico { color: #fff; background: var(--ic); }
+html.th-doux.nuit .sp-banner { background: color-mix(in srgb, var(--ic) 20%, transparent); }

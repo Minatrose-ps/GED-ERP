@@ -6,7 +6,7 @@ import { loadSpaces, loadTree } from "./arbre.js";
 import { route } from "./app.js";
 import { moveToTrash } from "./corbeille.js";
 
-const ico = (id, color, size = 20) => `<span class="ico" style="--ic:${color}"><svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${iconSvg(id, 0, 0, 24, "currentColor", 2)}</svg></span>`;
+const ico = (id, color, size = 20) => `<span class="sp-ico" style="--ic:${color}"><svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${iconSvg(id, 0, 0, 24, "currentColor", 2)}</svg></span>`;
 /** Partie d'une fenêtre : pastille de couleur, titre, une ligne d'explication, puis les champs. */
 const part = (id, color, title, hint, body, attr = "") => `<section class="sp-part" ${attr}><header>${ico(id, color)}<div><h4>${title}</h4><p>${hint}</p></div></header>${body}</section>`;
 const TYPES = [["projet", "groupe", "#00863d", "Projet", "Le projet d'un site, rangé selon le processus : Lancement, Suivi, Exécution, Surveillance."], ["doc", "fichier", "#2563eb", "Documentation Silver", "Le fonctionnement du logiciel, en pages libres."]];
@@ -19,7 +19,7 @@ export function spaceDialog(tab = "cur") {
     title: "Espaces de documentation", wide: true,
     body: `<div class="sp-tabs" role="tablist">${sp ? `<button type="button" role="tab" data-pane="cur">Espace actuel</button>` : ""}<button type="button" role="tab" data-pane="new">＋ Créer un espace</button></div>
       ${sp ? `<div data-p="cur" role="tabpanel">
-        <div class="sp-head" style="--ic:${esc(color)}">${ico(projet ? "groupe" : "fichier", esc(color), 26)}<div class="grow"><b>${esc(sp.name)}</b><small>${[projet ? "Projet" : "Documentation Silver", esc(meta.site || ""), `${sp.pages} élément(s)`].filter(Boolean).join(" · ")}</small></div></div>
+        <div class="sp-banner" style="--ic:${esc(color)}">${ico(projet ? "groupe" : "fichier", esc(color), 26)}<div class="grow"><b>${esc(sp.name)}</b><small>${[projet ? "Projet" : "Documentation Silver", esc(meta.site || ""), `${sp.pages} élément(s)`].filter(Boolean).join(" · ")}</small></div></div>
         <div class="sp-cols">
           ${part("fichier", "#2563eb", "Identité", "Comment l'espace apparaît dans SilverDoc.", `<label class="lbl">Nom</label><div class="row"><input class="input grow" data-n value="${esc(sp.name)}"><input type="color" data-c value="${esc(color)}" title="Couleur de l'espace" aria-label="Couleur de l'espace"></div>
             <label class="lbl">Type</label><select class="input" data-ty><option value="doc">Documentation Silver</option><option value="projet" ${projet ? "selected" : ""}>Projet</option></select>`)}
